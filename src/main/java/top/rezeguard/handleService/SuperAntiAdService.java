@@ -1,0 +1,406 @@
+package top.rezeguard.handleService;
+
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
+import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
+import org.telegram.telegrambots.meta.api.methods.updatingmessages.DeleteMessage;
+import org.telegram.telegrambots.meta.api.objects.Message;
+import org.telegram.telegrambots.meta.api.objects.MessageEntity;
+import org.telegram.telegrambots.meta.api.objects.Update;
+import org.telegram.telegrambots.meta.api.objects.User;
+import org.telegram.telegrambots.meta.api.objects.replykeyboard.InlineKeyboardMarkup;
+import org.telegram.telegrambots.meta.api.objects.replykeyboard.buttons.InlineKeyboardButton;
+import org.telegram.telegrambots.meta.bots.AbsSender;
+import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
+import top.rezeguard.entity.BotRecord;
+import top.rezeguard.sqlService.AuditLogService;
+import top.rezeguard.sqlService.BotRecordService;
+import top.rezeguard.utils.CheckUser;
+import top.rezeguard.utils.ManagementMenu;
+import top.rezeguard.utils.TextNormalizer;
+import top.rezeguard.utils.TimerDelete;
+import top.rezeguard.utils.groupCaptch.RestrictOrUnrestrictUser;
+
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * Low-memory, rule-and-structure based super anti-ad engine integrated with
+ * trusted whitelist, warning ladder, mute action, auditlog, and multi-group shared blacklist.
+ */
+@Slf4j
+@Service
+public class SuperAntiAdService {
+    private static final int CUSTOM_EMOJI_SPAM_THRESHOLD = 5;
+    private static final long MUTE_SECONDS = 3600L;
+
+    private final JdbcTemplate db;
+    private final AuditLogService audit;
+    private final BotRecordService botRecordService;
+    private final CheckUser checkUser;
+    private final TimerDelete timerDelete;
+    private final RestrictOrUnrestrictUser restrictUser;
+    private final GroupGuardPolicyService guardPolicy;
+    private final AdminModerationCommands adminCommands;
+
+    public SuperAntiAdService(JdbcTemplate db, AuditLogService audit, BotRecordService botRecordService,
+                              CheckUser checkUser, TimerDelete timerDelete, RestrictOrUnrestrictUser restrictUser,
+                              GroupGuardPolicyService guardPolicy, AdminModerationCommands adminCommands) {
+        this.db = db;
+        this.audit = audit;
+        this.botRecordService = botRecordService;
+        this.checkUser = checkUser;
+        this.timerDelete = timerDelete;
+        this.restrictUser = restrictUser;
+        this.guardPolicy = guardPolicy;
+        this.adminCommands = adminCommands;
+    }
+
+    public void initialize() {
+        db.execute("CREATE TABLE IF NOT EXISTS group_antiad_policy ("
+                + "group_id BIGINT PRIMARY KEY, "
+                + "enabled BOOLEAN NOT NULL DEFAULT FALSE, "
+                + "block_hidden_links BOOLEAN NOT NULL DEFAULT TRUE, "
+                + "block_custom_emoji BOOLEAN NOT NULL DEFAULT TRUE, "
+                + "block_inline_bot_ads BOOLEAN NOT NULL DEFAULT TRUE, "
+                + "block_external_story BOOLEAN NOT NULL DEFAULT TRUE, "
+                + "block_profile_ads BOOLEAN NOT NULL DEFAULT TRUE, "
+                + "use_shared_blacklist BOOLEAN NOT NULL DEFAULT TRUE, "
+                + "punish_action VARCHAR(16) NOT NULL DEFAULT 'delete'"
+                + ") ENGINE=InnoDB");
+        db.execute("CREATE TABLE IF NOT EXISTS shared_ad_signatures ("
+                + "id BIGINT AUTO_INCREMENT PRIMARY KEY, "
+                + "kind VARCHAR(16) NOT NULL, "
+                + "value VARCHAR(160) NOT NULL, "
+                + "level INT NOT NULL DEFAULT 1, "
+                + "added_by BIGINT NOT NULL, "
+                + "created_at BIGINT NOT NULL, "
+                + "UNIQUE KEY uniq_shared_ad_sig(kind, value)"
+                + ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
+    }
+
+    public AntiAdPolicy getPolicy(String groupId) {
+        List<AntiAdPolicy> rows = db.query(
+                "SELECT enabled, block_hidden_links, block_custom_emoji, block_inline_bot_ads, "
+                        + "block_external_story, block_profile_ads, use_shared_blacklist, punish_action "
+                        + "FROM group_antiad_policy WHERE group_id=?",
+                (rs, row) -> new AntiAdPolicy(
+                        rs.getBoolean(1), rs.getBoolean(2), rs.getBoolean(3), rs.getBoolean(4),
+                        rs.getBoolean(5), rs.getBoolean(6), rs.getBoolean(7), rs.getString(8)),
+                Long.parseLong(groupId));
+        return rows.isEmpty() ? AntiAdPolicy.defaults() : rows.get(0);
+    }
+
+    public void savePolicy(String groupId, long actor, AntiAdPolicy p) {
+        String action = List.of("delete", "warn", "mute").contains(p.punishAction) ? p.punishAction : "delete";
+        db.update("INSERT INTO group_antiad_policy(group_id, enabled, block_hidden_links, block_custom_emoji, "
+                        + "block_inline_bot_ads, block_external_story, block_profile_ads, use_shared_blacklist, punish_action) "
+                        + "VALUES(?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE "
+                        + "enabled=?, block_hidden_links=?, block_custom_emoji=?, block_inline_bot_ads=?, "
+                        + "block_external_story=?, block_profile_ads=?, use_shared_blacklist=?, punish_action=?",
+                Long.parseLong(groupId), p.enabled, p.blockHiddenLinks, p.blockCustomEmoji, p.blockInlineBotAds,
+                p.blockExternalAndStory, p.blockProfileAds, p.useSharedBlacklist, action,
+                p.enabled, p.blockHiddenLinks, p.blockCustomEmoji, p.blockInlineBotAds,
+                p.blockExternalAndStory, p.blockProfileAds, p.useSharedBlacklist, action);
+        audit.record(groupId, Long.toString(actor), "ANTIAD_SETTINGS",
+                "enabled=" + p.enabled + ",action=" + action, null, null);
+    }
+
+    public AntiAdPolicy toggleOption(String groupId, long actor, String key) {
+        AntiAdPolicy c = getPolicy(groupId);
+        AntiAdPolicy updated;
+        switch (key) {
+            case "enabled":
+                updated = new AntiAdPolicy(!c.enabled, c.blockHiddenLinks, c.blockCustomEmoji, c.blockInlineBotAds,
+                        c.blockExternalAndStory, c.blockProfileAds, c.useSharedBlacklist, c.punishAction);
+                break;
+            case "links":
+                updated = new AntiAdPolicy(c.enabled, !c.blockHiddenLinks, c.blockCustomEmoji, c.blockInlineBotAds,
+                        c.blockExternalAndStory, c.blockProfileAds, c.useSharedBlacklist, c.punishAction);
+                break;
+            case "emoji":
+                updated = new AntiAdPolicy(c.enabled, c.blockHiddenLinks, !c.blockCustomEmoji, c.blockInlineBotAds,
+                        c.blockExternalAndStory, c.blockProfileAds, c.useSharedBlacklist, c.punishAction);
+                break;
+            case "inline":
+                updated = new AntiAdPolicy(c.enabled, c.blockHiddenLinks, c.blockCustomEmoji, !c.blockInlineBotAds,
+                        c.blockExternalAndStory, c.blockProfileAds, c.useSharedBlacklist, c.punishAction);
+                break;
+            case "external":
+                updated = new AntiAdPolicy(c.enabled, c.blockHiddenLinks, c.blockCustomEmoji, c.blockInlineBotAds,
+                        !c.blockExternalAndStory, c.blockProfileAds, c.useSharedBlacklist, c.punishAction);
+                break;
+            case "profile":
+                updated = new AntiAdPolicy(c.enabled, c.blockHiddenLinks, c.blockCustomEmoji, c.blockInlineBotAds,
+                        c.blockExternalAndStory, !c.blockProfileAds, c.useSharedBlacklist, c.punishAction);
+                break;
+            case "shared":
+                updated = new AntiAdPolicy(c.enabled, c.blockHiddenLinks, c.blockCustomEmoji, c.blockInlineBotAds,
+                        c.blockExternalAndStory, c.blockProfileAds, !c.useSharedBlacklist, c.punishAction);
+                break;
+            case "action":
+                String next = "delete".equals(c.punishAction) ? "warn"
+                        : "warn".equals(c.punishAction) ? "mute" : "delete";
+                updated = new AntiAdPolicy(c.enabled, c.blockHiddenLinks, c.blockCustomEmoji, c.blockInlineBotAds,
+                        c.blockExternalAndStory, c.blockProfileAds, c.useSharedBlacklist, next);
+                break;
+            default:
+                return c;
+        }
+        savePolicy(groupId, actor, updated);
+        return updated;
+    }
+
+    public boolean addSharedSignature(String kindRaw, String rawValue, int level, long actor) {
+        String kind = kindRaw == null ? "" : kindRaw.trim().toLowerCase(Locale.ROOT);
+        if (!List.of("phrase", "domain", "account", "profile").contains(kind)) {
+            throw new IllegalArgumentException("可用特征类型：phrase、domain、account、profile。");
+        }
+        String value = TextNormalizer.normalize(rawValue);
+        if (value.length() < 2 || value.length() > 100) {
+            throw new IllegalArgumentException("特征内容长度需为 2–100 个字符。");
+        }
+        int safeLevel = (level >= 2) ? 2 : 1;
+        int rows = db.update("INSERT IGNORE INTO shared_ad_signatures(kind, value, level, added_by, created_at) VALUES(?,?,?,?,?)",
+                kind, value, safeLevel, actor, System.currentTimeMillis() / 1000L);
+        return rows > 0;
+    }
+
+    public boolean removeSharedSignature(long id) {
+        return db.update("DELETE FROM shared_ad_signatures WHERE id=?", id) > 0;
+    }
+
+    public List<SharedSignature> listSharedSignatures() {
+        return db.query("SELECT id, kind, value, level FROM shared_ad_signatures ORDER BY id DESC LIMIT 50",
+                (rs, row) -> new SharedSignature(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getInt(4)));
+    }
+
+    /**
+     * Checks structured ad signals, profile signals, and shared blacklist.
+     * Returns true if message was intercepted and deleted.
+     */
+    public boolean checkAndEnforce(AbsSender sender, Update update) throws TelegramApiException {
+        Message msg = update.getMessage();
+        if (msg == null) return false;
+        String groupId = msg.getChatId().toString();
+        AntiAdPolicy policy = getPolicy(groupId);
+        if (!policy.enabled) return false;
+
+        User from = msg.getFrom();
+        boolean isChannelMask = msg.getSenderChat() != null && !msg.getChatId().equals(msg.getSenderChat().getId());
+        if (!isChannelMask && from != null) {
+            if (checkUser.isGroupAdmin(sender, update)) return false;
+            if (guardPolicy != null && guardPolicy.isTrusted(groupId, from.getId())) return false;
+        }
+
+        Hit hit = inspectMessage(msg, policy, groupId, from, isChannelMask);
+        if (hit == null) return false;
+
+        try {
+            sender.execute(new DeleteMessage(groupId, msg.getMessageId()));
+        } catch (TelegramApiException e) {
+            log.warn("Anti-ad delete failed: groupId={}, messageId={}", groupId, msg.getMessageId(), e);
+            return false;
+        }
+
+        long userId = from == null ? 0L : from.getId();
+        String effectiveAction = hit.highSeverity ? "mute" : policy.punishAction;
+        String actionNote = "已删除消息";
+
+        if (userId > 0 && "mute".equals(effectiveAction)) {
+            restrictUser.restrictUser(sender, userId, groupId, MUTE_SECONDS);
+            actionNote = "已删除消息并禁言 1 小时";
+            audit.record(groupId, Long.toString(userId), "ANTIAD_MUTE", hit.reason, null, msg.getMessageId());
+        } else if (userId > 0 && "warn".equals(effectiveAction) && adminCommands != null) {
+            String warnSummary = adminCommands.recordAutomatedWarning(sender, groupId, userId, hit.reason, msg.getMessageId());
+            actionNote = "已删除消息并" + warnSummary;
+            audit.record(groupId, Long.toString(userId), "ANTIAD_WARN", hit.reason + " | " + warnSummary, null, msg.getMessageId());
+        } else {
+            audit.record(groupId, userId > 0 ? Long.toString(userId) : "0", "ANTIAD_DELETE", hit.reason, null, msg.getMessageId());
+        }
+
+        String displayName = isChannelMask
+                ? ManagementMenu.escape(msg.getSenderChat().getTitle())
+                : ManagementMenu.escape(from == null ? "成员" : from.getFirstName());
+        String mention = userId > 0
+                ? "<a href=\"tg://user?id=" + userId + "\">" + displayName + "</a>"
+                : "<b>" + displayName + "</b>";
+        SendMessage notice = SendMessage.builder()
+                .chatId(groupId)
+                .parseMode("HTML")
+                .text("🛡️ 拦截疑似广告（" + mention + "）：" + ManagementMenu.escape(hit.reason) + "，" + actionNote + "。")
+                .build();
+        if (Boolean.TRUE.equals(msg.getIsTopicMessage())) {
+            notice.setMessageThreadId(msg.getMessageThreadId());
+        }
+        timerDelete.sendTimedMessage(sender, notice, 12);
+        return true;
+    }
+
+    Hit inspectMessage(Message msg, AntiAdPolicy policy, String groupId, User from, boolean isChannelMask) {
+        String text = msg.hasText() ? msg.getText() : (msg.getCaption() == null ? "" : msg.getCaption());
+        List<MessageEntity> entities = msg.hasText() ? msg.getEntities() : msg.getCaptionEntities();
+
+        // 1. Hidden entities: text_link
+        if (policy.blockHiddenLinks && entities != null) {
+            for (MessageEntity entity : entities) {
+                if ("text_link".equals(entity.getType()) && StringUtils.hasText(entity.getUrl())) {
+                    return new Hit("包含隐藏超链接", false);
+                }
+            }
+        }
+
+        // 2. Inline bot ads (via_bot) & inline keyboard with URL buttons
+        if (policy.blockInlineBotAds) {
+            if (msg.getViaBot() != null) {
+                return new Hit("通过内联机器人发送广告消息", false);
+            }
+            if (hasUrlKeyboard(msg.getReplyMarkup())) {
+                return new Hit("包含带链接的内联广告按钮", true);
+            }
+        }
+
+        // 3. External reply & story forwarding
+        if (policy.blockExternalAndStory) {
+            if (msg.getExternalReplyInfo() != null) {
+                return new Hit("包含外部群组/频道引用", false);
+            }
+            if (msg.getStory() != null) {
+                return new Hit("转发外部动态（Story）", false);
+            }
+        }
+
+        // 4. Custom emoji spam (dense custom_emoji obfuscation)
+        if (policy.blockCustomEmoji && entities != null) {
+            long customEmojiCount = entities.stream().filter(e -> "custom_emoji".equals(e.getType())).count();
+            if (customEmojiCount >= CUSTOM_EMOJI_SPAM_THRESHOLD) {
+                return new Hit("密集自定义表情拼字广告", false);
+            }
+        }
+
+        // 5. Account profile checks
+        if (policy.blockProfileAds) {
+            if (isChannelMask) {
+                return new Hit("频道马甲身份发言", false);
+            }
+            if (from != null && isFirstMessageAd(groupId, from.getId(), msg)) {
+                return new Hit("新账号首条消息即发送链接/转发广告", false);
+            }
+        }
+
+        // 6. Multi-group shared ad signature blacklist (message body + user profile name/username)
+        if (policy.useSharedBlacklist) {
+            List<SharedSignature> signatures = listSharedSignatures();
+            if (!signatures.isEmpty()) {
+                String profileText = buildProfileText(from);
+                for (SharedSignature sig : signatures) {
+                    boolean matched = false;
+                    if ("profile".equals(sig.kind) && policy.blockProfileAds && !profileText.isEmpty()) {
+                        matched = TextNormalizer.containsPhrase(profileText, sig.value);
+                    } else if (("phrase".equals(sig.kind) || "domain".equals(sig.kind) || "account".equals(sig.kind))
+                            && !text.isEmpty()) {
+                        matched = TextNormalizer.containsPhrase(text, sig.value);
+                    }
+                    if (matched) {
+                        return new Hit("命中共享广告特征库 #" + sig.id + "（" + sig.kind + "）", sig.level >= 2);
+                    }
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private boolean isFirstMessageAd(String groupId, long userId, Message msg) {
+        if (!GroupGuardPolicyService.containsLink(msg) && !GroupGuardPolicyService.isForwarded(msg)
+                && !hasUrlKeyboard(msg.getReplyMarkup())) {
+            return false;
+        }
+        BotRecord record = botRecordService.selBotRecordByGidAndUid(groupId, Long.toString(userId));
+        if (record == null) return true;
+        int normalCount = record.getNormalcount() == null ? 0 : record.getNormalcount();
+        return normalCount <= 0;
+    }
+
+    static boolean hasUrlKeyboard(InlineKeyboardMarkup markup) {
+        if (markup == null || markup.getKeyboard() == null) return false;
+        for (List<InlineKeyboardButton> row : markup.getKeyboard()) {
+            if (row == null) continue;
+            for (InlineKeyboardButton btn : row) {
+                if (btn != null && StringUtils.hasText(btn.getUrl())) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static String buildProfileText(User from) {
+        if (from == null) return "";
+        StringBuilder sb = new StringBuilder();
+        if (StringUtils.hasText(from.getFirstName())) sb.append(from.getFirstName()).append(' ');
+        if (StringUtils.hasText(from.getLastName())) sb.append(from.getLastName()).append(' ');
+        if (StringUtils.hasText(from.getUserName())) sb.append('@').append(from.getUserName());
+        return sb.toString().trim();
+    }
+
+    public static String punishActionLabel(String action) {
+        if ("warn".equals(action)) return "删除并记警告";
+        if ("mute".equals(action)) return "删除并禁言 1 小时";
+        return "仅删除消息";
+    }
+
+    public static class AntiAdPolicy {
+        public final boolean enabled;
+        public final boolean blockHiddenLinks;
+        public final boolean blockCustomEmoji;
+        public final boolean blockInlineBotAds;
+        public final boolean blockExternalAndStory;
+        public final boolean blockProfileAds;
+        public final boolean useSharedBlacklist;
+        public final String punishAction;
+
+        public AntiAdPolicy(boolean enabled, boolean blockHiddenLinks, boolean blockCustomEmoji,
+                            boolean blockInlineBotAds, boolean blockExternalAndStory, boolean blockProfileAds,
+                            boolean useSharedBlacklist, String punishAction) {
+            this.enabled = enabled;
+            this.blockHiddenLinks = blockHiddenLinks;
+            this.blockCustomEmoji = blockCustomEmoji;
+            this.blockInlineBotAds = blockInlineBotAds;
+            this.blockExternalAndStory = blockExternalAndStory;
+            this.blockProfileAds = blockProfileAds;
+            this.useSharedBlacklist = useSharedBlacklist;
+            this.punishAction = punishAction;
+        }
+
+        public static AntiAdPolicy defaults() {
+            return new AntiAdPolicy(false, true, true, true, true, true, true, "delete");
+        }
+    }
+
+    public static class SharedSignature {
+        public final long id;
+        public final String kind;
+        public final String value;
+        public final int level;
+
+        public SharedSignature(long id, String kind, String value, int level) {
+            this.id = id;
+            this.kind = kind;
+            this.value = value;
+            this.level = level;
+        }
+    }
+
+    static class Hit {
+        final String reason;
+        final boolean highSeverity;
+
+        Hit(String reason, boolean highSeverity) {
+            this.reason = reason;
+            this.highSeverity = highSeverity;
+        }
+    }
+}

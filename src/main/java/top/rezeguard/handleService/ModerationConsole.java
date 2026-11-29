@@ -27,6 +27,8 @@ public class ModerationConsole {
     private AdminModerationCommands adminCommands;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private GroupConfigTransferService configTransfer;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private SuperAntiAdService superAntiAd;
     private final SendContent content;
 
     public ModerationConsole(AntiRaidService raid, ReportInbox reports, ModerationRules rules, SendContent content) {
@@ -44,7 +46,7 @@ public class ModerationConsole {
         String footer = "";
         long id = 0;
         String param = parts.length == 3 ? parts[2] : "";
-        if (parts.length == 3 && !"lock".equals(action)) {
+        if (parts.length == 3 && !"lock".equals(action) && !"ad".equals(action)) {
             try {
                 id = Long.parseLong(parts[2]);
                 if (id <= 0) return "入口无效。";
@@ -54,10 +56,20 @@ public class ModerationConsole {
         }
         switch (action) {
             case "desk":
-                render(sender, update, "群管工作台\n选择要处理的事项。\n提示：私聊可直接发送 /exportcfg 导出配置，或 /copycfg 源群ID 复制配置。", List.of(
+                render(sender, update, "群管工作台\n选择要处理的事项。\n提示：私聊可直接发送 /exportcfg 导出配置，/copycfg 源群ID 复制配置，或 /adadd /adlist 维护共享去广告库。", List.of(
                         "Anti-Raid##mod:raid%%举报待办##mod:pending",
                         "文字规则与观察##mod:rules%%内容锁与新人保护##mod:locks",
-                        "警告规则设置##mod:warns%%返回防护概览##protectionOverview"));
+                        "🛡️ 超强去广告##mod:antiad%%警告规则设置##mod:warns",
+                        "返回防护概览##protectionOverview"));
+                return null;
+            case "ad":
+                if (superAntiAd == null) return "超强去广告服务未就绪。";
+                superAntiAd.toggleOption(group, actor, param);
+                antiAdSettings(sender, update, group);
+                return null;
+            case "antiad":
+                if (superAntiAd == null) return "超强去广告服务未就绪。";
+                antiAdSettings(sender, update, group);
                 return null;
             case "lock":
                 if (guardPolicy == null) return "内容锁服务未就绪。";
@@ -175,8 +187,28 @@ public class ModerationConsole {
                     result = configTransfer.exportSummary(group);
                 } else if ("/copycfg".equalsIgnoreCase(parts[0]) && parts.length == 2 && configTransfer != null) {
                     result = configTransfer.copyConfig(parts[1].trim(), group, user);
+                } else if ("/adlist".equalsIgnoreCase(parts[0]) && superAntiAd != null) {
+                    List<SuperAntiAdService.SharedSignature> sigs = superAntiAd.listSharedSignatures();
+                    result = sigs.isEmpty() ? "共享广告特征库暂无记录。可用 /adadd 类型 内容 [1|2] 添加。"
+                            : "共享广告特征库（最近 " + sigs.size() + " 条）：\n" + sigs.stream()
+                            .map(s -> "#" + s.id + " [" + s.kind + "/L" + s.level + "] " + s.value)
+                            .collect(Collectors.joining("\n"));
+                } else if ("/adadd".equalsIgnoreCase(parts[0]) && parts.length == 3 && superAntiAd != null) {
+                    String rest = parts[2].trim();
+                    int level = 1;
+                    if (rest.endsWith(" 2")) {
+                        level = 2;
+                        rest = rest.substring(0, rest.length() - 2).trim();
+                    } else if (rest.endsWith(" 1")) {
+                        rest = rest.substring(0, rest.length() - 2).trim();
+                    }
+                    result = superAntiAd.addSharedSignature(parts[1], rest, level, user)
+                            ? "✅ 已加入共享广告特征库（级别 L" + level + "）。" : "相同共享特征已存在。";
+                } else if ("/addel".equalsIgnoreCase(parts[0]) && parts.length == 2 && parts[1].matches("[0-9]{1,18}") && superAntiAd != null) {
+                    result = superAntiAd.removeSharedSignature(Long.parseLong(parts[1]))
+                            ? "✅ 已从共享广告特征库删除 #" + parts[1] + "。" : "未找到编号 #" + parts[1] + "。";
                 } else {
-                    result = "用法：/ruleadd 类型 内容、/ruledel 规则编号、/ruletest 测试文字、/exportcfg 或 /copycfg 源群ID。";
+                    result = "用法：/ruleadd 类型 内容、/ruledel 编号、/ruletest 文字、/exportcfg、/copycfg 源群ID、/adadd 类型 内容 [1|2]、/addel 编号、/adlist。";
                 }
             } catch (IllegalArgumentException e) {
                 result = e.getMessage();
@@ -264,6 +296,25 @@ public class ModerationConsole {
                 + "\n\n群内管理员均可使用 /warn、/unwarn、/warns、/purge、/trust、/untrust。",
                 List.of(
                         "调整上限（当前 " + s.warnLimit + " 次）##mod:warnLimit%%切换处罚（" + AdminModerationCommands.actionLabel(s.warnAction) + "）##mod:warnAction",
+                        "返回工作台##mod:desk"));
+    }
+
+    private void antiAdSettings(AbsSender sender, Update update, String group) throws TelegramApiException {
+        SuperAntiAdService.AntiAdPolicy p = superAntiAd.getPolicy(group);
+        render(sender, update, "超强去广告\n总开关：" + (p.enabled ? "开启" : "关闭")
+                + "\n隐藏超链接（text_link）：" + (p.blockHiddenLinks ? "开启" : "关闭")
+                + "\n密集自定义表情拼字：" + (p.blockCustomEmoji ? "开启" : "关闭")
+                + "\n内联 Bot / URL 按钮广告：" + (p.blockInlineBotAds ? "开启" : "关闭")
+                + "\n外部引用 / Story 转发：" + (p.blockExternalAndStory ? "开启" : "关闭")
+                + "\n账号画像（频道马甲/新号首条广告/违规昵称）：" + (p.blockProfileAds ? "开启" : "关闭")
+                + "\n多群共享广告特征库：" + (p.useSharedBlacklist ? "开启" : "关闭")
+                + "\n命中处置：" + SuperAntiAdService.punishActionLabel(p.punishAction)
+                + "\n\n管理员与 /trust 信任白名单不受影响。私聊可用 /adadd 类型 内容 [1|2]、/addel 编号、/adlist 维护共享库。",
+                List.of(
+                        (p.enabled ? "关闭总开关" : "开启总开关") + "##mod:ad:enabled%%处置：" + SuperAntiAdService.punishActionLabel(p.punishAction) + "##mod:ad:action",
+                        (p.blockHiddenLinks ? "关" : "开") + "隐藏链接##mod:ad:links%%" + (p.blockCustomEmoji ? "关" : "开") + "表情拼字##mod:ad:emoji",
+                        (p.blockInlineBotAds ? "关" : "开") + "内联按钮##mod:ad:inline%%" + (p.blockExternalAndStory ? "关" : "开") + "外引/Story##mod:ad:external",
+                        (p.blockProfileAds ? "关" : "开") + "账号画像##mod:ad:profile%%" + (p.useSharedBlacklist ? "关" : "开") + "共享黑名单##mod:ad:shared",
                         "返回工作台##mod:desk"));
     }
 

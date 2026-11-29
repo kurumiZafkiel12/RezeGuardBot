@@ -22,6 +22,8 @@ public class GroupConfigTransferService {
     private final AdminModerationCommands adminCommands;
     private final ModerationRules moderationRules;
     private final AuditLogService audit;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private SuperAntiAdService superAntiAd;
 
     public GroupConfigTransferService(GroupInfoService groupInfoService,
                                       GroupGuardPolicyService guardPolicy,
@@ -67,6 +69,19 @@ public class GroupConfigTransferService {
                 "action", warns.warnAction,
                 "expireDays", warns.expireDays
         ));
+        if (superAntiAd != null) {
+            SuperAntiAdService.AntiAdPolicy ad = superAntiAd.getPolicy(groupId);
+            snapshot.put("superAntiAd", Map.of(
+                    "enabled", ad.enabled,
+                    "hiddenLinks", ad.blockHiddenLinks,
+                    "customEmoji", ad.blockCustomEmoji,
+                    "inlineBotAds", ad.blockInlineBotAds,
+                    "externalAndStory", ad.blockExternalAndStory,
+                    "profileAds", ad.blockProfileAds,
+                    "sharedBlacklist", ad.useSharedBlacklist,
+                    "punishAction", ad.punishAction
+            ));
+        }
         snapshot.put("moderationRules", Map.of(
                 "observe", rulePolicy.observe,
                 "duplicates", rulePolicy.duplicates,
@@ -101,6 +116,9 @@ public class GroupConfigTransferService {
 
         guardPolicy.savePolicy(targetGroupId, actor, guardPolicy.getPolicy(sourceGroupId));
         adminCommands.saveWarnSettings(targetGroupId, actor, adminCommands.getWarnSettings(sourceGroupId));
+        if (superAntiAd != null) {
+            superAntiAd.savePolicy(targetGroupId, actor, superAntiAd.getPolicy(sourceGroupId));
+        }
 
         ModerationRules.Policy sourceRulePolicy = moderationRules.policy(sourceGroupId);
         moderationRules.setMode(targetGroupId, actor, sourceRulePolicy.observe);

@@ -545,7 +545,8 @@ public class BotHelper {
         Message message = update.getMessage();
         String input = message.getText().trim();
         String command = input.split("\\s+", 2)[0].toLowerCase(java.util.Locale.ROOT);
-        if (!List.of("/myreports", "/ruleadd", "/ruledel", "/ruletest", "/exportcfg", "/copycfg").contains(command)) return false;
+        if (!List.of("/myreports", "/ruleadd", "/ruledel", "/ruletest", "/exportcfg", "/copycfg",
+                "/adadd", "/addel", "/adlist").contains(command)) return false;
         long user = message.getFrom().getId();
         String group = !"/myreports".equals(command) && canUseSettings(sender, user)
                 ? addRuleCacheMap.getGroupIdForUser(Long.toString(user)) : null;

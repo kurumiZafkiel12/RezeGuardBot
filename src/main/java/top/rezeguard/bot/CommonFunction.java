@@ -71,6 +71,7 @@ public class CommonFunction {
     @Autowired private ModerationRules moderationRules;
     @Autowired private GroupGuardPolicyService groupGuardPolicyService;
     @Autowired private AdminModerationCommands adminModerationCommands;
+    @Autowired private SuperAntiAdService superAntiAdService;
 
     @Autowired
     private EmojiCaptchaService emojiCaptchaService;
@@ -396,7 +397,8 @@ public class CommonFunction {
                         if (pendingVerificationGuard.check(sender, update)) {
                             return;
                         }
-                        if (groupGuardPolicyService.checkAndEnforce(sender, update)) {
+                        if (groupGuardPolicyService.checkAndEnforce(sender, update)
+                                || superAntiAdService.checkAndEnforce(sender, update)) {
                             return;
                         }
                         String text = update.getMessage().getText();
@@ -421,7 +423,8 @@ public class CommonFunction {
                     if (pendingVerificationGuard.check(sender, update)) {
                         return;
                     }
-                    if (groupGuardPolicyService.checkAndEnforce(sender, update)) {
+                    if (groupGuardPolicyService.checkAndEnforce(sender, update)
+                            || superAntiAdService.checkAndEnforce(sender, update)) {
                         return;
                     }
                     if (StringUtils.hasText(update.getMessage().getCaption())) {

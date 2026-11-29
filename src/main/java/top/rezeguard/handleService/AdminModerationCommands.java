@@ -242,6 +242,28 @@ public class AdminModerationCommands {
         }
     }
 
+    public String recordAutomatedWarning(AbsSender sender, String groupId, long userId, String reason, Integer messageId) {
+        WarnSettings settings = getWarnSettings(groupId);
+        long now = System.currentTimeMillis() / 1000L;
+        long expiresAt = now + settings.expireDays * 86400L;
+        String safeReason = StringUtils.hasText(reason) ? reason.substring(0, Math.min(reason.length(), 180)) : "自动拦截广告";
+        db.update("DELETE FROM group_user_warnings WHERE group_id=? AND user_id=? AND expires_at<=?",
+                Long.parseLong(groupId), userId, now);
+        db.update("INSERT INTO group_user_warnings(group_id, user_id, actor_id, reason, created_at, expires_at) VALUES(?,?,?,?,?,?)",
+                Long.parseLong(groupId), userId, 0L, safeReason, now, expiresAt);
+        Integer activeCount = db.queryForObject(
+                "SELECT COUNT(*) FROM group_user_warnings WHERE group_id=? AND user_id=? AND expires_at>?",
+                Integer.class, Long.parseLong(groupId), userId, now);
+        int count = activeCount == null ? 1 : activeCount;
+        if (count >= settings.warnLimit) {
+            String punishment = applyWarnPunishment(sender, groupId, userId, settings.warnAction);
+            db.update("DELETE FROM group_user_warnings WHERE group_id=? AND user_id=?",
+                    Long.parseLong(groupId), userId);
+            return "警告达上限(" + count + "/" + settings.warnLimit + ")，已自动执行：" + punishment;
+        }
+        return "记警告(" + count + "/" + settings.warnLimit + ")";
+    }
+
     public static String actionLabel(String action) {
         if ("ban".equals(action)) return "永久封禁";
         if ("kick".equals(action)) return "移出群组";
