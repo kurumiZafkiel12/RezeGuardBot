@@ -19,6 +19,8 @@ public class ModerationConsole {
     private final AntiRaidService raid;
     private final ReportInbox reports;
     private final ModerationRules rules;
+    @org.springframework.beans.factory.annotation.Autowired
+    private top.rezeguard.utils.ruleCacheMap.AddRuleCacheMap sessions = new top.rezeguard.utils.ruleCacheMap.AddRuleCacheMap();
     private final SendContent content;
 
     public ModerationConsole(AntiRaidService raid, ReportInbox reports, ModerationRules rules, SendContent content) {
@@ -203,9 +205,13 @@ public class ModerationConsole {
 
     private void render(AbsSender sender, Update update, String text, List<String> buttons) throws TelegramApiException {
         KeywordsFormat view = new KeywordsFormat();
-        view.setReplyText(text);
+        String user = update.getCallbackQuery().getFrom().getId().toString();
+        String[] section = text.split("\n", 2);
+        view.setReplyText(top.rezeguard.utils.ManagementMenu.header(section[0],
+                sessions.getGroupNameForUser(user), sessions.getGroupIdForUser(user))
+                + (section.length == 2 ? top.rezeguard.utils.ManagementMenu.escape(section[1]) : ""));
         view.setKeywordsButtons(buttons);
-        EditMessageText edit = content.editResponseMessage(update, view, "def");
+        EditMessageText edit = content.editResponseMessage(update, view, "html");
         edit.setDisableWebPagePreview(true);
         try {
             sender.execute(edit);

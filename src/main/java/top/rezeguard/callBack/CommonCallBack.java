@@ -41,8 +41,8 @@ public class CommonCallBack {
         GroupInfoWithBLOBs groupInfoWithBLOBs = groupInfoService.selAllByGroupId(addRuleCacheMap.getGroupIdForUser(userId));
         String groupName = groupInfoWithBLOBs.getGroupname();
         String keyWords = groupInfoWithBLOBs.getKeywords();
-        String crontabFlag = "";
-        String text = "";
+        String crontabFlag = groupInfoWithBLOBs.getCrontabflag();
+        String text = "保存失败，请重试。";
         GroupInfoWithBLOBs groupInfoWithBLOBs1 = new GroupInfoWithBLOBs();
         if ("close".equals(groupInfoWithBLOBs.getCrontabflag())) {
             groupInfoWithBLOBs1.setCrontabflag("open");
@@ -68,7 +68,11 @@ public class CommonCallBack {
         keywordsButtons.add("🌊防刷屏模式##antiFlood%%💎其他群组设置##otherGroupSetting");
         keywordsButtons.add("👨🏻‍💻仓库地址$$https://github.com/kurumiZafkiel12/RezeGuardBot%%👥官方群组$$https://t.me/rezeguardbot");
         keywordsButtons.add("返回##backMainMenu");
-        keywordsFormat.setReplyText(text + "\n当前群组：<b>" + addRuleCacheMap.getGroupNameForUser(userId) + "</b>\n当前群组ID：<b>" + addRuleCacheMap.getGroupIdForUser(userId) + "</b>\n当前可输入状态：<b>" + addRuleCacheMap.getKeywordsFlagForUser(userId) + "</b>\n当前定时发送消息状态：<b>" + crontabFlag + "</b>\n当前AI状态：<b>" + addRuleCacheMap.getAiFlagForUser(userId) + "</b>\n⚡️请选择一个操作!⚡️");
+        groupInfoWithBLOBs = groupInfoService.selAllByGroupId(addRuleCacheMap.getGroupIdForUser(userId));
+        crontabFlag = groupInfoWithBLOBs.getCrontabflag();
+        keywordsFormat.setReplyText(top.rezeguard.utils.ManagementMenu.header("定时消息",
+                addRuleCacheMap.getGroupNameForUser(userId), addRuleCacheMap.getGroupIdForUser(userId))
+                + "状态：" + top.rezeguard.utils.ManagementMenu.flag(crontabFlag) + "\n" + text);
         keywordsFormat.setKeywordsButtons(keywordsButtons);
         addRuleCacheMap.updateUserMapping(userId, addRuleCacheMap.getGroupIdForUser(userId), addRuleCacheMap.getGroupNameForUser(userId), addRuleCacheMap.getKeywordsFlagForUser(userId), addRuleCacheMap.getAiFlagForUser(userId), crontabFlag);
         sender.execute(sendContent.editResponseMessage(update, keywordsFormat, "html"));

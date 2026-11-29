@@ -40,6 +40,10 @@ public class SetGroupSettingView {
     @Autowired private AntiRaidService antiRaid;
 
     public void hadleCallBack(AbsSender sender, Update update) throws TelegramApiException {
+        showGroupSettings(sender, update, "");
+    }
+
+    private void showGroupSettings(AbsSender sender, Update update, String feedback) throws TelegramApiException {
         String userId = update.getCallbackQuery().getFrom().getId().toString();
         GroupInfoWithBLOBs groupInfoWithBLOBs = groupInfoService.selAllByGroupId(addRuleCacheMap.getGroupIdForUser(userId));
         List<String> keywordsButtons = new ArrayList<>();
@@ -47,65 +51,32 @@ public class SetGroupSettingView {
         keywordsButtons.add("🔑进群验证设置##changeGroupCheckStatus%%🎉是/否设置进群欢迎词##changeGroupWelcomeStatus");
         keywordsButtons.add("🔍是/否进群昵称违规检测##changeIntoGroupUserNameCheckStatus%%🛡️深度防护设置##enhancedProtection");
         keywordsButtons.add("返回群设置##backMainMenu");
-        keywordsFormat.setReplyText("当前群组：<b>" + addRuleCacheMap.getGroupNameForUser(userId) + "</b>\n当前群组ID：<b>" + addRuleCacheMap.getGroupIdForUser(userId) + "</b>\n当前群组验证状态：<b>" + groupInfoWithBLOBs.getIntogroupcheckflag() + "</b>\n当前进群欢迎状态：<b>" + groupInfoWithBLOBs.getIntogroupwelcomeflag() + "</b>\n当前进群昵称验证状态：<b>" + groupInfoWithBLOBs.getIntogroupusernamecheckflag() + "</b>\n⚡️请选择一个操作!⚡️");
+        keywordsFormat.setReplyText(top.rezeguard.utils.ManagementMenu.header("入群设置",
+                addRuleCacheMap.getGroupNameForUser(userId), addRuleCacheMap.getGroupIdForUser(userId))
+                + "入群验证：" + top.rezeguard.utils.ManagementMenu.flag(groupInfoWithBLOBs.getIntogroupcheckflag())
+                + "\n进群欢迎：" + top.rezeguard.utils.ManagementMenu.flag(groupInfoWithBLOBs.getIntogroupwelcomeflag())
+                + "\n昵称检测：" + top.rezeguard.utils.ManagementMenu.flag(groupInfoWithBLOBs.getIntogroupusernamecheckflag())
+                + (feedback.isEmpty() ? "" : "\n\n" + top.rezeguard.utils.ManagementMenu.escape(feedback)));
         keywordsFormat.setKeywordsButtons(keywordsButtons);
         sender.execute(sendContent.editResponseMessage(update, keywordsFormat, "html"));
     }
 
     public void changeIntoGroupUserNameCheckStatus(AbsSender sender, Update update) throws TelegramApiException {
-        String userId = update.getCallbackQuery().getFrom().getId().toString();
-        GroupInfoWithBLOBs groupInfoWithBLOBs = groupInfoService.selAllByGroupId(addRuleCacheMap.getGroupIdForUser(userId));
-        String intoGroupUserNameCheck = "";
-        String text = "";
-        GroupInfoWithBLOBs groupInfoWithBLOBs1 = new GroupInfoWithBLOBs();
-        if ("close".equals(groupInfoWithBLOBs.getIntogroupusernamecheckflag())) {
-            groupInfoWithBLOBs1.setIntogroupusernamecheckflag("open");
-            if (groupInfoService.updateSelectiveByChatId(groupInfoWithBLOBs1, addRuleCacheMap.getGroupIdForUser(userId))) {
-                intoGroupUserNameCheck = "open";
-                text = "✅进群昵称检测功能已打开";
-            }
-        } else {
-            groupInfoWithBLOBs1.setIntogroupusernamecheckflag("close");
-            if (groupInfoService.updateSelectiveByChatId(groupInfoWithBLOBs1, addRuleCacheMap.getGroupIdForUser(userId))) {
-                intoGroupUserNameCheck = "close";
-                text = "❗️进群昵称检测功能已关闭";
-            }
-        }
-        List<String> keywordsButtons = new ArrayList<>();
-        KeywordsFormat keywordsFormat = new KeywordsFormat();
-        keywordsButtons.add("🔑进群验证设置##changeGroupCheckStatus%%🎉设置进群欢迎词##changeGroupWelcomeStatus");
-        keywordsButtons.add("🔍进群昵称违规检测##changeIntoGroupUserNameCheckStatus%%返回群设置##backMainMenu");
-        keywordsFormat.setReplyText(text + "\n当前群组：<b>" + addRuleCacheMap.getGroupNameForUser(userId) + "</b>\n当前群组ID：<b>" + addRuleCacheMap.getGroupIdForUser(userId) + "</b>\n当前群组验证状态：<b>" + groupInfoWithBLOBs.getIntogroupcheckflag() + "</b>\n当前进群欢迎状态：<b>" + groupInfoWithBLOBs.getIntogroupwelcomeflag() + "</b>\n当前进群昵称验证状态：<b>" + intoGroupUserNameCheck + "</b>\n⚡️请选择一个操作!⚡️");
-        keywordsFormat.setKeywordsButtons(keywordsButtons);
-        sender.execute(sendContent.editResponseMessage(update, keywordsFormat, "html"));
+        String groupId = verificationGroup(update);
+        GroupInfoWithBLOBs current = groupInfoService.selAllByGroupId(groupId);
+        GroupInfoWithBLOBs change = new GroupInfoWithBLOBs();
+        change.setIntogroupusernamecheckflag("open".equals(current.getIntogroupusernamecheckflag()) ? "close" : "open");
+        showGroupSettings(sender, update, groupInfoService.updateSelectiveByChatId(change, groupId)
+                ? "设置已保存。" : "保存失败，请重试。");
     }
 
     public void changeGroupWelcomeStatus(AbsSender sender, Update update) throws TelegramApiException {
-        String userId = update.getCallbackQuery().getFrom().getId().toString();
-        GroupInfoWithBLOBs groupInfoWithBLOBs = groupInfoService.selAllByGroupId(addRuleCacheMap.getGroupIdForUser(userId));
-        String intoGroupWelcome = "";
-        String text = "";
-        GroupInfoWithBLOBs groupInfoWithBLOBs1 = new GroupInfoWithBLOBs();
-        if ("close".equals(groupInfoWithBLOBs.getIntogroupwelcomeflag())) {
-            groupInfoWithBLOBs1.setIntogroupwelcomeflag("open");
-            if (groupInfoService.updateSelectiveByChatId(groupInfoWithBLOBs1, addRuleCacheMap.getGroupIdForUser(userId))) {
-                intoGroupWelcome = "open";
-                text = "✅进群欢迎功能已打开";
-            }
-        } else {
-            groupInfoWithBLOBs1.setIntogroupwelcomeflag("close");
-            if (groupInfoService.updateSelectiveByChatId(groupInfoWithBLOBs1, addRuleCacheMap.getGroupIdForUser(userId))) {
-                intoGroupWelcome = "close";
-                text = "❗️进群欢迎功能已关闭";
-            }
-        }
-        List<String> keywordsButtons = new ArrayList<>();
-        KeywordsFormat keywordsFormat = new KeywordsFormat();
-        keywordsButtons.add("🔑进群验证设置##changeGroupCheckStatus%%🎉设置进群欢迎词##changeGroupWelcomeStatus");
-        keywordsButtons.add("🔍进群昵称违规检测##changeIntoGroupUserNameCheckStatus%%返回群设置##backMainMenu");
-        keywordsFormat.setReplyText(text + "\n当前群组：<b>" + addRuleCacheMap.getGroupNameForUser(userId) + "</b>\n当前群组ID：<b>" + addRuleCacheMap.getGroupIdForUser(userId) + "</b>\n当前群组验证状态：<b>" + groupInfoWithBLOBs.getIntogroupcheckflag() + "</b>\n当前进群欢迎状态：<b>" + intoGroupWelcome + "</b>\n当前进群昵称验证状态：<b>" + groupInfoWithBLOBs.getIntogroupusernamecheckflag() + "</b>\n⚡️请选择一个操作!⚡️");
-        keywordsFormat.setKeywordsButtons(keywordsButtons);
-        sender.execute(sendContent.editResponseMessage(update, keywordsFormat, "html"));
+        String groupId = verificationGroup(update);
+        GroupInfoWithBLOBs current = groupInfoService.selAllByGroupId(groupId);
+        GroupInfoWithBLOBs change = new GroupInfoWithBLOBs();
+        change.setIntogroupwelcomeflag("open".equals(current.getIntogroupwelcomeflag()) ? "close" : "open");
+        showGroupSettings(sender, update, groupInfoService.updateSelectiveByChatId(change, groupId)
+                ? "设置已保存。" : "保存失败，请重试。");
     }
 
     public void changeGroupCheckStatus(AbsSender sender, Update update) throws TelegramApiException {
@@ -123,8 +94,8 @@ public class SetGroupSettingView {
                 : "joinChannel".equals(mode) ? "关注关联频道" : "算术验证";
         String groupName = addRuleCacheMap.getGroupNameForUser(userId);
         KeywordsFormat page = new KeywordsFormat();
-        page.setReplyText("<b>入群验证 · " + HtmlUtils.htmlEscape(groupName == null ? groupId : groupName) + "</b>"
-                + "\n状态：" + (enabled ? "已开启" : "已关闭") + "\n当前方式：" + selected
+        page.setReplyText(top.rezeguard.utils.ManagementMenu.header("入群验证", groupName, groupId)
+                + "状态：" + top.rezeguard.utils.ManagementMenu.flag(settings.getIntogroupcheckflag()) + "\n当前方式：" + selected
                 + (HighDefenseVerification.MODE.equals(mode) ? "\n" + verification.status(Long.parseLong(groupId)) : "")
                 + "\n\n高防：新人先完成私聊验证，再在群里发言。"
                 + "\n渐进：允许新人先入群，验证前发言会触发拦截。"

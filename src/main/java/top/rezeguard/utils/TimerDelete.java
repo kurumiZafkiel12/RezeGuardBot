@@ -27,6 +27,12 @@ import java.util.Date;
 
 @Component
 public class TimerDelete {
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(TimerDelete.class);
+
+    private void logVerificationExhausted(String chatId, Long userId, Integer messageId) {
+        LOG.warn("Verification restriction retries exhausted: chatId={}, userId={}, messageId={}, retries=3; session retained",
+                chatId, userId, messageId);
+    }
 
     @Autowired
     private TaskScheduler taskScheduler;
@@ -156,31 +162,48 @@ public class TimerDelete {
      * 禁言直接构造 RestrictChatMember,避免注入 RestrictOrUnrestrictUser 造成循环依赖。
      */
     public void deleteMessageNotifyAndRestrictAfterDelay(AbsSender sender, SendMessage sendMessage, String chatId, Integer messageId, int delayInSeconds, Long userId, int notifyDelay) {
+        scheduleVerificationTimeout(sender, sendMessage, chatId, messageId, delayInSeconds, userId, notifyDelay, 0);
+    }
+
+    // Initial deadline stays unchanged; retry at most three times with 15/30/60s backoff.
+    // Exhaustion keeps the session available for verification or administrator recovery.
+    private void scheduleVerificationTimeout(AbsSender sender, SendMessage sendMessage, String chatId,
+            Integer messageId, int delayInSeconds, Long userId, int notifyDelay, int retry) {
         Runnable task = () -> {
             synchronized (captchaManagerCacheMap.lock(userId.toString(), chatId)) {
                 if (messageId == null || !messageId.equals(captchaManagerCacheMap.getMessageIdForUser(userId.toString(), chatId))) return;
-                captchaManager.clearMappingsForUser(userId.toString(), chatId);
-                captchaManagerCacheMap.clearMappingsForUser(userId.toString(), chatId);
-                deleteByMessageIdImmediately(sender, chatId, messageId);
+                boolean restricted;
                 try {
-                    try {
-                        RestrictChatMember restrictChatMember = new RestrictChatMember();
-                        restrictChatMember.setChatId(chatId);
-                        restrictChatMember.setUserId(userId);
-                        ChatPermissions permissions = new ChatPermissions();
-                        permissions.setCanSendMessages(false);
-                        permissions.setCanSendOtherMessages(false);
-                        permissions.setCanSendPolls(false);
-                        permissions.setCanAddWebPagePreviews(false);
-                        permissions.setCanInviteUsers(false);
-                        permissions.setCanPinMessages(false);
-                        permissions.setCanChangeInfo(false);
-                        restrictChatMember.setPermissions(permissions);
-                        restrictChatMember.setUntilDate((int) Instant.now().getEpochSecond());
-                        sender.execute(restrictChatMember);
-                    } catch (TelegramApiException e) {
-                        // 禁言失败不阻断提示消息
+                    RestrictChatMember restrictChatMember = new RestrictChatMember();
+                    restrictChatMember.setChatId(chatId);
+                    restrictChatMember.setUserId(userId);
+                    ChatPermissions permissions = new ChatPermissions();
+                    permissions.setCanSendMessages(false);
+                    permissions.setCanSendOtherMessages(false);
+                    permissions.setCanSendPolls(false);
+                    permissions.setCanAddWebPagePreviews(false);
+                    permissions.setCanInviteUsers(false);
+                    permissions.setCanPinMessages(false);
+                    permissions.setCanChangeInfo(false);
+                    restrictChatMember.setPermissions(permissions);
+                    restrictChatMember.setUntilDate((int) Instant.now().getEpochSecond());
+                    restricted = Boolean.TRUE.equals(sender.execute(restrictChatMember));
+                } catch (TelegramApiException e) {
+                    restricted = false;
+                }
+                if (!restricted) {
+                    if (retry < 3) {
+                        scheduleVerificationTimeout(sender, sendMessage, chatId, messageId,
+                                15 << retry, userId, notifyDelay, retry + 1);
+                    } else {
+                        logVerificationExhausted(chatId, userId, messageId);
                     }
+                    return;
+                }
+                try {
+                    captchaManager.clearMappingsForUser(userId.toString(), chatId);
+                    captchaManagerCacheMap.clearMappingsForUser(userId.toString(), chatId);
+                    deleteByMessageIdImmediately(sender, chatId, messageId);
                     Message message = sender.execute(sendMessage);
                     deleteMessageByMessageIdDelay(sender, chatId, message.getMessageId(), notifyDelay);
                 } catch (TelegramApiException e) {

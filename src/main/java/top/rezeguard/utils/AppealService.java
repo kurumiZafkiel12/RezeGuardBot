@@ -126,7 +126,11 @@ public class AppealService {
         String groupId = parts[1];
         String userId = parts[2];
 
-        restrictOrUnrestrictUser.unrestrictUser(sender, Long.valueOf(userId), groupId);
+        if (!restrictOrUnrestrictUser.unrestrictUser(sender, Long.valueOf(userId), groupId)) {
+            answer.setText("暂时无法确认解除限制，请重试或联系管理员。");
+            sender.execute(answer);
+            return;
+        }
         BotRecord zeroRecord = new BotRecord();
         zeroRecord.setViolationcount(0);
         zeroRecord.setNormalcount(0);
@@ -159,12 +163,33 @@ public class AppealService {
 
     private boolean isAdminCallback(AbsSender sender, Update update, AnswerCallbackQuery answer) throws TelegramApiException {
         CallbackQuery callbackQuery = update.getCallbackQuery();
+        String[] target = callbackQuery.getData().split("_", -1);
+        if (target.length != 3 || callbackQuery.getMessage() == null
+                || !target[1].equals(callbackQuery.getMessage().getChatId().toString())
+                || !target[2].matches("[1-9][0-9]{0,18}")) {
+            answer.setText("无效的申诉数据，请重新打开原群消息。");
+            sender.execute(answer);
+            return false;
+        }
+        try {
+            Long.parseLong(target[2]);
+        } catch (NumberFormatException e) {
+            answer.setText("无效的申诉数据，请重新打开原群消息。");
+            sender.execute(answer);
+            return false;
+        }
         String chatId = callbackQuery.getMessage().getChatId().toString();
-        for (ChatMember admin : adminList.getAdmins(sender, chatId)) {
-            if ("GroupAnonymousBot".equals(callbackQuery.getFrom().getUserName())
-                    || admin.getUser().getId().equals(callbackQuery.getFrom().getId())) {
+        try {
+            ChatMember member = sender.execute(org.telegram.telegrambots.meta.api.methods.groupadministration.GetChatMember
+                    .builder().chatId(chatId).userId(callbackQuery.getFrom().getId()).build());
+            if (member instanceof org.telegram.telegrambots.meta.api.objects.chatmember.ChatMemberOwner
+                    || member instanceof org.telegram.telegrambots.meta.api.objects.chatmember.ChatMemberAdministrator) {
                 return true;
             }
+        } catch (TelegramApiException e) {
+            answer.setText("暂时无法核验管理权限，请重试。");
+            sender.execute(answer);
+            return false;
         }
         answer.setText("❌你无权执行该操作！");
         sender.execute(answer);

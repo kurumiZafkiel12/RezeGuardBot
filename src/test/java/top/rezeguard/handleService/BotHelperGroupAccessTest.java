@@ -35,12 +35,50 @@ import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class BotHelperGroupAccessTest {
+    @Mock private top.rezeguard.callBack.CommonCallBack commonCallBack;
     @Mock private AuditLogService auditLogs;
     @Mock private ModerationConsole moderationConsole;
     @Mock private AddRuleCacheMap sessions;
     @Mock private SendContent content;
     @Mock private AbsSender sender;
     @InjectMocks private BotHelper bot;
+
+    @Test
+    void ordinarySettingsCannotRunFromGroupChat() throws Exception {
+        Update update = auditCallback(-1001L, "supergroup");
+        update.getCallbackQuery().setData("aiOption");
+        bot.handleCallbackQuery(sender, update);
+        verifyNoInteractions(commonCallBack);
+    }
+
+    @Test
+    void ordinarySettingsRequireAnActiveMessage() throws Exception {
+        Update update = auditCallback(42L, "private");
+        update.getCallbackQuery().setData("aiOption");
+        bot.handleCallbackQuery(sender, update);
+        verifyNoInteractions(commonCallBack);
+    }
+
+    @Test
+    void stalePrivateSettingsCannotUseAnotherGroupContext() throws Exception {
+        when(sessions.getSettingsMessage(42L)).thenReturn(8);
+        when(sessions.getGroupIdForUser("42")).thenReturn("-1002");
+        Update update = auditCallback(42L, "private");
+        update.getCallbackQuery().setData("aiOption");
+        bot.handleCallbackQuery(sender, update);
+        verifyNoInteractions(commonCallBack);
+    }
+
+    @Test
+    void currentPrivateSettingsStillDispatchAfterLivePermissionCheck() throws Exception {
+        when(sessions.getSettingsMessage(42L)).thenReturn(7);
+        when(sessions.getGroupIdForUser("42")).thenReturn("-1001");
+        when(sender.execute(any(GetChatMember.class))).thenReturn(new ChatMemberOwner());
+        Update update = auditCallback(42L, "private");
+        update.getCallbackQuery().setData("aiOption");
+        bot.handleCallbackQuery(sender, update);
+        verify(commonCallBack).aiOption(sender, update);
+    }
 
     @Test
     void moderationWorkspaceDoesNotRunGroupCallbacks() throws Exception {

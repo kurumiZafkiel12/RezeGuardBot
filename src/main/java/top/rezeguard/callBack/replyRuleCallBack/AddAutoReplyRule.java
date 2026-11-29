@@ -74,6 +74,15 @@ public class AddAutoReplyRule {
                                 }
                                 Object response = sendContent.createResponseMessage(update, new KeywordsFormat(waitRule), "html");
                                 transferResponse(sender, response);
+                            } else {
+                                KeywordsFormat failure = new KeywordsFormat();
+                                failure.setReplyText(top.rezeguard.utils.ManagementMenu.header("规则设置",
+                                        addRuleCacheMap.getGroupNameForUser(userId), addRuleCacheMap.getGroupIdForUser(userId))
+                                        + "保存失败，请重试。规则尚未添加。");
+                                failure.setKeywordsButtons(java.util.List.of("返回规则设置##backToAutoReply"));
+                                SendMessage response = (SendMessage) sendContent.createResponseMessage(update, failure, "html");
+                                int messageId = sender.execute(response).getMessageId();
+                                addRuleCacheMap.setSettingsMessage(update.getMessage().getFrom().getId(), messageId);
                             }
                         }
                     }

@@ -8,6 +8,7 @@ import org.telegram.telegrambots.meta.api.methods.AnswerCallbackQuery;
 import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
 import org.telegram.telegrambots.meta.api.methods.groupadministration.GetChatMember;
 import org.telegram.telegrambots.meta.api.methods.updatingmessages.EditMessageText;
+import org.telegram.telegrambots.meta.api.methods.updatingmessages.EditMessageReplyMarkup;
 import org.telegram.telegrambots.meta.api.objects.chatmember.ChatMemberAdministrator;
 import org.telegram.telegrambots.meta.api.objects.chatmember.ChatMemberOwner;
 import org.telegram.telegrambots.meta.api.objects.replykeyboard.InlineKeyboardMarkup;
@@ -136,6 +137,10 @@ public class BotHelper {
 
     private static final int GROUPS_PER_PAGE = 8;
 
+    // Home/list navigation never grants settings authority. Only a rendered list is cleaned.
+    private final java.util.Map<Long, Integer> navigation = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Map<Long, Integer> groupLists = new java.util.concurrent.ConcurrentHashMap<>();
+
     public void sendPrivateHome(AbsSender sender, Update update) throws TelegramApiException {
         List<String> buttons = new ArrayList<>();
         long user = update.hasCallbackQuery() ? update.getCallbackQuery().getFrom().getId() : update.getMessage().getFrom().getId();
@@ -155,11 +160,15 @@ public class BotHelper {
                 ? "选择要管理的群组，或把蕾塞添加到新群组。"
                 : "选择要管理的群组。若要添加到新群组，请让 Bot 所有者在 @BotFather 启用加群权限。");
         if (!pending.isEmpty()) home.setReplyText("你有待完成的入群验证。请选择对应的群。");
+        int id;
         if (update.hasCallbackQuery()) {
             sender.execute(sendContent.editResponseMessage(update, home, "def"));
+            id = update.getCallbackQuery().getMessage().getMessageId();
         } else {
-            sender.execute((SendMessage) sendContent.createResponseMessage(update, home, "def"));
+            id = sender.execute((SendMessage) sendContent.createResponseMessage(update, home, "def")).getMessageId();
         }
+        navigation.put(user, id);
+        groupLists.remove(user);
     }
 
     private ChatMember getMember(AbsSender sender, String groupId, long userId) throws TelegramApiException {
@@ -251,20 +260,47 @@ public class BotHelper {
             return;
         }
 
+        // Invalidate before changing context: a failed Telegram render must not
+        // authorize the previous group's message against the new group.
+        Integer previous = addRuleCacheMap.getSettingsMessage(userId);
+        if (previous != null) exitSettingsIfActive(userId, previous);
+        Integer list = groupLists.remove(userId);
+        navigation.remove(userId);
         String user = Long.toString(userId);
         String groupName = StringUtils.hasText(group.getGroupname()) ? group.getGroupname() : groupId;
         addRuleCacheMap.updateUserMapping(user, groupId, groupName,
                 "notallow", "open".equals(group.getAiflag()) ? "open" : "close",
                 "open".equals(group.getCrontabflag()) ? "open" : "close");
         deleteRuleCacheMap.updateUserMapping(user, groupId, groupName, "notdelete");
+        // A fresh message is the context generation token. Reusing a message
+        // across groups would let an already queued legacy callback target B.
+        try {
+            addRuleCacheMap.setSettingsMessage(userId, renderGroupSettings(sender, update, user, true));
+        } catch (TelegramApiException e) {
+            addRuleCacheMap.clearMappingsForUser(user);
+            deleteRuleCacheMap.clearMappingsForUser(user);
+            throw e;
+        } finally {
+            Integer active = addRuleCacheMap.getSettingsMessage(userId);
+            clearOldKeyboard(sender, userId, previous, active);
+            if (!java.util.Objects.equals(previous, list)) clearOldKeyboard(sender, userId, list, active);
+        }
         if (fromButton) {
-            renderGroupSettings(sender, update, user);
-            addRuleCacheMap.setSettingsMessage(userId, update.getCallbackQuery().getMessage().getMessageId());
             AnswerCallbackQuery answer = new AnswerCallbackQuery();
             answer.setCallbackQueryId(update.getCallbackQuery().getId());
+            answer.setText("已打开群设置，请使用新菜单。");
             sender.execute(answer);
-        } else {
-            addRuleCacheMap.setSettingsMessage(userId, renderGroupSettings(sender, update, user));
+        }
+    }
+
+    private void clearOldKeyboard(AbsSender sender, long user, Integer old, Integer active) {
+        if (old == null || old.equals(active)) return;
+        EditMessageReplyMarkup cleanup = new EditMessageReplyMarkup();
+        cleanup.setChatId(Long.toString(user));
+        cleanup.setMessageId(old);
+        cleanup.setReplyMarkup(new InlineKeyboardMarkup(Collections.emptyList()));
+        try { sender.execute(cleanup); } catch (TelegramApiException ignored) {
+            // Cosmetic only: authority was already revoked.
         }
     }
 
@@ -290,6 +326,9 @@ public class BotHelper {
                 : "选择要管理的群组。");
         message.setReplyMarkup(new InlineKeyboardMarkup(rows));
         sender.execute(message);
+        long user = callback.getFrom().getId();
+        navigation.put(user, message.getMessageId());
+        groupLists.put(user, message.getMessageId());
     }
 
     private InlineKeyboardButton button(String label, String callback) {
@@ -311,6 +350,10 @@ public class BotHelper {
 
 
     private Integer renderGroupSettings(AbsSender sender, Update update, String userId) throws TelegramApiException {
+        return renderGroupSettings(sender, update, userId, false);
+    }
+
+    private Integer renderGroupSettings(AbsSender sender, Update update, String userId, boolean fresh) throws TelegramApiException {
 
         List<String> keywordsButtons = new ArrayList<>();
         KeywordsFormat keywordsFormat = new KeywordsFormat();
@@ -320,12 +363,12 @@ public class BotHelper {
         keywordsButtons.add("防护概览##protectionOverview%%群管工作台##mod:desk");
         keywordsButtons.add("返回群组列表##manageGroups:0");
         keywordsButtons.add("关闭##closeMenu");
-        String groupName = HtmlUtils.htmlEscape(addRuleCacheMap.getGroupNameForUser(userId));
-        keywordsFormat.setReplyText("正在设置 <b>" + groupName + "</b>\n"
-                + "定时消息：" + ("open".equals(addRuleCacheMap.getCrontabFlagForUser(userId)) ? "已开启" : "已关闭") + "\n"
-                + "AI 审核：" + ("open".equals(addRuleCacheMap.getAiFlagForUser(userId)) ? "已开启" : "已关闭"));
+        keywordsFormat.setReplyText(top.rezeguard.utils.ManagementMenu.header("群设置",
+                addRuleCacheMap.getGroupNameForUser(userId), addRuleCacheMap.getGroupIdForUser(userId))
+                + "定时消息：" + top.rezeguard.utils.ManagementMenu.flag(addRuleCacheMap.getCrontabFlagForUser(userId)) + "\n"
+                + "AI 审核：" + top.rezeguard.utils.ManagementMenu.flag(addRuleCacheMap.getAiFlagForUser(userId)));
         keywordsFormat.setKeywordsButtons(keywordsButtons);
-        if (update.hasCallbackQuery()) {
+        if (update.hasCallbackQuery() && !fresh) {
             sender.execute(sendContent.editResponseMessage(update, keywordsFormat, "html"));
             return update.getCallbackQuery().getMessage().getMessageId();
         }
@@ -507,13 +550,27 @@ public class BotHelper {
         long userId = callbackQuery.getFrom().getId();
         boolean privateChat = callbackQuery.getMessage() != null
                 && callbackQuery.getFrom().getId().equals(callbackQuery.getMessage().getChatId());
+        if (privateChat && ("privateHome".equals(callbackData) || callbackData.startsWith("manageGroups:")
+                || callbackData.startsWith("openBoundGroup:") || "closeMenu".equals(callbackData))) {
+            Integer id = callbackQuery.getMessage().getMessageId();
+            boolean current = id.equals(addRuleCacheMap.getSettingsMessage(userId));
+            boolean nav = !"closeMenu".equals(callbackData) && id.equals(navigation.get(userId));
+            if (!current && !nav) {
+                answer.setText("这条菜单已失效，请从 /start 重新打开群设置。");
+                sender.execute(answer);
+                return;
+            }
+        }
         if (privateChat && ("privateHome".equals(callbackData) || callbackData.matches("manageGroups:[0-9]{1,9}"))) {
+            int id = callbackQuery.getMessage().getMessageId();
+            exitSettingsIfActive(userId, id);
+            navigation.remove(userId, id);
+            groupLists.remove(userId, id);
             if ("privateHome".equals(callbackData)) {
                 sendPrivateHome(sender, update);
             } else {
                 showBoundGroups(sender, update, Integer.parseInt(callbackData.substring("manageGroups:".length())));
             }
-            exitSettingsIfActive(userId, callbackQuery.getMessage().getMessageId());
             sender.execute(answer);
             return;
         }
@@ -526,6 +583,11 @@ public class BotHelper {
             if (privateChat && exitSettings) {
                 exitSettingsIfActive(userId, callbackQuery.getMessage().getMessageId());
             }
+            if (privateChat && !exitSettings) {
+                Integer id = callbackQuery.getMessage().getMessageId();
+                navigation.remove(userId, id);
+                groupLists.remove(userId, id);
+            }
             boolean closed = timerDelete.closePrivateMenu(sender, update);
             String confirmation = exitSettings ? "已退出群设置" : "菜单已关闭";
             answer.setText(closed ? confirmation : "这条菜单暂时无法关闭");
@@ -534,6 +596,19 @@ public class BotHelper {
         }
         if ("answerReplyhandle".equals(callbackData)) {
             followChannelVerificationl.answerReplyhandle(sender, update);
+            return;
+        }
+
+        // Public verification/moderation buttons authorize in their own handlers.
+        // Every other callback belongs to the active private settings message.
+        boolean publicAction = callbackData.startsWith("emojiCaptcha_")
+                || callbackData.startsWith("adminUnrestrict") || callbackData.startsWith("adminUnBan")
+                || callbackData.startsWith("adminUnmute") || callbackData.startsWith("appealReq_")
+                || callbackData.startsWith("adminAppealYes_") || callbackData.startsWith("adminAppealNo_")
+                || callbackData.startsWith("raidOff_");
+        if (!publicAction && (!privateChat || addRuleCacheMap.getSettingsMessage(userId) == null)) {
+            answer.setText("请从私聊的群设置打开此页。");
+            sender.execute(answer);
             return;
         }
 
@@ -658,6 +733,8 @@ public class BotHelper {
                 setDeleteView.deleteRuleView(sender, update);
                 break;
             case "backToAutoReply":
+                deleteRuleCacheMap.updateUserMapping(Long.toString(userId), addRuleCacheMap.getGroupIdForUser(Long.toString(userId)),
+                        addRuleCacheMap.getGroupNameForUser(Long.toString(userId)), "notdelete");
                 setAutoReplyMenu.backToAutoReply(sender, update);
                 break;
             case "deleteBackToAutoReply":
