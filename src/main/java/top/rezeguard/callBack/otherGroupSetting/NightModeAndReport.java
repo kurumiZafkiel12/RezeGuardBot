@@ -34,8 +34,7 @@ public class NightModeAndReport {
         KeywordsFormat keywordsFormat = new KeywordsFormat();
         keywordsButtons.add("🌙夜间值守设置##nightSetting%%🔔打开/关闭通知Admin##reportToAdmin");
         keywordsButtons.add("🧹清理无用指令/通知##clearCommand%%🚫反频道马甲模式##spamChannelBot");
-        keywordsButtons.add("◀️返回主菜单##backMainMenu");
-        keywordsButtons.add("❌关闭菜单##closeMenu");
+        keywordsButtons.add("返回群设置##backMainMenu");
         keywordsFormat.setReplyText("当前群组：<b>" + addRuleCacheMap.getGroupNameForUser(userId) + "</b>\n当前群组ID：<b>" + addRuleCacheMap.getGroupIdForUser(userId) + "</b>\n当前通知Admin状态：<b>" + groupInfoWithBLOBs.getReportflag() + "</b>\n当前清理指令/通知状态：<b>" + groupInfoWithBLOBs.getClearinfoflag() + "</b>\n当前反频道马甲模式状态：<b>" + groupInfoWithBLOBs.getChannelspamflag() + "</b>\n⚡️请选择一个操作!⚡️");
         keywordsFormat.setKeywordsButtons(keywordsButtons);
         sender.execute(sendContent.editResponseMessage(update, keywordsFormat, "html"));
@@ -64,8 +63,7 @@ public class NightModeAndReport {
         KeywordsFormat keywordsFormat = new KeywordsFormat();
         keywordsButtons.add("🌙夜间值守设置##nightSetting%%🔔打开/关闭通知Admin##reportToAdmin");
         keywordsButtons.add("🧹清理无用指令/通知##clearCommand%%🚫反频道马甲模式##spamChannelBot");
-        keywordsButtons.add("◀️返回主菜单##backMainMenu");
-        keywordsButtons.add("❌关闭菜单##closeMenu");
+        keywordsButtons.add("返回群设置##backMainMenu");
         keywordsFormat.setReplyText(text + "\n当前群组：<b>" + addRuleCacheMap.getGroupNameForUser(userId) + "</b>\n当前群组ID：<b>" + addRuleCacheMap.getGroupIdForUser(userId) + "</b>\n当前通知Admin状态：<b>" + reportFlag + "</b>\n当前清理指令/通知状态：<b>" + groupInfoWithBLOBs.getClearinfoflag() + "</b>\n当前反频道马甲模式状态：<b>" + groupInfoWithBLOBs.getChannelspamflag() + "</b>\n⚡️请选择一个操作!⚡️");
         keywordsFormat.setKeywordsButtons(keywordsButtons);
         sender.execute(sendContent.editResponseMessage(update, keywordsFormat, "html"));
@@ -95,8 +93,7 @@ public class NightModeAndReport {
         KeywordsFormat keywordsFormat = new KeywordsFormat();
         keywordsButtons.add("🌙夜间值守设置##nightSetting%%🔔打开/关闭通知Admin##reportToAdmin");
         keywordsButtons.add("🧹清理无用指令/通知##clearCommand%%🚫反频道马甲模式##spamChannelBot");
-        keywordsButtons.add("◀️返回主菜单##backMainMenu");
-        keywordsButtons.add("❌关闭菜单##closeMenu");
+        keywordsButtons.add("返回群设置##backMainMenu");
         keywordsFormat.setReplyText(text + "\n当前群组：<b>" + addRuleCacheMap.getGroupNameForUser(userId) + "</b>\n当前群组ID：<b>" + addRuleCacheMap.getGroupIdForUser(userId) + "</b>\n当前通知Admin状态：<b>" + groupInfoWithBLOBs.getReportflag() + "</b>\n当前清理指令/通知状态：<b>" + clearFlag + "</b>\n当前反频道马甲模式状态：<b>" + groupInfoWithBLOBs.getChannelspamflag() + "</b>\n⚡️请选择一个操作!⚡️");
         keywordsFormat.setKeywordsButtons(keywordsButtons);
         sender.execute(sendContent.editResponseMessage(update, keywordsFormat, "html"));
@@ -126,8 +123,7 @@ public class NightModeAndReport {
         KeywordsFormat keywordsFormat = new KeywordsFormat();
         keywordsButtons.add("🌙夜间值守设置##nightSetting%%🔔打开/关闭通知Admin##reportToAdmin");
         keywordsButtons.add("🧹清理无用指令/通知##clearCommand%%🚫反频道马甲模式##spamChannelBot");
-        keywordsButtons.add("◀️返回主菜单##backMainMenu");
-        keywordsButtons.add("❌关闭菜单##closeMenu");
+        keywordsButtons.add("返回群设置##backMainMenu");
         keywordsFormat.setReplyText(text + "\n当前群组：<b>" + addRuleCacheMap.getGroupNameForUser(userId) + "</b>\n当前群组ID：<b>" + addRuleCacheMap.getGroupIdForUser(userId) + "</b>\n当前通知Admin状态：<b>" + groupInfoWithBLOBs.getReportflag() + "</b>\n当前清理指令/通知状态：<b>" + groupInfoWithBLOBs.getClearinfoflag() + "</b>\n当前反频道马甲模式状态：<b>" + spamFlag + "</b>\n⚡️请选择一个操作!⚡️");
         keywordsFormat.setKeywordsButtons(keywordsButtons);
         sender.execute(sendContent.editResponseMessage(update, keywordsFormat, "html"));

@@ -20,8 +20,6 @@ import org.telegram.telegrambots.meta.bots.AbsSender;
 import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
 import top.rezeguard.utils.groupCaptch.CaptchaManager;
 import top.rezeguard.utils.groupCaptch.CaptchaManagerCacheMap;
-import top.rezeguard.utils.ruleCacheMap.AddRuleCacheMap;
-import top.rezeguard.utils.ruleCacheMap.DeleteRuleCacheMap;
 
 import java.io.Serializable;
 import java.time.Instant;
@@ -37,12 +35,6 @@ public class TimerDelete {
     private CheckUser checkUser;
 
     @Autowired
-    private AddRuleCacheMap addRuleCacheMap;
-
-    @Autowired
-    private DeleteRuleCacheMap deleteRuleCacheMap;
-
-    @Autowired
     private SendContent sendContent;
 
     @Autowired
@@ -51,16 +43,11 @@ public class TimerDelete {
     @Autowired
     private CaptchaManagerCacheMap captchaManagerCacheMap;
 
-    public boolean closePrivateMenu(AbsSender sender, Update update, boolean exitSettings) {
+    public boolean closePrivateMenu(AbsSender sender, Update update) {
         CallbackQuery callback = update.getCallbackQuery();
         MaybeInaccessibleMessage message = callback.getMessage();
         if (message == null || !callback.getFrom().getId().equals(message.getChatId())) {
             return false;
-        }
-        if (exitSettings) {
-            String userId = callback.getFrom().getId().toString();
-            addRuleCacheMap.clearMappingsForUser(userId);
-            deleteRuleCacheMap.clearMappingsForUser(userId);
         }
         String chatId = message.getChatId().toString();
         try {

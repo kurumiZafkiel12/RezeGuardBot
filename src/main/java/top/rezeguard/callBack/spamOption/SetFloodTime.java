@@ -49,7 +49,7 @@ public class SetFloodTime {
         keywordsButtons.add("2##floodTime2%%3##floodTime3%%4##floodTime4%%5##floodTime5");
         keywordsButtons.add("6##floodTime6%%7##floodTime7%%8##floodTime8%%9##floodTime9");
         keywordsButtons.add("10##floodTime10%%12##floodTime12%%15##floodTime15%%20##floodTime20");
-        keywordsButtons.add("🔙返回##openAntiFloodFlag");
+        keywordsButtons.add("返回##antiFlood");
         keywordsFormat.setReplyText("当前群组：<b>" + addRuleCacheMap.getGroupNameForUser(userId) + "</b>\n当前群组ID：<b>" + addRuleCacheMap.getGroupIdForUser(userId) + "</b>\n\n👉目前：" + "<b>" + second + "</b>秒内发送" + "<b>" + infoCount + "</b>条消息会触发反刷屏。");
         keywordsFormat.setKeywordsButtons(keywordsButtons);
         sender.execute(sendContent.editResponseMessage(update, keywordsFormat, "html"));

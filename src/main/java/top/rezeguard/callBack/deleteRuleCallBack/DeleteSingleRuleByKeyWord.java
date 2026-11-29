@@ -12,6 +12,7 @@ import top.rezeguard.sqlService.GroupInfoService;
 import top.rezeguard.utils.DeleteGropuRuleMap;
 import top.rezeguard.utils.SendContent;
 import top.rezeguard.utils.ruleCacheMap.DeleteRuleCacheMap;
+import top.rezeguard.utils.ruleCacheMap.AddRuleCacheMap;
 
 import java.util.*;
 
@@ -26,6 +27,9 @@ public class DeleteSingleRuleByKeyWord {
 
     @Autowired
     private DeleteRuleCacheMap deleteRuleCacheMap;
+
+    @Autowired
+    private AddRuleCacheMap addRuleCacheMap;
 
     @Autowired
     private DeleteGropuRuleMap deleteGropuRuleMap;
@@ -60,7 +64,9 @@ public class DeleteSingleRuleByKeyWord {
                             }
                             keywordsButtons.add("◀️返回上一级##deleteBackToAutoReply");
                             keywordsFormat.setKeywordsButtons(keywordsButtons);
-                            sender.execute((SendMessage) sendContent.createResponseMessage(update, keywordsFormat, "html"));
+                            int messageId = sender.execute((SendMessage) sendContent.createResponseMessage(
+                                    update, keywordsFormat, "html")).getMessageId();
+                            addRuleCacheMap.setSettingsMessage(update.getMessage().getFrom().getId(), messageId);
                         }
 
 

@@ -42,8 +42,7 @@ public class NightSetting {
         KeywordsFormat keywordsFormat = new KeywordsFormat();
         keywordsButtons.add("✳️临时开启夜间值守模式##openCanSendMediaFlag%%❎临时关闭夜间值守模式##closeCanSendMediaFlag");
         keywordsButtons.add("👑打开/关闭夜间值守任务##changeNightModeFlag");
-        keywordsButtons.add("◀️返回主菜单##backMainMenu");
-        keywordsButtons.add("❌关闭菜单##closeMenu");
+        keywordsButtons.add("返回##otherGroupSetting");
         keywordsFormat.setReplyText("当前群组：<b>" + addRuleCacheMap.getGroupNameForUser(userId) + "</b>\n当前群组ID：<b>" + addRuleCacheMap.getGroupIdForUser(userId) + "</b>\n当前夜间值守模式状态：<b>" + groupInfoWithBLOBs.getCansendmediaflag() + "</b>\n当前夜间值守任务状态：<b>" + groupInfoWithBLOBs.getNightmodeflag() + "</b>\n<b>⚠️夜间值守任务开关是针对具体的定时任务，如果你想立即打开/关闭夜间值守，请点击第一排的两个临时开关按钮！" + "</b>\n⚡️请选择一个操作!⚡️");
         keywordsFormat.setKeywordsButtons(keywordsButtons);
         sender.execute(sendContent.editResponseMessage(update, keywordsFormat, "html"));
@@ -68,8 +67,7 @@ public class NightSetting {
         KeywordsFormat keywordsFormat = new KeywordsFormat();
         keywordsButtons.add("✳️临时开启夜间值守模式##openCanSendMediaFlag%%❎临时关闭夜间值守模式##closeCanSendMediaFlag");
         keywordsButtons.add("👑打开/关闭夜间值守任务##changeNightModeFlag");
-        keywordsButtons.add("◀️返回主菜单##backMainMenu");
-        keywordsButtons.add("❌关闭菜单##closeMenu");
+        keywordsButtons.add("返回##otherGroupSetting");
         keywordsFormat.setReplyText(text + "当前群组：<b>" + addRuleCacheMap.getGroupNameForUser(userId) + "</b>\n当前群组ID：<b>" + addRuleCacheMap.getGroupIdForUser(userId) + "</b>\n当前夜间值守模式状态：<b>" + canSendMediaFlag + "</b>\n当前夜间值守任务状态：<b>" + groupInfoWithBLOBs.getNightmodeflag() + "</b>\n<b>⚠️夜间值守任务开关是针对具体的定时任务，如果你想立即打开/关闭夜间值守，请点击第一排的两个临时开关按钮！" + "</b>\n⚡️请选择一个操作!⚡️");
         keywordsFormat.setKeywordsButtons(keywordsButtons);
         sender.execute(sendContent.editResponseMessage(update, keywordsFormat, "html"));
@@ -95,8 +93,7 @@ public class NightSetting {
         KeywordsFormat keywordsFormat = new KeywordsFormat();
         keywordsButtons.add("✳️临时开启夜间值守模式##openCanSendMediaFlag%%❎临时关闭夜间值守模式##closeCanSendMediaFlag");
         keywordsButtons.add("👑打开/关闭夜间值守任务##changeNightModeFlag");
-        keywordsButtons.add("◀️返回主菜单##backMainMenu");
-        keywordsButtons.add("❌关闭菜单##closeMenu");
+        keywordsButtons.add("返回##otherGroupSetting");
         keywordsFormat.setReplyText(text + "当前群组：<b>" + addRuleCacheMap.getGroupNameForUser(userId) + "</b>\n当前群组ID：<b>" + addRuleCacheMap.getGroupIdForUser(userId) + "</b>\n当前夜间值守模式状态：<b>" + canSendMediaFlag + "</b>\n当前夜间值守任务状态：<b>" + groupInfoWithBLOBs.getNightmodeflag() + "</b>\n<b>⚠️夜间值守任务开关是针对具体的定时任务，如果你想立即打开/关闭夜间值守，请点击第一排的两个临时开关按钮！" + "</b>\n⚡️请选择一个操作!⚡️");
         keywordsFormat.setKeywordsButtons(keywordsButtons);
         sender.execute(sendContent.editResponseMessage(update, keywordsFormat, "html"));
@@ -132,8 +129,7 @@ public class NightSetting {
         KeywordsFormat keywordsFormat = new KeywordsFormat();
         keywordsButtons.add("✳️临时开启夜间值守模式##openCanSendMediaFlag%%❎临时关闭夜间值守模式##closeCanSendMediaFlag");
         keywordsButtons.add("👑打开/关闭夜间值守任务##changeNightModeFlag");
-        keywordsButtons.add("◀️返回主菜单##backMainMenu");
-        keywordsButtons.add("❌关闭菜单##closeMenu");
+        keywordsButtons.add("返回##otherGroupSetting");
         keywordsFormat.setReplyText(text + "\n当前群组：<b>" + addRuleCacheMap.getGroupNameForUser(userId) + "</b>\n当前群组ID：<b>" + addRuleCacheMap.getGroupIdForUser(userId) + "</b>\n当前夜间值守模式状态：<b>" + groupInfoWithBLOBs.getCansendmediaflag() + "</b>\n当前夜间值守任务状态：<b>" + nightFlag + "</b>\n<b>⚠️夜间值守任务开关是针对具体的定时任务，如果你想立即打开/关闭夜间值守，请点击第一排的两个临时开关按钮！" + "</b>\n⚡️请选择一个操作!⚡️");
         keywordsFormat.setKeywordsButtons(keywordsButtons);
         sender.execute(sendContent.editResponseMessage(update, keywordsFormat, "html"));

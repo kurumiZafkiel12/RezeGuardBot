@@ -6,6 +6,7 @@ import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import top.rezeguard.entity.GroupInfo;
 import top.rezeguard.entity.GroupInfoExample;
 import top.rezeguard.entity.GroupInfoWithBLOBs;
 import top.rezeguard.mapper.GroupInfoMapper;
@@ -41,6 +42,10 @@ public class GroupInfoService {
         GroupInfoExample.Criteria criteria = example.createCriteria();
         criteria.andGroupidEqualTo(chatId);
         return groupInfoMapper.updateByExampleSelective(groupInfoWithBLOBs, example) > 0;
+    }
+
+    public List<GroupInfo> listBoundGroups(long userId, int limit, long offset) {
+        return groupInfoMapper.selectBoundGroups(userId, limit, offset);
     }
 
     @Cacheable(value = "groupinfo", key = "#groupId")

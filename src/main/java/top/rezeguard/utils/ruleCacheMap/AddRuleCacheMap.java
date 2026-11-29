@@ -43,6 +43,20 @@ public class AddRuleCacheMap {
         return userToCrontabFlagMap.get(userId);
     }
 
+    private final Map<Long, Integer> settingsMessages = new ConcurrentHashMap<>();
+
+    public void setSettingsMessage(long userId, int messageId) {
+        settingsMessages.put(userId, messageId);
+    }
+
+    public Integer getSettingsMessage(long userId) {
+        return settingsMessages.get(userId);
+    }
+
+    public boolean removeSettingsMessage(long userId, int messageId) {
+        return settingsMessages.remove(userId, messageId);
+    }
+
     public void clearMappingsForUser(String userId) {
         userToGroupMap.remove(userId);
         userToGroupNameMap.remove(userId);

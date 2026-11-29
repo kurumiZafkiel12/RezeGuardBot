@@ -6,6 +6,13 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.util.HtmlUtils;
 import org.telegram.telegrambots.meta.api.methods.AnswerCallbackQuery;
 import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
+import org.telegram.telegrambots.meta.api.methods.groupadministration.GetChatMember;
+import org.telegram.telegrambots.meta.api.methods.updatingmessages.EditMessageText;
+import org.telegram.telegrambots.meta.api.objects.chatmember.ChatMemberAdministrator;
+import org.telegram.telegrambots.meta.api.objects.chatmember.ChatMemberOwner;
+import org.telegram.telegrambots.meta.api.objects.replykeyboard.InlineKeyboardMarkup;
+import org.telegram.telegrambots.meta.api.objects.replykeyboard.buttons.InlineKeyboardButton;
+import top.rezeguard.entity.GroupInfo;
 import org.telegram.telegrambots.meta.api.objects.CallbackQuery;
 import org.telegram.telegrambots.meta.api.objects.Update;
 import org.telegram.telegrambots.meta.api.objects.chatmember.ChatMember;
@@ -34,6 +41,8 @@ import top.rezeguard.utils.ruleCacheMap.DeleteRuleCacheMap;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Arrays;
+import java.util.Collections;
 
 @Service
 public class BotHelper {
@@ -110,10 +119,162 @@ public class BotHelper {
     @Autowired
     private FollowChannelVerification followChannelVerificationl;
 
+    private static final int GROUPS_PER_PAGE = 8;
+
+    public void sendPrivateHome(AbsSender sender, Update update) throws TelegramApiException {
+        List<String> buttons = new ArrayList<>();
+        buttons.add("管理群组##manageGroups:0");
+        if (BaseInfo.canJoinGroups()) {
+            buttons.add("添加到群组$$https://t.me/" + BaseInfo.getBotName() + "?startgroup=start");
+        }
+        buttons.add("关闭##close");
+        KeywordsFormat home = new KeywordsFormat();
+        home.setKeywordsButtons(buttons);
+        home.setReplyText(BaseInfo.canJoinGroups()
+                ? "选择要管理的群组，或把蕾塞添加到新群组。"
+                : "选择要管理的群组。若要添加到新群组，请让 Bot 所有者在 @BotFather 启用加群权限。");
+        if (update.hasCallbackQuery()) {
+            sender.execute(sendContent.editResponseMessage(update, home, "def"));
+        } else {
+            sender.execute((SendMessage) sendContent.createResponseMessage(update, home, "def"));
+        }
+    }
+
+    private ChatMember getMember(AbsSender sender, String groupId, long userId) throws TelegramApiException {
+        return sender.execute(GetChatMember.builder().chatId(groupId).userId(userId).build());
+    }
+
+    static boolean canManage(ChatMember member) {
+        return member instanceof ChatMemberOwner || (member instanceof ChatMemberAdministrator
+                && Boolean.TRUE.equals(((ChatMemberAdministrator) member).getIsAnonymous()));
+    }
+
+    static boolean isBound(GroupInfo group, long userId) {
+        return group != null && group.getOwnerandanonymousadmins() != null
+                && Arrays.asList(group.getOwnerandanonymousadmins().split("\\|")).contains(Long.toString(userId));
+    }
+
+    public void sendGroupStart(AbsSender sender, Update update, GroupInfo group) throws TelegramApiException {
+        String groupId = update.getMessage().getChatId().toString();
+        long userId = update.getMessage().getFrom().getId();
+        ChatMember bot = getMember(sender, groupId, BaseInfo.getBotId());
+        boolean anonymousAdmin = update.getMessage().getSenderChat() != null
+                && update.getMessage().getChatId().equals(update.getMessage().getSenderChat().getId());
+        ChatMember user = null;
+        if (!anonymousAdmin) {
+            try {
+                user = getMember(sender, groupId, userId);
+            } catch (TelegramApiException e) {
+                if (bot instanceof ChatMemberAdministrator) throw e;
+                sender.execute(sendContent.messageText(update, "请群主先把我设为群管理员，再发送 /start 检查权限。"));
+                return;
+            }
+        }
+        if (!anonymousAdmin && !canManage(user)) {
+            sender.execute(sendContent.messageText(update, "群设置由群主或匿名管理员管理。"));
+            return;
+        }
+        if (!(bot instanceof ChatMemberAdministrator)) {
+            sender.execute(sendContent.messageText(update, "请先把我设为群管理员，再发送 /start 检查权限。"));
+            return;
+        }
+        ChatMemberAdministrator admin = (ChatMemberAdministrator) bot;
+        List<String> missing = new ArrayList<>();
+        if (!Boolean.TRUE.equals(admin.getCanDeleteMessages())) missing.add("删除消息");
+        if (!Boolean.TRUE.equals(admin.getCanRestrictMembers())) missing.add("限制成员");
+        if (!missing.isEmpty()) {
+            sender.execute(sendContent.messageText(update, "请给我补齐权限：" + String.join("、", missing) + "。"));
+        } else if (isBound(group, userId) || (anonymousAdmin && group != null
+                && StringUtils.hasText(group.getOwnerandanonymousadmins()))) {
+            sendAdminButton(sender, update);
+        } else {
+            sender.execute(sendContent.messageText(update, "权限已就绪。请发送 /setbot 绑定群组并打开设置。"));
+        }
+    }
+
+    private boolean hasLiveGroupAccess(AbsSender sender, String groupId, long userId) {
+        try {
+            return groupId != null && canManage(getMember(sender, groupId, userId));
+        } catch (TelegramApiException ignored) {
+            // A group can outlive the bot's membership in the database.
+            return false;
+        }
+    }
+
+    public boolean canUseSettings(AbsSender sender, long userId) {
+        return addRuleCacheMap.getSettingsMessage(userId) != null
+                && hasLiveGroupAccess(sender, addRuleCacheMap.getGroupIdForUser(Long.toString(userId)), userId);
+    }
+
+    public void openBoundGroup(AbsSender sender, Update update, String groupId) throws TelegramApiException {
+        boolean fromButton = update.hasCallbackQuery();
+        long userId = fromButton ? update.getCallbackQuery().getFrom().getId() : update.getMessage().getFrom().getId();
+        GroupInfoWithBLOBs group = groupInfoService.selAllByGroupId(groupId);
+        if (!isBound(group, userId) || !hasLiveGroupAccess(sender, groupId, userId)) {
+            String text = "无法打开该群。请让群主在群内重新发送 /setbot。";
+            if (fromButton) {
+                AnswerCallbackQuery answer = new AnswerCallbackQuery();
+                answer.setCallbackQueryId(update.getCallbackQuery().getId());
+                answer.setText(text);
+                sender.execute(answer);
+            } else {
+                sender.execute(sendContent.messageText(update, text));
+            }
+            return;
+        }
+
+        String user = Long.toString(userId);
+        String groupName = StringUtils.hasText(group.getGroupname()) ? group.getGroupname() : groupId;
+        addRuleCacheMap.updateUserMapping(user, groupId, groupName,
+                "notallow", "open".equals(group.getAiflag()) ? "open" : "close",
+                "open".equals(group.getCrontabflag()) ? "open" : "close");
+        deleteRuleCacheMap.updateUserMapping(user, groupId, groupName, "notdelete");
+        if (fromButton) {
+            renderGroupSettings(sender, update, user);
+            addRuleCacheMap.setSettingsMessage(userId, update.getCallbackQuery().getMessage().getMessageId());
+            AnswerCallbackQuery answer = new AnswerCallbackQuery();
+            answer.setCallbackQueryId(update.getCallbackQuery().getId());
+            sender.execute(answer);
+        } else {
+            addRuleCacheMap.setSettingsMessage(userId, renderGroupSettings(sender, update, user));
+        }
+    }
+
+    private void showBoundGroups(AbsSender sender, Update update, int page) throws TelegramApiException {
+        CallbackQuery callback = update.getCallbackQuery();
+        List<GroupInfo> groups = groupInfoService.listBoundGroups(callback.getFrom().getId(),
+                GROUPS_PER_PAGE + 1, (long) page * GROUPS_PER_PAGE);
+        List<List<InlineKeyboardButton>> rows = new ArrayList<>();
+        for (GroupInfo group : groups.subList(0, Math.min(groups.size(), GROUPS_PER_PAGE))) {
+            String name = StringUtils.hasText(group.getGroupname()) ? group.getGroupname() : group.getGroupid();
+            rows.add(Collections.singletonList(button(name, "openBoundGroup:" + group.getGroupid())));
+        }
+        List<InlineKeyboardButton> paging = new ArrayList<>();
+        if (page > 0) paging.add(button("上一页", "manageGroups:" + (page - 1)));
+        if (groups.size() > GROUPS_PER_PAGE) paging.add(button("下一页", "manageGroups:" + (page + 1)));
+        if (!paging.isEmpty()) rows.add(paging);
+        rows.add(Collections.singletonList(button("返回首页", "privateHome")));
+        EditMessageText message = new EditMessageText();
+        message.setChatId(callback.getMessage().getChatId().toString());
+        message.setMessageId(callback.getMessage().getMessageId());
+        message.setText(groups.isEmpty() && page == 0
+                ? "还没有绑定的群组。请在目标群把 Bot 设为管理员，再由群主发送 /setbot。"
+                : "选择要管理的群组。");
+        message.setReplyMarkup(new InlineKeyboardMarkup(rows));
+        sender.execute(message);
+    }
+
+    private InlineKeyboardButton button(String label, String callback) {
+        InlineKeyboardButton button = new InlineKeyboardButton();
+        button.setText(label);
+        button.setCallbackData(callback);
+        return button;
+    }
+
     public void sendAdminButton(AbsSender sender, Update update) {
         String url = String.format("https://t.me/%s?start=_groupId%s", BaseInfo.getBotName(), update.getMessage().getChatId().toString());
         List<String> keywordsButtons = new ArrayList<>();
-        keywordsButtons.add("🤖Bot设置$$" + url);
+        keywordsButtons.add("打开群设置$$" + url);
         KeywordsFormat keywordsFormat = new KeywordsFormat();
         keywordsFormat.setReplyText("点击下方按钮，在私聊中打开群设置。此入口将在 60 秒后删除。");
         keywordsFormat.setKeywordsButtons(keywordsButtons);
@@ -121,22 +282,33 @@ public class BotHelper {
     }
 
 
-    public void sendInlineKeyboard(AbsSender sender, Update update) throws TelegramApiException {
-        String userId = update.getMessage().getFrom().getId().toString();
+    private Integer renderGroupSettings(AbsSender sender, Update update, String userId) throws TelegramApiException {
 
         List<String> keywordsButtons = new ArrayList<>();
         KeywordsFormat keywordsFormat = new KeywordsFormat();
         keywordsButtons.add("📝规则设置##autoReply%%⚙️群组设置##groupSetting");
         keywordsButtons.add("🕐打开/关闭定时发送消息##cronOption%%🔮打开/关闭AI##aiOption");
         keywordsButtons.add("🌊防刷屏模式##antiFlood%%💎其他群组设置##otherGroupSetting");
-        keywordsButtons.add("查看项目$$https://github.com/kurumiZafkiel12/RezeGuardBot");
-        keywordsButtons.add("❌关闭菜单##closeMenu");
+        keywordsButtons.add("返回群组列表##manageGroups:0");
+        keywordsButtons.add("关闭##closeMenu");
         String groupName = HtmlUtils.htmlEscape(addRuleCacheMap.getGroupNameForUser(userId));
         keywordsFormat.setReplyText("正在设置 <b>" + groupName + "</b>\n"
                 + "定时消息：" + ("open".equals(addRuleCacheMap.getCrontabFlagForUser(userId)) ? "已开启" : "已关闭") + "\n"
                 + "AI 审核：" + ("open".equals(addRuleCacheMap.getAiFlagForUser(userId)) ? "已开启" : "已关闭"));
         keywordsFormat.setKeywordsButtons(keywordsButtons);
-        sender.execute((SendMessage) sendContent.createResponseMessage(update, keywordsFormat, "html"));
+        if (update.hasCallbackQuery()) {
+            sender.execute(sendContent.editResponseMessage(update, keywordsFormat, "html"));
+            return update.getCallbackQuery().getMessage().getMessageId();
+        }
+        return sender.execute((SendMessage) sendContent.createResponseMessage(update, keywordsFormat, "html")).getMessageId();
+    }
+
+    private void exitSettingsIfActive(long userId, Integer messageId) {
+        if (addRuleCacheMap.removeSettingsMessage(userId, messageId)) {
+            String user = Long.toString(userId);
+            addRuleCacheMap.clearMappingsForUser(user);
+            deleteRuleCacheMap.clearMappingsForUser(user);
+        }
     }
 
     public void handleCallbackQuery(AbsSender sender, Update update) throws TelegramApiException {
@@ -146,9 +318,29 @@ public class BotHelper {
 
         AnswerCallbackQuery answer = new AnswerCallbackQuery();
         answer.setCallbackQueryId(callbackQuery.getId());
+        long userId = callbackQuery.getFrom().getId();
+        boolean privateChat = callbackQuery.getMessage() != null
+                && callbackQuery.getFrom().getId().equals(callbackQuery.getMessage().getChatId());
+        if (privateChat && ("privateHome".equals(callbackData) || callbackData.matches("manageGroups:[0-9]{1,9}"))) {
+            if ("privateHome".equals(callbackData)) {
+                sendPrivateHome(sender, update);
+            } else {
+                showBoundGroups(sender, update, Integer.parseInt(callbackData.substring("manageGroups:".length())));
+            }
+            exitSettingsIfActive(userId, callbackQuery.getMessage().getMessageId());
+            sender.execute(answer);
+            return;
+        }
+        if (privateChat && callbackData.matches("openBoundGroup:-?[0-9]{1,19}")) {
+            openBoundGroup(sender, update, callbackData.substring("openBoundGroup:".length()));
+            return;
+        }
         if ("close".equals(callbackData) || "closeMenu".equals(callbackData)) {
             boolean exitSettings = "closeMenu".equals(callbackData);
-            boolean closed = timerDelete.closePrivateMenu(sender, update, exitSettings);
+            if (privateChat && exitSettings) {
+                exitSettingsIfActive(userId, callbackQuery.getMessage().getMessageId());
+            }
+            boolean closed = timerDelete.closePrivateMenu(sender, update);
             String confirmation = exitSettings ? "已退出群设置" : "菜单已关闭";
             answer.setText(closed ? confirmation : "这条菜单暂时无法关闭");
             sender.execute(answer);
@@ -166,6 +358,23 @@ public class BotHelper {
             answer.setText("群设置已过期，请在群里重新发送 /setbot");
             sender.execute(answer);
             return;
+        }
+
+        Integer activeMessage = addRuleCacheMap.getSettingsMessage(userId);
+        if (privateChat && activeMessage != null && !activeMessage.equals(callbackQuery.getMessage().getMessageId())
+                && !callbackData.startsWith("emojiCaptcha_")) {
+            answer.setText("这条菜单已失效，请从 /start 重新打开群设置。");
+            sender.execute(answer);
+            return;
+        }
+
+        if (privateChat && activeMessage != null && !callbackData.startsWith("emojiCaptcha_")) {
+            if (!canUseSettings(sender, userId)) {
+                exitSettingsIfActive(userId, callbackQuery.getMessage().getMessageId());
+                answer.setText("当前账号已无权管理该群组。");
+                sender.execute(answer);
+                return;
+            }
         }
 
         boolean settingsAction = true;
@@ -252,7 +461,7 @@ public class BotHelper {
                 setDeleteView.deleteBackToAutoReply(sender, update);
                 break;
             case "backMainMenu":
-                commonCallBack.backMainMenu(sender, update);
+                renderGroupSettings(sender, update, Long.toString(userId));
                 break;
             case "aiOption":
                 commonCallBack.aiOption(sender, update);
@@ -345,14 +554,19 @@ public class BotHelper {
 
         if (callbackData.startsWith("floodInfoCount")) {
             setFloodInfoCount.haddle(sender, update, true);
+            sender.execute(answer);
+            return;
         }
 
         if (callbackData.startsWith("floodTime")) {
             setFloodTime.haddle(sender, update, true);
+            sender.execute(answer);
+            return;
         }
 
-        if (deleteGropuRuleMap.getGroupRuleMapSize() > 0) {
+        if (privateChat && deleteGropuRuleMap.getGroupRuleMapSize() > 0) {
             String chatId = deleteRuleCacheMap.getGroupIdForUser(update.getCallbackQuery().getFrom().getId().toString());
+            if (chatId == null || deleteGropuRuleMap.getAllRulesFromGroupId(chatId) == null) return;
             String longUuid = deleteGropuRuleMap.getAllRulesFromGroupId(chatId).getShortUuidToFullUuidMap().get(callbackData);
             if (longUuid != null && callbackData.equals(longUuid.substring(0, 5))) {
                 DeleteGropuRuleMapEntity deleteGropuRuleMapEntity = new DeleteGropuRuleMapEntity(deleteGropuRuleMap);

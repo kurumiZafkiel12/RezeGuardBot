@@ -168,6 +168,11 @@ public class BaseInfo {
         return bot != null && bot.getUserName() != null ? bot.getUserName() : getConfigValue("botConfig", "name");
     }
 
+    public static Long getBotId() {
+        User bot = telegramBot;
+        return bot == null ? null : bot.getId();
+    }
+
     public static boolean canJoinGroups() {
         User bot = telegramBot;
         return bot == null || !Boolean.FALSE.equals(bot.getCanJoinGroups());

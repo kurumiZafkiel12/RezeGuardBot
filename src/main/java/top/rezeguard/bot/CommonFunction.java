@@ -22,7 +22,6 @@ import top.rezeguard.callBack.deleteRuleCallBack.DeleteSingleRuleByKeyWord;
 import top.rezeguard.callBack.replyRuleCallBack.AddAutoReplyRule;
 import top.rezeguard.entity.BaseInfo;
 import top.rezeguard.entity.GroupInfoWithBLOBs;
-import top.rezeguard.entity.KeywordsFormat;
 import top.rezeguard.handleService.*;
 import top.rezeguard.scheduledTasks.HandleOption;
 import top.rezeguard.sqlService.GroupInfoService;
@@ -39,10 +38,10 @@ import top.rezeguard.wordCloud.WordCloudGenerator;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.stream.IntStream;
 
 @Slf4j
 @Component
@@ -263,6 +262,22 @@ public class CommonFunction {
         return parts.length == 2 ? parts[1] : "";
     }
 
+    private final ReentrantLock[] privateChatLocks = IntStream.range(0, 64)
+            .mapToObj(i -> new ReentrantLock()).toArray(ReentrantLock[]::new);
+
+    private ReentrantLock privateChatLock(Update update) {
+        Long chatId = null;
+        if (update.hasMessage() && update.getMessage().getChat().isUserChat()) {
+            chatId = update.getMessage().getChatId();
+        } else if (update.hasCallbackQuery() && update.getCallbackQuery().getMessage() != null) {
+            Long callbackChat = update.getCallbackQuery().getMessage().getChatId();
+            if (callbackChat.equals(update.getCallbackQuery().getFrom().getId())) {
+                chatId = callbackChat;
+            }
+        }
+        return chatId == null ? null : privateChatLocks[Math.floorMod(chatId.hashCode(), privateChatLocks.length)];
+    }
+
     public void mainFunc(AbsSender sender, Update update) {
         threadPoolTaskExecutor.execute(() -> {
             try {
@@ -330,8 +345,7 @@ public class CommonFunction {
                         if (text.startsWith("/start")) {
                             String payload = startPayload(text, BaseInfo.getBotName());
                             if ("".equals(payload) || "start".equals(payload)) {
-                                sender.execute(sendContent.messageText(update,
-                                        "群主可先把我设为管理员，再发送 /setbot 打开群设置。"));
+                                botHelper.sendGroupStart(sender, update, groupInfoWithBLOBs);
                                 return;
                             }
                         }
@@ -352,6 +366,8 @@ public class CommonFunction {
         });
 
         threadPoolTaskExecutor.execute(() -> {
+            ReentrantLock privateLock = privateChatLock(update);
+            if (privateLock != null) privateLock.lock();
             try {
                 //检测新入群用户且状态正常的用户
                 if (update.getChatMember() != null && "left".equals(update.getChatMember().getOldChatMember().getStatus()) && "member".equals(update.getChatMember().getNewChatMember().getStatus()) && (update.getChatMember().getChat().isGroupChat() || update.getChatMember().getChat().isSuperGroupChat())) {
@@ -373,16 +389,7 @@ public class CommonFunction {
 
                     String payload = startPayload(update.getMessage().getText(), BaseInfo.getBotName());
                     if (payload != null && payload.matches("_groupId-?\\d+")) {
-                        GroupInfoWithBLOBs groupInfoWithBLOBs = groupInfoService.selAllByGroupId(payload.substring("_groupId".length()));
-                        String authorizedUsers = groupInfoWithBLOBs == null ? null : groupInfoWithBLOBs.getOwnerandanonymousadmins();
-                        if (authorizedUsers != null && java.util.Arrays.asList(authorizedUsers.split("\\|"))
-                                .contains(update.getMessage().getFrom().getId().toString())) {
-                            addRuleCacheMap.updateUserMapping(update.getMessage().getFrom().getId().toString(), groupInfoWithBLOBs.getGroupid(), groupInfoWithBLOBs.getGroupname(), groupInfoWithBLOBs.getKeywordsflag(), groupInfoWithBLOBs.getAiflag(), groupInfoWithBLOBs.getCrontabflag());
-                            deleteRuleCacheMap.updateUserMapping(update.getMessage().getFrom().getId().toString(), groupInfoWithBLOBs.getGroupid(), groupInfoWithBLOBs.getGroupname(), groupInfoWithBLOBs.getDeletekeywordflag());
-                            botHelper.sendInlineKeyboard(sender, update);
-                        } else {
-                            sender.execute(sendContent.messageText(update, "该群设置无法打开。请让群主在群里发送 /setbot 获取入口。"));
-                        }
+                        botHelper.openBoundGroup(sender, update, payload.substring("_groupId".length()));
                     } else if (payload != null && payload.matches("_intoGroupInfo-?\\d+and\\d+")) {
                         String[] idGroup = payload.substring("_intoGroupInfo".length()).split("and", 2);
                         String chatId = idGroup[0];
@@ -400,30 +407,18 @@ public class CommonFunction {
                             sender.execute(sendContent.messageText(update, "❌这不是你的验证"));
                         }
                     } else if ("".equals(payload)) {
-                        String url = String.format("https://t.me/%s?startgroup=start", BaseInfo.getBotName());
-                        List<String> keywordsButtons = new ArrayList<>();
-                        KeywordsFormat keywordsFormat = new KeywordsFormat();
-                        String instructions;
-                        if (BaseInfo.canJoinGroups()) {
-                            keywordsButtons.add("➕将 Bot 加入群组$$" + url);
-                            instructions = "添加后，请群主把机器人设为管理员，再在群里发送 /setbot。";
-                        } else {
-                            instructions = "当前机器人无法加入群组。请让机器人所有者在 @BotFather 开启加入群组权限。";
-                        }
-                        keywordsButtons.add("❌关闭菜单##close");
-                        keywordsFormat.setReplyText("<b>蕾塞群管机器人</b>\n" + instructions + "\n"
-                                + "<a href='https://github.com/kurumiZafkiel12/RezeGuardBot'>查看项目</a>");
-                        keywordsFormat.setKeywordsButtons(keywordsButtons);
-                        SendMessage menu = (SendMessage) sendContent.createResponseMessage(update, keywordsFormat, "html");
-                        menu.setDisableWebPagePreview(true);
-                        sender.execute(menu);
+                        botHelper.sendPrivateHome(sender, update);
                     } else if (payload != null) {
                         sender.execute(sendContent.messageText(update, "这个链接无法打开。发送 /start 返回主菜单。"));
                     } else {
                         String userId = update.getMessage().getFrom().getId().toString();
-                        if ("allow".equals(addRuleCacheMap.getKeywordsFlagForUser(userId))) {
+                        boolean addingRule = "allow".equals(addRuleCacheMap.getKeywordsFlagForUser(userId));
+                        boolean deletingRule = "candelete".equals(deleteRuleCacheMap.getDeleteKeywordFlagMap(userId));
+                        if ((addingRule || deletingRule) && !botHelper.canUseSettings(sender, Long.parseLong(userId))) {
+                            sender.execute(sendContent.messageText(update, "无法继续编辑，请从 /start 重新打开群设置。"));
+                        } else if (addingRule) {
                             addAutoReplyRule.addNewRule(sender, update);
-                        } else if ("candelete".equals(deleteRuleCacheMap.getDeleteKeywordFlagMap(userId))) {
+                        } else if (deletingRule) {
                             deleteSingleRuleByKeyWord.DeleteOption(sender, update);
                         } else if (StringUtils.hasText(captchaManager.getAnswerForUser(userId))) {
                             captchaGenerator.answerReplyhandle(sender, update);
@@ -437,6 +432,8 @@ public class CommonFunction {
                 }
             } catch (TelegramApiException e) {
                 throw new RuntimeException(e);
+            } finally {
+                if (privateLock != null) privateLock.unlock();
             }
         });
 

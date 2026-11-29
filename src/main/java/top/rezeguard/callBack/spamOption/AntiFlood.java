@@ -33,8 +33,7 @@ public class AntiFlood {
         List<String> keywordsButtons = new ArrayList<>();
         KeywordsFormat keywordsFormat = new KeywordsFormat();
         keywordsButtons.add("🗣️打开防刷屏模式设置##openAntiFloodFlag%%🤐关闭防刷屏模式##closeAntiFloodFlag");
-        keywordsButtons.add("◀️返回主菜单##backMainMenu");
-        keywordsButtons.add("❌关闭菜单##closeMenu");
+        keywordsButtons.add("返回群设置##backMainMenu");
         keywordsFormat.setReplyText("当前群组：<b>" + addRuleCacheMap.getGroupNameForUser(userId) + "</b>\n当前群组ID：<b>" + addRuleCacheMap.getGroupIdForUser(userId) + "</b>\n当前群组开启防刷屏模式状态：<b>" + groupInfoWithBLOBs.getAntifloodflag() + "</b>\n⚡️请选择一个操作!⚡️");
         keywordsFormat.setKeywordsButtons(keywordsButtons);
         sender.execute(sendContent.editResponseMessage(update, keywordsFormat, "html"));
@@ -62,8 +61,7 @@ public class AntiFlood {
         List<String> keywordsButtons = new ArrayList<>();
         KeywordsFormat keywordsFormat = new KeywordsFormat();
         keywordsButtons.add("🗒️设置消息条数##setFloodInfoCount%%🕒设置反刷屏时间##setFloodTime");
-        keywordsButtons.add("🤐关闭防刷屏模式##closeAntiFloodFlag%%◀️返回主菜单##backMainMenu");
-        keywordsButtons.add("❌关闭菜单##closeMenu");
+        keywordsButtons.add("🤐关闭防刷屏模式##closeAntiFloodFlag%%返回群设置##backMainMenu");
         keywordsFormat.setReplyText(text + "当前群组：<b>" + addRuleCacheMap.getGroupNameForUser(userId) + "</b>\n当前群组ID：<b>" + addRuleCacheMap.getGroupIdForUser(userId) + "</b>\n当前群组开启防刷屏模式状态：<b>" + antiFloodFlag + "</b>\n\n👉目前：" + "<b>" + second + "</b>秒内发送" + "<b>" + infoCount + "</b>条消息会触发反刷屏。");
         keywordsFormat.setKeywordsButtons(keywordsButtons);
         sender.execute(sendContent.editResponseMessage(update, keywordsFormat, "html"));
@@ -87,8 +85,7 @@ public class AntiFlood {
         List<String> keywordsButtons = new ArrayList<>();
         KeywordsFormat keywordsFormat = new KeywordsFormat();
         keywordsButtons.add("🗣️打开防刷屏模式##openAntiFloodFlag%%🤐关闭防刷屏模式##closeAntiFloodFlag");
-        keywordsButtons.add("◀️返回主菜单##backMainMenu");
-        keywordsButtons.add("❌关闭菜单##closeMenu");
+        keywordsButtons.add("返回群设置##backMainMenu");
         keywordsFormat.setReplyText(text + "当前群组：<b>" + addRuleCacheMap.getGroupNameForUser(userId) + "</b>\n当前群组ID：<b>" + addRuleCacheMap.getGroupIdForUser(userId) + "</b>\n当前群组开启防刷屏模式状态：<b>" + antiFloodFlag + "</b>\n⚡️请选择一个操作!⚡️");
         keywordsFormat.setKeywordsButtons(keywordsButtons);
         sender.execute(sendContent.editResponseMessage(update, keywordsFormat, "html"));

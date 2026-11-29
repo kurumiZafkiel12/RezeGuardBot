@@ -33,7 +33,6 @@ public class SetDeleteView {
         KeywordsFormat keywordsFormat = new KeywordsFormat();
         keywordsButtons.add("🔎查看使用文档$$https://github.com/kurumiZafkiel12/RezeGuardBot");
         keywordsButtons.add("◀️返回上一级##backToAutoReply");
-        keywordsButtons.add("❌关闭菜单##closeMenu");
         keywordsFormat.setReplyText("当前群组：<b>" + deleteRuleCacheMap.getGroupNameForUser(userId) + "</b>\n当前群组ID：<b>" + deleteRuleCacheMap.getGroupIdForUser(userId) + "</b>\n当前可删除状态：<b>" + deleteRuleCacheMap.getDeleteKeywordFlagMap(userId) + "</b>\n⚡️请直接在输入框里输入删除的规则，\n将会根据输入的关键词找到对应的规则⚡️️");
         keywordsFormat.setKeywordsButtons(keywordsButtons);
         sender.execute(sendContent.editResponseMessage(update, keywordsFormat, "html"));
@@ -46,8 +45,7 @@ public class SetDeleteView {
         List<String> keywordsButtons = new ArrayList<>();
         KeywordsFormat keywordsFormat = new KeywordsFormat();
         keywordsButtons.add("➕添加群组规则##addReplyRule%%📝查看所有规则##selAllReplyRules");
-        keywordsButtons.add("🔍查找并删除规则##selAndDeleteReplyRule%%◀️返回主菜单##backMainMenu");
-        keywordsButtons.add("❌关闭菜单##closeMenu");
+        keywordsButtons.add("🔍查找并删除规则##selAndDeleteReplyRule%%返回群设置##backMainMenu");
         keywordsFormat.setReplyText("当前群组：<b>" + addRuleCacheMap.getGroupNameForUser(userId) + "</b>\n当前群组ID：<b>" + addRuleCacheMap.getGroupIdForUser(userId) + "</b>\n当前可输入状态：<b>" + addRuleCacheMap.getKeywordsFlagForUser(userId) + "</b>\n⚡️请选择一个操作!⚡️");
         keywordsFormat.setKeywordsButtons(keywordsButtons);
         sender.execute(sendContent.editResponseMessage(update, keywordsFormat, "html"));
@@ -60,8 +58,7 @@ public class SetDeleteView {
         List<String> keywordsButtons = new ArrayList<>();
         KeywordsFormat keywordsFormat = new KeywordsFormat();
         keywordsButtons.add("➕添加群组规则##addReplyRule%%📝查看所有规则##selAllReplyRules");
-        keywordsButtons.add("🔍查找并删除规则##selAndDeleteReplyRule%%◀️返回主菜单##backMainMenu");
-        keywordsButtons.add("❌关闭菜单##closeMenu");
+        keywordsButtons.add("🔍查找并删除规则##selAndDeleteReplyRule%%返回群设置##backMainMenu");
         keywordsFormat.setReplyText("✅规则删除成功\n当前群组：<b>" + addRuleCacheMap.getGroupNameForUser(userId) + "</b>\n当前群组ID：<b>" + addRuleCacheMap.getGroupIdForUser(userId) + "</b>\n当前可删除状态：<b>" + deleteRuleCacheMap.getDeleteKeywordFlagMap(userId) + "</b>");
         keywordsFormat.setKeywordsButtons(keywordsButtons);
         sender.execute(sendContent.editResponseMessage(update, keywordsFormat, "html"));

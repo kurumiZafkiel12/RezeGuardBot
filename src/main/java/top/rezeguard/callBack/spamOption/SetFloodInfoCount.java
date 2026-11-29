@@ -50,7 +50,7 @@ public class SetFloodInfoCount {
         keywordsButtons.add("2##floodInfoCount2%%3##floodInfoCount3%%4##floodInfoCount4%%5##floodInfoCount5");
         keywordsButtons.add("6##floodInfoCount6%%7##floodInfoCount7%%8##floodInfoCount8%%9##floodInfoCount9");
         keywordsButtons.add("10##floodInfoCount10%%12##floodInfoCount12%%15##floodInfoCount15%%20##floodInfoCount20");
-        keywordsButtons.add("🔙返回##openAntiFloodFlag");
+        keywordsButtons.add("返回##antiFlood");
         keywordsFormat.setReplyText("当前群组：<b>" + addRuleCacheMap.getGroupNameForUser(userId) + "</b>\n当前群组ID：<b>" + addRuleCacheMap.getGroupIdForUser(userId) + "</b>\n\n👉目前：" + "<b>" + second + "</b>秒内发送" + "<b>" + infoCount + "</b>条消息会触发反刷屏。");
         keywordsFormat.setKeywordsButtons(keywordsButtons);
         sender.execute(sendContent.editResponseMessage(update, keywordsFormat, "html"));

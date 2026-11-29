@@ -33,8 +33,7 @@ public class SetGroupSettingView {
         KeywordsFormat keywordsFormat = new KeywordsFormat();
         keywordsButtons.add("🔑进群验证设置##changeGroupCheckStatus%%🎉是/否设置进群欢迎词##changeGroupWelcomeStatus");
         keywordsButtons.add("🔍是/否进群昵称违规检测##changeIntoGroupUserNameCheckStatus%%🛡️深度防护设置##enhancedProtection");
-        keywordsButtons.add("◀️返回主菜单##backMainMenu");
-        keywordsButtons.add("❌关闭菜单##closeMenu");
+        keywordsButtons.add("返回群设置##backMainMenu");
         keywordsFormat.setReplyText("当前群组：<b>" + addRuleCacheMap.getGroupNameForUser(userId) + "</b>\n当前群组ID：<b>" + addRuleCacheMap.getGroupIdForUser(userId) + "</b>\n当前群组验证状态：<b>" + groupInfoWithBLOBs.getIntogroupcheckflag() + "</b>\n当前进群欢迎状态：<b>" + groupInfoWithBLOBs.getIntogroupwelcomeflag() + "</b>\n当前进群昵称验证状态：<b>" + groupInfoWithBLOBs.getIntogroupusernamecheckflag() + "</b>\n⚡️请选择一个操作!⚡️");
         keywordsFormat.setKeywordsButtons(keywordsButtons);
         sender.execute(sendContent.editResponseMessage(update, keywordsFormat, "html"));
@@ -62,8 +61,7 @@ public class SetGroupSettingView {
         List<String> keywordsButtons = new ArrayList<>();
         KeywordsFormat keywordsFormat = new KeywordsFormat();
         keywordsButtons.add("🔑进群验证设置##changeGroupCheckStatus%%🎉设置进群欢迎词##changeGroupWelcomeStatus");
-        keywordsButtons.add("🔍进群昵称违规检测##changeIntoGroupUserNameCheckStatus%%◀️返回主菜单##backMainMenu");
-        keywordsButtons.add("❌关闭菜单##closeMenu");
+        keywordsButtons.add("🔍进群昵称违规检测##changeIntoGroupUserNameCheckStatus%%返回群设置##backMainMenu");
         keywordsFormat.setReplyText(text + "\n当前群组：<b>" + addRuleCacheMap.getGroupNameForUser(userId) + "</b>\n当前群组ID：<b>" + addRuleCacheMap.getGroupIdForUser(userId) + "</b>\n当前群组验证状态：<b>" + groupInfoWithBLOBs.getIntogroupcheckflag() + "</b>\n当前进群欢迎状态：<b>" + groupInfoWithBLOBs.getIntogroupwelcomeflag() + "</b>\n当前进群昵称验证状态：<b>" + intoGroupUserNameCheck + "</b>\n⚡️请选择一个操作!⚡️");
         keywordsFormat.setKeywordsButtons(keywordsButtons);
         sender.execute(sendContent.editResponseMessage(update, keywordsFormat, "html"));
@@ -91,8 +89,7 @@ public class SetGroupSettingView {
         List<String> keywordsButtons = new ArrayList<>();
         KeywordsFormat keywordsFormat = new KeywordsFormat();
         keywordsButtons.add("🔑进群验证设置##changeGroupCheckStatus%%🎉设置进群欢迎词##changeGroupWelcomeStatus");
-        keywordsButtons.add("🔍进群昵称违规检测##changeIntoGroupUserNameCheckStatus%%◀️返回主菜单##backMainMenu");
-        keywordsButtons.add("❌关闭菜单##closeMenu");
+        keywordsButtons.add("🔍进群昵称违规检测##changeIntoGroupUserNameCheckStatus%%返回群设置##backMainMenu");
         keywordsFormat.setReplyText(text + "\n当前群组：<b>" + addRuleCacheMap.getGroupNameForUser(userId) + "</b>\n当前群组ID：<b>" + addRuleCacheMap.getGroupIdForUser(userId) + "</b>\n当前群组验证状态：<b>" + groupInfoWithBLOBs.getIntogroupcheckflag() + "</b>\n当前进群欢迎状态：<b>" + intoGroupWelcome + "</b>\n当前进群昵称验证状态：<b>" + groupInfoWithBLOBs.getIntogroupusernamecheckflag() + "</b>\n⚡️请选择一个操作!⚡️");
         keywordsFormat.setKeywordsButtons(keywordsButtons);
         sender.execute(sendContent.editResponseMessage(update, keywordsFormat, "html"));
@@ -111,7 +108,6 @@ public class SetGroupSettingView {
         KeywordsFormat keywordsFormat = new KeywordsFormat();
         keywordsButtons.add("📱切换计算型验证##changeToCompute%%💡切换至加入频道验证##changeToJoinChannel%%🧩切换emoji点击验证##changeToEmoji");
         keywordsButtons.add("🎈进群验证总开关##changeGroupCheckFlag%%◀️返回上一页##groupSetting");
-        keywordsButtons.add("❌关闭菜单##closeMenu");
         keywordsFormat.setReplyText("当前群组：<b>" + addRuleCacheMap.getGroupNameForUser(userId) + "</b>\n当前群组ID：<b>" + addRuleCacheMap.getGroupIdForUser(userId) + "</b>\n当前群组验证状态：<b>" + groupInfoWithBLOBs.getIntogroupcheckflag() + "</b>\n当前进群验证模式：<b>" + mode + "</b>\n⚡️注意，在切换至关联频道验证之前，必须将Bot拉入群组关联频道，并赋予管理员权限!⚡️");
         keywordsFormat.setKeywordsButtons(keywordsButtons);
         sender.execute(sendContent.editResponseMessage(update, keywordsFormat, "html"));
@@ -146,7 +142,6 @@ public class SetGroupSettingView {
         KeywordsFormat keywordsFormat = new KeywordsFormat();
         keywordsButtons.add("📱切换计算型验证##changeToCompute%%💡切换至加入频道验证##changeToJoinChannel%%🧩切换emoji点击验证##changeToEmoji");
         keywordsButtons.add("🎈进群验证总开关##changeGroupCheckFlag%%◀️返回上一页##groupSetting");
-        keywordsButtons.add("❌关闭菜单##closeMenu");
         keywordsFormat.setReplyText(text + "\n当前群组：<b>" + addRuleCacheMap.getGroupNameForUser(userId) + "</b>\n当前群组ID：<b>" + addRuleCacheMap.getGroupIdForUser(userId) + "</b>\n当前群组验证状态：<b>" + intoGroupCheckFlag + "</b>\n当前进群验证模式：<b>" + mode + "</b>\n⚡️注意，在切换至关联频道验证之前，必须将Bot拉入群组关联频道，并赋予管理员权限!⚡️");
         keywordsFormat.setKeywordsButtons(keywordsButtons);
         sender.execute(sendContent.editResponseMessage(update, keywordsFormat, "html"));
@@ -173,7 +168,6 @@ public class SetGroupSettingView {
         KeywordsFormat keywordsFormat = new KeywordsFormat();
         keywordsButtons.add("📱切换计算型验证##changeToCompute%%💡切换至加入频道验证##changeToJoinChannel%%🧩切换emoji点击验证##changeToEmoji");
         keywordsButtons.add("🎈进群验证总开关##changeGroupCheckFlag%%◀️返回上一页##groupSetting");
-        keywordsButtons.add("❌关闭菜单##closeMenu");
         keywordsFormat.setReplyText(text + "\n当前群组：<b>" + addRuleCacheMap.getGroupNameForUser(userId) + "</b>\n当前群组ID：<b>" + addRuleCacheMap.getGroupIdForUser(userId) + "</b>\n当前群组验证状态：<b>" + groupInfoWithBLOBs.getIntogroupcheckflag() + "</b>\n当前进群验证模式：<b>" + mode + "</b>\n⚡️注意，在切换至关联频道验证之前，必须将Bot拉入群组关联频道，并赋予管理员权限!⚡️");
         keywordsFormat.setKeywordsButtons(keywordsButtons);
         sender.execute(sendContent.editResponseMessage(update, keywordsFormat, "html"));
@@ -200,7 +194,6 @@ public class SetGroupSettingView {
         KeywordsFormat keywordsFormat = new KeywordsFormat();
         keywordsButtons.add("📱切换计算型验证##changeToCompute%%💡切换至加入频道验证##changeToJoinChannel%%🧩切换emoji点击验证##changeToEmoji");
         keywordsButtons.add("🎈进群验证总开关##changeGroupCheckFlag%%◀️返回上一页##groupSetting");
-        keywordsButtons.add("❌关闭菜单##closeMenu");
         keywordsFormat.setReplyText(text + "\n当前群组：<b>" + addRuleCacheMap.getGroupNameForUser(userId) + "</b>\n当前群组ID：<b>" + addRuleCacheMap.getGroupIdForUser(userId) + "</b>\n当前群组验证状态：<b>" + groupInfoWithBLOBs.getIntogroupcheckflag() + "</b>\n当前进群验证模式：<b>" + mode + "</b>\n⚡️注意，在切换至关联频道验证之前，必须将Bot拉入群组关联频道，并赋予管理员权限!⚡️");
         keywordsFormat.setKeywordsButtons(keywordsButtons);
         sender.execute(sendContent.editResponseMessage(update, keywordsFormat, "html"));
@@ -232,7 +225,6 @@ public class SetGroupSettingView {
         KeywordsFormat keywordsFormat = new KeywordsFormat();
         keywordsButtons.add("📱切换计算型验证##changeToCompute%%💡切换至加入频道验证##changeToJoinChannel%%🧩切换emoji点击验证##changeToEmoji");
         keywordsButtons.add("🎈进群验证总开关##changeGroupCheckFlag%%◀️返回上一页##groupSetting");
-        keywordsButtons.add("❌关闭菜单##closeMenu");
         keywordsFormat.setReplyText(text + "当前群组：<b>" + addRuleCacheMap.getGroupNameForUser(userId) + "</b>\n当前群组ID：<b>" + addRuleCacheMap.getGroupIdForUser(userId) + "</b>\n当前群组验证状态：<b>" + groupInfoWithBLOBs.getIntogroupcheckflag() + "</b>\n当前进群验证模式：<b>" + mode + "</b>\n⚡️注意，在切换至关联频道验证之前，必须将Bot拉入群组关联频道，并赋予管理员权限!⚡️");
         keywordsFormat.setKeywordsButtons(keywordsButtons);
         sender.execute(sendContent.editResponseMessage(update, keywordsFormat, "html"));
@@ -247,8 +239,7 @@ public class SetGroupSettingView {
         List<String> keywordsButtons = new ArrayList<>();
         KeywordsFormat keywordsFormat = new KeywordsFormat();
         keywordsButtons.add("🚨Anti-Raid防轰炸##changeAntiRaidFlag%%🔗跨群联动封禁##changeGlobalBanFlag");
-        keywordsButtons.add("🧨CAS公库检查##changeCasCheckFlag%%◀️返回主菜单##backMainMenu");
-        keywordsButtons.add("❌关闭菜单##closeMenu");
+        keywordsButtons.add("🧨CAS公库检查##changeCasCheckFlag%%返回##groupSetting");
         keywordsFormat.setReplyText("当前群组：<b>" + addRuleCacheMap.getGroupNameForUser(userId) + "</b>\n当前群组ID：<b>" + addRuleCacheMap.getGroupIdForUser(userId) + "</b>\n" +
                 "Anti-Raid防轰炸状态：<b>" + groupInfoWithBLOBs.getAntiraidflag() + "</b>(参数:" + groupInfoWithBLOBs.getAntiraidsetting() + ")\n" +
                 "跨群联动封禁状态：<b>" + groupInfoWithBLOBs.getGlobalbanflag() + "</b>\n" +
@@ -308,8 +299,7 @@ public class SetGroupSettingView {
         List<String> keywordsButtons = new ArrayList<>();
         KeywordsFormat keywordsFormat = new KeywordsFormat();
         keywordsButtons.add("🚨Anti-Raid防轰炸##changeAntiRaidFlag%%🔗跨群联动封禁##changeGlobalBanFlag");
-        keywordsButtons.add("🧨CAS公库检查##changeCasCheckFlag%%◀️返回主菜单##backMainMenu");
-        keywordsButtons.add("❌关闭菜单##closeMenu");
+        keywordsButtons.add("🧨CAS公库检查##changeCasCheckFlag%%返回##groupSetting");
         keywordsFormat.setReplyText(text + "\n当前群组：<b>" + groupInfoWithBLOBs.getGroupname() + "</b>\n当前群组ID：<b>" + groupInfoWithBLOBs.getGroupid() + "</b>\n" +
                 "Anti-Raid防轰炸状态：<b>" + groupInfoWithBLOBs.getAntiraidflag() + "</b>(参数:" + groupInfoWithBLOBs.getAntiraidsetting() + ")\n" +
                 "跨群联动封禁状态：<b>" + groupInfoWithBLOBs.getGlobalbanflag() + "</b>\n" +
