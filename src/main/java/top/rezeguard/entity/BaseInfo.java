@@ -83,38 +83,6 @@ public class BaseInfo {
         return "https://api.deepseek.com/";
     }
 
-    public static String getVisionApiUrl() {
-        String envUrl = System.getenv("VISION_API_URL");
-        if (envUrl != null && !envUrl.trim().isEmpty()) {
-            return envUrl.trim();
-        }
-        String configUrl = CONFIG.getString("visionApiUrl");
-        if (configUrl != null && !configUrl.trim().isEmpty()) {
-            return configUrl.trim();
-        }
-        return "https://open.bigmodel.cn/api/paas/v4/chat/completions";
-    }
-
-    public static JSONArray getVisionApiKey() {
-        JSONArray visionKey = CONFIG.getJSONArray("visionApiKey");
-        if (visionKey != null && !visionKey.isEmpty()) {
-            return visionKey;
-        }
-        return getOpenAIApiKey();
-    }
-
-    public static String getVisionModel() {
-        String envModel = System.getenv("VISION_MODEL");
-        if (envModel != null && !envModel.trim().isEmpty()) {
-            return envModel.trim();
-        }
-        String configModel = CONFIG.getString("visionModel");
-        if (configModel != null && !configModel.trim().isEmpty()) {
-            return configModel.trim();
-        }
-        return "glm-4v-flash";
-    }
-
     public static int getAiMaxInputLen() {
         String envLen = System.getenv("AI_MAX_INPUT_LEN");
         String value = (envLen != null && !envLen.trim().isEmpty()) ? envLen.trim() : CONFIG.getString("aiMaxInputLen");
@@ -141,10 +109,6 @@ public class BaseInfo {
 
     public static String getApiServer(){
         return CONFIG.getString("api-server");
-    }
-
-    public static JSONObject getGoogleServiceAccountConfig(){
-        return getConfig("googleServiceAccount");
     }
 
     public static List<String> getGroupWhiteList(){

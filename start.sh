@@ -96,12 +96,8 @@ if [ "$status" = 1 ] && [ -t 0 ]; then
     read -r -p "④ 文字模型（默认 deepseek-v4-flash）: " T_MODEL
     read -r -s -p "⑤ 文字 API Key（留空保留已有 Key）: " T_KEY
     printf '\n'
-    read -r -p "⑥ 图片 API 完整 URL（默认智谱 Chat Completions）: " V_URL
-    read -r -p "⑦ 图片模型（默认 glm-4v-flash）: " V_MODEL
-    read -r -s -p "⑧ 图片 API Key（留空保留已有 Key，否则复用文字 Key）: " V_KEY
-    printf '\n'
     TG_TOKEN="$TG_TOKEN" BOT_NAME="$BOT_NAME" T_HOST="$T_HOST" T_MODEL="$T_MODEL" \
-        T_KEY="$T_KEY" V_URL="$V_URL" V_MODEL="$V_MODEL" V_KEY="$V_KEY" \
+        T_KEY="$T_KEY" \
         python3 - "$CONFIG" <<'PY'
 import json
 import os
@@ -122,23 +118,14 @@ config["botConfig"] = bot
 for field, variable, default in (
     ("openAIApiHost", "T_HOST", "https://api.deepseek.com/"),
     ("openAIModel", "T_MODEL", "deepseek-v4-flash"),
-    ("visionApiUrl", "V_URL", "https://open.bigmodel.cn/api/paas/v4/chat/completions"),
-    ("visionModel", "V_MODEL", "glm-4v-flash"),
 ):
     config[field] = os.environ[variable].strip() or config.get(field) or default
 
 text_key = os.environ["T_KEY"].strip()
-vision_key = os.environ["V_KEY"].strip()
 text_keys = [text_key] if text_key else config.get("openAIApiKey")
 if not isinstance(text_keys, list) or not text_keys or not str(text_keys[0] or "").strip():
     sys.exit("文字审核 API Key 不能为空，请重跑脚本填写。")
 config["openAIApiKey"] = text_keys
-vision_keys = config.get("visionApiKey")
-if vision_key:
-    config["visionApiKey"] = [vision_key]
-elif not isinstance(vision_keys, list) or not vision_keys or not str(vision_keys[0] or "").strip():
-    config["visionApiKey"] = text_keys
-
 with tempfile.NamedTemporaryFile(
     mode="w", encoding="utf-8", dir=os.path.dirname(path), delete=False
 ) as target:

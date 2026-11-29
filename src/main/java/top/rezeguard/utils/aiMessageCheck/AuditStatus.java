@@ -11,7 +11,6 @@ public class AuditStatus {
     public enum Outcome {
         DISABLED("审核关闭"), ADMIN("管理员豁免"), NO_RECORD("缺少成员审核记录"),
         TRUSTED("文字信任豁免"), RATE_LIMIT("限流或冷却"), QUEUE_FULL("聚合队列已满"),
-        DOWNLOAD_FAILED("媒体获取失败"), NO_IMAGE("没有可送审的图片"),
         INVALID_RESULT("模型调用失败或返回无效"), PROCESSING_ERROR("审核流程异常"), REVIEWED("已收到模型判定"),
         DELETED("已删除违规消息"), DELETE_REJECTED("Telegram 未确认删除"),
         DELETE_FORBIDDEN("删除失败：权限不足"), DELETE_MISSING("删除失败：消息不存在或不能删除"),

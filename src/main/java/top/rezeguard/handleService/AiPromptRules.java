@@ -10,7 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Paths;
 
 /**
- * 共享的 AI 审核提示词组件:文本审核与多模态图片审核共用同一套规则。
+ * 文字 AI 审核提示词。
  * 规则部分可通过 aiPromptFile 配置外置覆盖;JSON 输出契约固定拼接,外置提示词无法破坏返回格式。
  */
 @Slf4j
@@ -63,16 +63,6 @@ public class AiPromptRules {
             "{\n" +
             "\"spamChance\": <垃圾广告的可能性，范围为\"0\"-\"10\">,\n" +
             "\"spamReason\": \"<你判断该发言是否为垃圾广告或违法内容的原因>\"\n" +
-            "}\n" +
-            "只输出合法 json，不要任何多余文本。";
-
-    /**
-     * 固定输出契约(图片审核版):无文本占位,直接要求对图片返回同一套 JSON。
-     */
-    public static final String MEDIA_OUTPUT_TEMPLATE = "请结合图像内容(以及可能附带的文字)严格判断该图片是否违规，并以如下JSON格式返回结果：\n" +
-            "{\n" +
-            "\"spamChance\": <垃圾广告的可能性，范围为\"0\"-\"10\">,\n" +
-            "\"spamReason\": \"<你判断该图片是否为垃圾广告或违法内容的原因>\"\n" +
             "}\n" +
             "只输出合法 json，不要任何多余文本。";
 

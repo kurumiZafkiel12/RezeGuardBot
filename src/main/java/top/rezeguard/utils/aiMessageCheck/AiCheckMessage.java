@@ -75,12 +75,12 @@ public class AiCheckMessage {
     }
 
     public void reviewText(AbsSender sender, String groupId, String userId, String firstName,
-                           List<Integer> messageIds, String content, BotRecord botRecord, String source) throws TelegramApiException {
-        if ("text".equals(source) && botRecord.getNormalcount() != null && botRecord.getNormalcount() >= 5) {
+                           List<Integer> messageIds, String content, BotRecord botRecord) throws TelegramApiException {
+        if (botRecord.getNormalcount() != null && botRecord.getNormalcount() >= 5) {
             status.record(groupId, AuditStatus.Outcome.TRUSTED);
             return;
         }
-        if (!aiRateLimiter.tryAcquire(AiRateLimiter.Channel.TEXT, userId, groupId)) {
+        if (!aiRateLimiter.tryAcquire(userId, groupId)) {
             status.record(groupId, AuditStatus.Outcome.RATE_LIMIT);
             return;
         }
@@ -88,7 +88,7 @@ public class AiCheckMessage {
         try {
             choices = openAiApiService.getOpenAiAnalyzeResult(content);
         } finally {
-            aiRateLimiter.release(AiRateLimiter.Channel.TEXT);
+            aiRateLimiter.release();
         }
         if (choices == null || choices.isEmpty() || choices.get(0).getMessage() == null) {
             status.record(groupId, AuditStatus.Outcome.INVALID_RESULT);
@@ -111,14 +111,14 @@ public class AiCheckMessage {
         }
         status.record(groupId, AuditStatus.Outcome.REVIEWED);
         handleAiVerdict(sender, groupId, userId, firstName, messageIds, botRecord, content,
-                spamChance, reason, reply, source);
+                spamChance, reason, reply);
     }
 
     /**
      * 违规计数≥5的预判闸门:直接永久禁言并通知(带申诉按钮)。返回 true 表示已拦截。
      */
     public boolean violationGate(AbsSender sender, String groupId, String userId, String firstName, List<Integer> messageIds,
-                                 BotRecord botRecord, String source) throws TelegramApiException {
+                                 BotRecord botRecord) throws TelegramApiException {
         if (botRecord.getViolationcount() == null || botRecord.getViolationcount() < 5) {
             return false;
         }
@@ -126,7 +126,7 @@ public class AiCheckMessage {
         deleteBatch(sender, groupId, messageIds);
         timerDelete.deleteMessageImmediatelyAndNotifyAfterDelay(sender, notification, groupId, null, Long.valueOf(userId), 90);
         restrictOrUnrestrictUser.restrictUser(sender, Long.valueOf(userId), groupId, 0L);
-        auditLogService.record(groupId, userId, "AI_VIOLATION_LIMIT", "违规计数达上限,永久限制发言(" + source + ")", null, messageIds.get(0));
+        auditLogService.record(groupId, userId, "AI_VIOLATION_LIMIT", "违规计数达上限,永久限制发言(text)", null, messageIds.get(0));
         // 跨群联动封禁写入(群开了 globalbanflag 才写入)
         try {
             GroupInfoWithBLOBs gateGroupInfo = groupInfoService.selAllByGroupId(groupId);
@@ -140,23 +140,14 @@ public class AiCheckMessage {
     }
 
     /**
-     * 共享的 AI 判定执行:违规→删消息+通知(带申诉按钮)+违规计数+审计;正常文字→文字信任计数+1。
-     * 文本链与多模态媒体链共用。
+     * 处理文字审核判定并记录处罚或正常计数。
      */
-    public void handleAiVerdict(AbsSender sender, String groupId, String userId, String firstName, Integer messageId,
-                                BotRecord botRecord, String content, Integer spamChance, String spamReason,
-                                String modelReply, String source) throws TelegramApiException {
-        handleAiVerdict(sender, groupId, userId, firstName, Collections.singletonList(messageId), botRecord,
-                content, spamChance, spamReason, modelReply, source);
-    }
-
     public void handleAiVerdict(AbsSender sender, String groupId, String userId, String firstName,
                                 List<Integer> messageIds, BotRecord botRecord, String content, Integer spamChance,
-                                String spamReason, String modelReply, String source) throws TelegramApiException {
+                                String spamReason, String modelReply) throws TelegramApiException {
         BotRecord botRecord1 = new BotRecord();
         if (spamChance >= 6) {
-            String actionLabel = "media".equals(source) ? "发送违规媒体" : "发送违规词";
-            String text = String.format("用户 <b><a href=\"tg://user?id=%s\">%s</a></b> 已被AI检测%s，判断原因如下：\n<tg-spoiler>%s</tg-spoiler>", userId, HtmlUtils.htmlEscape(firstName), actionLabel, HtmlUtils.htmlEscape(spamReason == null ? "" : spamReason));
+            String text = String.format("用户 <b><a href=\"tg://user?id=%s\">%s</a></b> 发送的文字被 AI 判定为违规，判断原因如下：\n<tg-spoiler>%s</tg-spoiler>", userId, HtmlUtils.htmlEscape(firstName), HtmlUtils.htmlEscape(spamReason == null ? "" : spamReason));
             String otherText = String.format("<b>违规用户UserID为：<a href=\"tg://user?id=%s\">%s</a></b>", userId, userId);
             SendMessage notification = new SendMessage();
             notification.setChatId(groupId);
@@ -168,9 +159,9 @@ public class AiCheckMessage {
                 timerDelete.deleteMessageImmediatelyAndNotifyAfterDelay(sender, notification, groupId, null, Long.valueOf(userId), 90);
                 Integer count = botRecord.getViolationcount();
                 botRecord1.setViolationcount(count == null ? 1 : count + 1);
-                auditLogService.record(groupId, userId, "AI_" + source.toUpperCase() + "_DELETE", spamReason, modelReply, messageIds.get(0));
+                auditLogService.record(groupId, userId, "AI_TEXT_DELETE", spamReason, modelReply, messageIds.get(0));
             }
-        } else if ("text".equals(source)) {
+        } else {
             Integer count = botRecord.getNormalcount();
             botRecord1.setNormalcount(count == null ? 1 : count + 1);
         }

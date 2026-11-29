@@ -50,7 +50,8 @@ public class PendingVerificationGuard {
         String firstName = update.getMessage().getFrom().getFirstName();
 
         GroupInfoWithBLOBs groupInfoWithBLOBs = groupInfoService.selAllByGroupId(groupId);
-        if (groupInfoWithBLOBs == null || !"open".equals(groupInfoWithBLOBs.getIntogroupcheckflag())) {
+        if (groupInfoWithBLOBs == null || !"open".equals(groupInfoWithBLOBs.getIntogroupcheckflag())
+                || HighDefenseVerification.enabled(groupInfoWithBLOBs)) {
             return false;
         }
         // 存在未完成的验证会话即视为未验证(验证通过/超时会清理会话)

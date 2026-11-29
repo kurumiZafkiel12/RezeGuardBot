@@ -130,6 +130,12 @@ public class BotHelper {
 
     public void sendPrivateHome(AbsSender sender, Update update) throws TelegramApiException {
         List<String> buttons = new ArrayList<>();
+        long user = update.hasCallbackQuery() ? update.getCallbackQuery().getFrom().getId() : update.getMessage().getFrom().getId();
+        List<Long> pending = highDefenseVerification.pendingGroups(user);
+        for (long group : pending) {
+            buttons.add("继续验证 · " + highDefenseVerification.groupName(group).replace("%", "％")
+                    .replace("#", "＃").replace("$", "＄") + "$$" + HighDefenseVerification.entryUrl(group, user));
+        }
         buttons.add("管理群组##manageGroups:0");
         if (BaseInfo.canJoinGroups()) {
             buttons.add("添加到群组$$https://t.me/" + BaseInfo.getBotName() + "?startgroup=start");
@@ -140,6 +146,7 @@ public class BotHelper {
         home.setReplyText(BaseInfo.canJoinGroups()
                 ? "选择要管理的群组，或把蕾塞添加到新群组。"
                 : "选择要管理的群组。若要添加到新群组，请让 Bot 所有者在 @BotFather 启用加群权限。");
+        if (!pending.isEmpty()) home.setReplyText("你有待完成的入群验证。请选择对应的群。");
         if (update.hasCallbackQuery()) {
             sender.execute(sendContent.editResponseMessage(update, home, "def"));
         } else {
@@ -332,7 +339,7 @@ public class BotHelper {
         KeywordsFormat view = new KeywordsFormat();
         view.setReplyText("审核状态\nAI 审核：" + (settings != null && "open".equals(settings.getAiflag()) ? "开启" : "关闭")
                 + "\nBot 删除消息权限：" + deletion
-                + "\n文字模型：" + BaseInfo.getOpenAIModel() + "\n图片模型：" + BaseInfo.getVisionModel()
+                + "\n文字模型：" + BaseInfo.getOpenAIModel()
                 + "\n\n本次运行累计（按批或按删除请求）\n" + auditStatus.describe(groupId));
         view.setKeywordsButtons(Collections.singletonList("返回群设置##backMainMenu"));
         sender.execute(sendContent.editResponseMessage(update, view, "def"));
@@ -373,6 +380,11 @@ public class BotHelper {
         CallbackQuery callbackQuery = update.getCallbackQuery();
         String callbackData = callbackQuery.getData();
         if (callbackData == null || callbackData.isEmpty()) return;
+
+        if (callbackData.startsWith(HighDefenseVerification.CALLBACK)) {
+            highDefenseVerification.callback(sender, callbackQuery);
+            return;
+        }
 
         AnswerCallbackQuery answer = new AnswerCallbackQuery();
         answer.setCallbackQueryId(callbackQuery.getId());

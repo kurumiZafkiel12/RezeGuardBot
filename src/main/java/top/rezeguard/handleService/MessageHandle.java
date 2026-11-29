@@ -6,6 +6,7 @@ import org.springframework.util.StringUtils;
 import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
 import org.telegram.telegrambots.meta.api.methods.send.SendPhoto;
 import org.telegram.telegrambots.meta.api.methods.send.SendVideo;
+import org.telegram.telegrambots.meta.api.objects.Message;
 import org.telegram.telegrambots.meta.api.objects.Update;
 import org.telegram.telegrambots.meta.bots.AbsSender;
 import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
@@ -27,7 +28,9 @@ public class MessageHandle {
     private SendContent sendContent;
 
     public boolean processUserMessage(AbsSender sender, Update update, List<KeywordsFormat> keywordsList) throws TelegramApiException {
-        String messageText = update.getMessage().getText();
+        Message message = update.getMessage();
+        String content = message.hasText() ? message.getText() : message.getCaption();
+        String messageText = content == null ? "" : content;
         StringBuilder buttonBuilder = new StringBuilder();
         if (update.getMessage().getReplyMarkup() != null) {
             update.getMessage().getReplyMarkup().getKeyboard().forEach(i-> buttonBuilder.append(i.get(0).getText()).append("\n"));

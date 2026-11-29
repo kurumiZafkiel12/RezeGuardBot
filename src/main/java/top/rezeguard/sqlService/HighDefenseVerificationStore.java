@@ -3,10 +3,13 @@ package top.rezeguard.sqlService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 @Repository
 public class HighDefenseVerificationStore {
+    private static final String GROUP_MATCH = "g.groupId=CAST(v.group_id AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_general_ci";
     private final JdbcTemplate db;
 
     public HighDefenseVerificationStore(JdbcTemplate db) {
@@ -24,6 +27,23 @@ public class HighDefenseVerificationStore {
                 + "KEY high_defense_reply(user_id,private_message)) ENGINE=InnoDB");
     }
 
+    public void reconcileDisabledGroups(long now) {
+        db.update("UPDATE high_defense_verification v LEFT JOIN groupinfo g ON " + GROUP_MATCH
+                + " SET v.state='cancel',v.retry_at=?,v.image=NULL,v.answer=NULL "
+                + "WHERE v.state='pending' AND (g.groupId IS NULL OR g.intoGroupCheckFlag<>'open' OR g.captchaMode<>'highDefense')",
+                now);
+    }
+
+    public Map<String, Integer> activeCounts(long groupId) {
+        return db.query("SELECT state, COUNT(*) FROM high_defense_verification "
+                        + "WHERE group_id=? AND state IN ('pending','release','cancel') GROUP BY state",
+                rs -> {
+                    Map<String, Integer> counts = new HashMap<>();
+                    while (rs.next()) counts.put(rs.getString(1), rs.getInt(2));
+                    return counts;
+                }, groupId);
+    }
+
     public Session find(long groupId, long userId) {
         List<Session> rows = db.query("SELECT * FROM high_defense_verification WHERE group_id=? AND user_id=?",
                 (rs, index) -> {
@@ -35,6 +55,7 @@ public class HighDefenseVerificationStore {
                     session.attempts = rs.getInt("attempts");
                     session.answer = rs.getString("answer");
                     session.image = rs.getBytes("image");
+                    session.privateMessage = rs.getInt("private_message");
                     session.notice = rs.getInt("notice_message");
                     session.followup = rs.getInt("followup_message");
                     return session;
@@ -42,16 +63,11 @@ public class HighDefenseVerificationStore {
         return rows.isEmpty() ? null : rows.get(0);
     }
 
-    public Long findByReply(long userId, int messageId) {
-        List<Long> groups = db.queryForList("SELECT group_id FROM high_defense_verification "
-                + "WHERE user_id=? AND private_message=? AND state='pending'", Long.class, userId, messageId);
-        return groups.isEmpty() ? null : groups.get(0);
-    }
-
-    public List<Long> findPrivateChallenges(long userId) {
-        return db.queryForList("SELECT group_id FROM high_defense_verification "
-                + "WHERE user_id=? AND private_message IS NOT NULL AND state='pending' LIMIT 2",
-                Long.class, userId);
+    public List<Long> pendingGroups(long userId) {
+        return db.queryForList("SELECT v.group_id FROM high_defense_verification v "
+                        + "JOIN groupinfo g ON " + GROUP_MATCH + " "
+                        + "WHERE v.user_id=? AND v.state='pending' AND g.intoGroupCheckFlag='open' "
+                        + "AND g.captchaMode='highDefense' ORDER BY v.joined_at DESC LIMIT 5", Long.class, userId);
     }
 
     public void begin(long groupId, long userId, long joinedAt) {
@@ -66,50 +82,56 @@ public class HighDefenseVerificationStore {
                 + "WHERE group_id=? AND user_id=? AND joined_at<=?", eventAt, groupId, userId, eventAt);
     }
 
-    public void setMute(long groupId, long userId, int until) {
-        db.update("UPDATE high_defense_verification SET mute_until=? WHERE group_id=? AND user_id=?",
-                until, groupId, userId);
+    public boolean setMute(long groupId, long userId, int until) {
+        return db.update("UPDATE high_defense_verification SET mute_until=? WHERE group_id=? AND user_id=? AND state='pending'",
+                until, groupId, userId) > 0;
     }
 
     public void challenge(long groupId, long userId, String answer, byte[] image, long until) {
         db.update("UPDATE high_defense_verification SET answer=?,image=?,challenge_until=?,attempts=0,private_message=NULL "
-                + "WHERE group_id=? AND user_id=?", answer, image, until, groupId, userId);
+                + "WHERE group_id=? AND user_id=? AND state='pending'", answer, image, until, groupId, userId);
     }
 
-    public void trackMessage(long groupId, long userId, MessageKind kind, int messageId) {
-        db.update("UPDATE high_defense_verification SET " + kind.column + "=? WHERE group_id=? AND user_id=?",
+    public void trackPrivate(long groupId, long userId, int messageId) {
+        db.update("UPDATE high_defense_verification SET private_message=? WHERE group_id=? AND user_id=? AND state='pending'",
                 messageId, groupId, userId);
     }
 
-    public void wrongAnswer(long groupId, long userId) {
-        db.update("UPDATE high_defense_verification SET attempts=attempts+1 WHERE group_id=? AND user_id=?",
-                groupId, userId);
+    public void trackNotice(long groupId, long userId, int messageId) {
+        db.update("UPDATE high_defense_verification SET notice_message=? WHERE group_id=? AND user_id=? AND state='pending'",
+                messageId, groupId, userId);
     }
 
-    public void queueRelease(long groupId, long userId, long retryAt) {
-        db.update("UPDATE high_defense_verification SET state='release',retry_at=?,image=NULL,answer=NULL "
-                + "WHERE group_id=? AND user_id=?", retryAt, groupId, userId);
+    public boolean updateProgress(long groupId, long userId, int messageId, String answer, int attempts) {
+        return db.update("UPDATE high_defense_verification SET answer=?,attempts=? "
+                        + "WHERE group_id=? AND user_id=? AND private_message=? AND state='pending'",
+                answer, attempts, groupId, userId, messageId) > 0;
+    }
+
+    public boolean queueRelease(long groupId, long userId, long retryAt) {
+        return db.update("UPDATE high_defense_verification SET state='release',retry_at=?,image=NULL,answer=NULL "
+                + "WHERE group_id=? AND user_id=? AND state='pending'", retryAt, groupId, userId) > 0;
+    }
+
+    public void deferRelease(long groupId, long userId, long retryAt) {
+        db.update("UPDATE high_defense_verification SET retry_at=? WHERE group_id=? AND user_id=? "
+                + "AND state IN ('release','cancel')", retryAt, groupId, userId);
+    }
+
+    public void cancelGroup(long groupId, long now) {
+        db.update("UPDATE high_defense_verification SET state='cancel',retry_at=?,image=NULL,answer=NULL "
+                + "WHERE group_id=? AND state='pending'", now, groupId);
     }
 
     public List<long[]> due(long now) {
         return db.query("SELECT group_id,user_id FROM high_defense_verification "
-                        + "WHERE state='release' AND retry_at<=? ORDER BY retry_at LIMIT 25",
+                        + "WHERE state IN ('release','cancel') AND retry_at<=? ORDER BY retry_at LIMIT 25",
                 (rs, index) -> new long[]{rs.getLong(1), rs.getLong(2)}, now);
     }
 
     public void complete(long groupId, long userId) {
-        db.update("UPDATE high_defense_verification SET state='done',mute_until=0 WHERE group_id=? AND user_id=?",
-                groupId, userId);
-    }
-
-    public enum MessageKind {
-        PRIVATE("private_message"), NOTICE("notice_message"), FOLLOWUP("followup_message");
-
-        private final String column;
-
-        MessageKind(String column) {
-            this.column = column;
-        }
+        db.update("UPDATE high_defense_verification SET state=IF(state='cancel','cancelled','done'),mute_until=0 "
+                + "WHERE group_id=? AND user_id=? AND state IN ('release','cancel')", groupId, userId);
     }
 
     public static class Session {
@@ -120,6 +142,7 @@ public class HighDefenseVerificationStore {
         public int attempts;
         public String answer;
         public byte[] image;
+        public int privateMessage;
         public int notice;
         public int followup;
     }

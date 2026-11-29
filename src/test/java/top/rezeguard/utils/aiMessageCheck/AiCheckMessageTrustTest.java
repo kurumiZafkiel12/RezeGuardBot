@@ -1,6 +1,7 @@
 package top.rezeguard.utils.aiMessageCheck;
 
 import org.junit.jupiter.api.Test;
+import java.util.List;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -10,7 +11,6 @@ import top.rezeguard.entity.BotRecord;
 import top.rezeguard.sqlService.BotRecordService;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 
@@ -20,21 +20,12 @@ class AiCheckMessageTrustTest {
     @InjectMocks private AiCheckMessage audit;
 
     @Test
-    void cleanMediaDoesNotIncreaseTextTrust() throws Exception {
-        assertNull(normalCountAfter("media"));
-    }
-
-    @Test
     void cleanTextIncreasesTextTrust() throws Exception {
-        assertEquals(5, normalCountAfter("text"));
-    }
-
-    private Integer normalCountAfter(String source) throws Exception {
         BotRecord record = new BotRecord();
         record.setNormalcount(4);
-        audit.handleAiVerdict(null, "group", "user", "name", 1, record, "content", 0, "", "", source);
+        audit.handleAiVerdict(null, "group", "user", "name", List.of(1), record, "content", 0, "", "");
         ArgumentCaptor<BotRecord> update = ArgumentCaptor.forClass(BotRecord.class);
         verify(records).updateRecordByGidAndUid(eq("group"), eq("user"), update.capture());
-        return update.getValue().getNormalcount();
+        assertEquals(5, update.getValue().getNormalcount());
     }
 }

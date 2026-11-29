@@ -27,7 +27,7 @@ import top.rezeguard.scheduledTasks.HandleOption;
 import top.rezeguard.sqlService.GroupInfoService;
 import top.rezeguard.utils.CheckUser;
 import top.rezeguard.utils.SendContent;
-import top.rezeguard.utils.aiMessageCheck.AiCheckMedia;
+import top.rezeguard.utils.aiMessageCheck.AiTextBatch;
 import top.rezeguard.utils.aiMessageCheck.AiCheckMessage;
 import top.rezeguard.utils.groupCaptch.*;
 import top.rezeguard.utils.ruleCacheMap.AddRuleCacheMap;
@@ -59,7 +59,7 @@ public class CommonFunction {
     private AiCheckMessage aiCheckMessage;
 
     @Autowired
-    private AiCheckMedia aiCheckMedia;
+    private AiTextBatch aiTextBatch;
 
     @Autowired
     private NewMemberIntoGroup newMemberIntoGroup;
@@ -398,7 +398,7 @@ public class CommonFunction {
                             }
                         }
                         if (!aiCheckMessage.checkLocalRules(sender, update)) {
-                            aiCheckMedia.enqueue(sender, update);
+                            aiTextBatch.enqueue(sender, update);
                         }
                         clearOtherInfo.clearBotCommand(sender, update);
                         return;
@@ -407,7 +407,9 @@ public class CommonFunction {
                     if (pendingVerificationGuard.check(sender, update)) {
                         return;
                     }
-                    aiCheckMedia.enqueue(sender, update);
+                    if (StringUtils.hasText(update.getMessage().getCaption()) && !aiCheckMessage.checkLocalRules(sender, update)) {
+                        aiTextBatch.enqueue(sender, update);
+                    }
                     clearOtherInfo.clearAdviceInfo(sender, update);
                 }
             } catch (TelegramApiException e) {
@@ -424,14 +426,14 @@ public class CommonFunction {
                     String status = memberUpdate.getNewChatMember().getStatus();
                     if (("left".equals(status) || "kicked".equals(status))
                             && HighDefenseVerification.enabled(groupInfoService.selAllByGroupId(memberUpdate.getChat().getId().toString()))) {
-                        highDefenseVerification.left(memberUpdate.getChat().getId(),
+                        highDefenseVerification.left(sender, memberUpdate.getChat().getId(),
                                 memberUpdate.getNewChatMember().getUser().getId(), memberUpdate.getDate());
                     }
                 }
                 if (update.hasMessage() && update.getMessage().getChat().isSuperGroupChat()
                         && update.getMessage().getLeftChatMember() != null
                         && HighDefenseVerification.enabled(groupInfoService.selAllByGroupId(update.getMessage().getChatId().toString()))) {
-                    highDefenseVerification.left(update.getMessage().getChatId(),
+                    highDefenseVerification.left(sender, update.getMessage().getChatId(),
                             update.getMessage().getLeftChatMember().getId(), update.getMessage().getDate());
                 }
 
@@ -491,7 +493,7 @@ public class CommonFunction {
                         botHelper.sendPrivateHome(sender, update);
                     } else if (payload != null) {
                         sender.execute(sendContent.messageText(update, "这个链接无法打开。发送 /start 返回主菜单。"));
-                    } else if (!highDefenseVerification.answer(sender, update.getMessage())) {
+                    } else {
                         String userId = update.getMessage().getFrom().getId().toString();
                         boolean addingRule = "allow".equals(addRuleCacheMap.getKeywordsFlagForUser(userId));
                         boolean deletingRule = "candelete".equals(deleteRuleCacheMap.getDeleteKeywordFlagMap(userId));
