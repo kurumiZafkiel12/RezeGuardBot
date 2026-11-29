@@ -135,32 +135,39 @@ Telegram Update
 
 ### 前置要求
 
-- 一个 Telegram Bot:@BotFather 创建,记下 `token`,**关闭 Privacy Mode**
-- MySQL 8 与 Redis 6.7+(或直接用 Docker Compose)
-- 大模型 key:DeepSeek(文字审核)+ 智谱/其他视觉模型(图片审核,`glm-4v-flash` 有免费档)
-- 服务器需能直连 `api.telegram.org`
+- 通过 Telegram 的 @BotFather 创建机器人，准备 Token 和机器人用户名，并关闭 Privacy Mode。
+- 准备文字和图片审核服务的 API 凭据。部署服务器需要能访问 Telegram Bot API 和所选的审核端点。
+- Docker Compose 会启动 MySQL 和 Redis。手动部署 JAR 时需自行准备这两个服务。
 
-### Docker 部署(推荐)
+### Docker 部署（推荐）
 
-**全新 VPS 一条命令**(自动安装 Docker → 拉源码 → 本地构建镜像 → 起库;MySQL 首次启动自动建库导表,无需手动导入):
+在有交互终端的 Linux VPS 上执行以下命令。脚本会检查 Docker 和 Compose，拉取 `dev` 源码，在 VPS 本地构建 Bot 镜像并启动服务。MySQL 首次初始化数据目录时会导入建表脚本。
 
 ```bash
 bash <(curl -fsSL https://raw.githubusercontent.com/kurumiZafkiel12/RezeGuardBot/dev/start.sh)
 ```
 
-脚本跑完后的三步:
+配置文件不存在，或脚本匹配到空 Token 时，会先询问 Telegram Bot Token 和用户名，再依次询问文字与图片审核配置。用户名不带 `@`，直接回车使用 `RezeGuardBot`。两路审核的 API 地址、模型名和 Key 可以分别填写，服务商也可以不同。
+
+| 脚本询问项 | `config.json` 字段 | 填法与回车行为 |
+|---|---|---|
+| ③ 文字审核 API 地址 | `openAIApiHost` | 填 OpenAI 兼容服务的基础地址，客户端会追加 `v1/chat/completions`。回车使用 `https://api.deepseek.com/` |
+| ④ 文字审核模型名 | `openAIModel` | 填文字服务支持的模型 ID。回车使用 `deepseek-v4-flash` |
+| ⑤ 文字审核 API Key | `openAIApiKey` | 必填，使用文字端点对应的 Key |
+| ⑥ 图片审核 API 地址 | `visionApiUrl` | 填图片服务的完整 Chat Completions URL。回车使用 `https://open.bigmodel.cn/api/paas/v4/chat/completions` |
+| ⑦ 图片审核模型名 | `visionModel` | 填图片服务支持的视觉模型 ID。回车使用 `glm-4v-flash` |
+| ⑧ 图片审核 API Key | `visionApiKey` | 填图片端点对应的 Key。回车会复用文字 Key，只有图片端点也接受该 Key 时才适用 |
+
+交互完成后，脚本将配置写入 `/home/rezeguardbotconf/config.json`，并构建、启动服务。部署目录为 `/opt/RezeGuardBot`，可从该目录查看 Bot 日志。
 
 ```bash
-nano /home/rezeguardbotconf/config.json                # 1. 填 botConfig.token 与模型 key
-cd /opt/RezeGuardBot && docker compose up -d --build   # 2. 应用配置启动
-docker compose logs -f                                 # 3. 看日志,出现 Started 即上线
+cd /opt/RezeGuardBot
+docker compose logs -f reze-guard-bot
 ```
 
-> 💡 脚本是**交互式**的:中途会依次询问 bot token、bot 用户名、DeepSeek key、视觉模型 key(回车=复用 DeepSeek key),填完自动写入配置并构建启动,不需要手动编辑文件。config.json 已存在时不会重复询问,重复执行是安全的。
-
-- 源码放在 `/opt/RezeGuardBot`,配置在 `/home/rezeguardbotconf/config.json`
-- 镜像在 VPS 本地构建(首次约 5-10 分钟),不依赖 DockerHub
-- config.json 已存在时脚本不会覆盖它,重复执行是安全的
+- 已有配置且脚本未匹配到空 Token 时，会跳过配置问答并保留文件。要更换供应商，编辑 `/home/rezeguardbotconf/config.json`，再在部署目录执行 `docker compose restart reze-guard-bot`。
+- 无交互终端且需要生成配置时，脚本会复制配置模板，并继续尝试启动 Compose 服务。手动填写模板中的 Token、用户名和两路模型配置后，在部署目录执行 `docker compose up -d --build && docker compose restart reze-guard-bot`。
+- 重跑脚本会将部署目录的 Git 工作区重置到远端 `dev`。如在该目录改过源码或部署文件，先保留本地修改。
 
 ### 手动部署(Jar)
 
@@ -189,11 +196,11 @@ java -jar target/reze-guard-bot-2.0.0.jar \
 | `botConfig.name` | ✅ | — | bot 用户名(不带 @) |
 | `openAIApiKey` | ✅ | — | 文字审核 key **数组**,多 key 自动轮换 |
 | `openAIModel` | ❌ | `deepseek-v4-flash` | 文字审核模型 |
-| `openAIApiHost` | ❌ | `https://api.deepseek.com/` | OpenAI 兼容端点(自动追加 `v1/chat/completions`) |
+| `openAIApiHost` | ❌ | `https://api.deepseek.com/` | 文字审核的 OpenAI 兼容基础地址，自动追加 `v1/chat/completions` |
 | `aiMaxInputLen` | ❌ | `500` | 送审文本最大长度 |
 | `aiPromptFile` | ❌ | 内置 | 外置审核规则文件路径,只写"规则"部分 |
 | `visionApiUrl` | ❌ | 智谱 `/v4/chat/completions` | 图片审核**完整端点 URL**(兼容非 v1 路径的供应商) |
-| `visionApiKey` | ❌ | 复用 `openAIApiKey` | 视觉模型 key 数组 |
+| `visionApiKey` | ❌ | 交互部署留空时复用文字 Key | 图片审核的 Key 数组，使用图片端点接受的凭据 |
 | `visionModel` | ❌ | `glm-4v-flash` | 视觉模型(智谱免费档) |
 
 同名大写环境变量可覆盖配置(`OPENAI_API_HOST` / `VISION_MODEL` / `AI_MAX_INPUT_LEN` / `AI_PROMPT_FILE`)。
