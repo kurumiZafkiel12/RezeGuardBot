@@ -98,10 +98,7 @@ public class HighDefenseVerification {
             } else {
                 store.begin(group, user, eventAt);
             }
-            SendMessage notice = SendMessage.builder().chatId(Long.toString(group)).parseMode("HTML")
-                    .text(mention(user) + "，请先完成入群验证。验证前发言会被删除并触发临时禁言。")
-                    .replyMarkup(link(group, user)).build();
-            store.trackMessage(group, user, MessageKind.NOTICE, sender.execute(notice).getMessageId());
+            sendEntry(sender, group, user);
         }
     }
 
@@ -135,17 +132,15 @@ public class HighDefenseVerification {
             } catch (TelegramApiException e) {
                 log.warn("高防验证禁言失败：group={}, user={}", group, user, e);
             }
-            if (session.followup == 0) {
+            if (session.notice == 0 || session.followup != 0) {
                 try {
-                    Session challenge = ensureChallenge(group, user, session);
-                    SendPhoto followup = photo(group, challenge.image,
-                            mention(user) + "，请点击下方按钮，私聊机器人完成图片验证码。");
-                    followup.setParseMode("HTML");
-                    followup.setReplyMarkup(link(group, user));
-                    store.trackMessage(group, user, MessageKind.FOLLOWUP, sender.execute(followup).getMessageId());
-                    delete(sender, group, session.notice);
+                    sendEntry(sender, group, user);
+                    if (session.followup != 0) {
+                        delete(sender, group, session.followup);
+                        store.trackMessage(group, user, MessageKind.FOLLOWUP, 0);
+                    }
                 } catch (TelegramApiException e) {
-                    log.warn("高防验证码补发失败：group={}, user={}", group, user, e);
+                    log.warn("高防验证入口发送失败：group={}, user={}", group, user, e);
                 }
             }
             return true;
@@ -288,6 +283,13 @@ public class HighDefenseVerification {
         }
     }
 
+    private void sendEntry(AbsSender sender, long group, long user) throws TelegramApiException {
+        SendMessage notice = SendMessage.builder().chatId(Long.toString(group)).parseMode("HTML")
+                .text(mention(user) + "，请完成入群验证。")
+                .replyMarkup(link(group, user)).build();
+        store.trackMessage(group, user, MessageKind.NOTICE, sender.execute(notice).getMessageId());
+    }
+
     private void tell(AbsSender sender, long user, String text) throws TelegramApiException {
         sender.execute(SendMessage.builder().chatId(Long.toString(user)).text(text).build());
     }
@@ -301,7 +303,7 @@ public class HighDefenseVerification {
     }
 
     private InlineKeyboardMarkup link(long group, long user) {
-        InlineKeyboardButton button = InlineKeyboardButton.builder().text("完成高防验证")
+        InlineKeyboardButton button = InlineKeyboardButton.builder().text("去私信验证")
                 .url("https://t.me/" + BaseInfo.getBotName() + "?start=_intoGroupInfo" + group + "and" + user).build();
         return new InlineKeyboardMarkup(Collections.singletonList(Collections.singletonList(button)));
     }

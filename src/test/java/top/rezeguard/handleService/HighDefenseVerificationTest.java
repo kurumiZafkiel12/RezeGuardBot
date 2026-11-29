@@ -7,6 +7,7 @@ import org.springframework.scheduling.TaskScheduler;
 import org.telegram.telegrambots.meta.api.methods.groupadministration.GetChatMember;
 import org.telegram.telegrambots.meta.api.methods.groupadministration.RestrictChatMember;
 import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
+import org.telegram.telegrambots.meta.api.methods.send.SendPhoto;
 import org.telegram.telegrambots.meta.api.methods.updatingmessages.DeleteMessage;
 import org.telegram.telegrambots.meta.api.objects.Chat;
 import org.telegram.telegrambots.meta.api.objects.Message;
@@ -110,7 +111,7 @@ class HighDefenseVerificationTest {
     void pendingMessageIsDeletedAndMuteIntentIsPersistedBeforeCallingTelegram() throws Exception {
         Session session = new Session();
         session.state = "pending";
-        session.followup = 9;
+        session.notice = 9;
         when(store.find(GROUP, USER)).thenReturn(session);
         ChatMember member = mock(ChatMember.class);
         when(member.getStatus()).thenReturn("member");
@@ -126,6 +127,8 @@ class HighDefenseVerificationTest {
         order.verify(sender).execute(new DeleteMessage(Long.toString(GROUP), 8));
         order.verify(store).setMute(eq(GROUP), eq(USER), anyInt());
         order.verify(sender).execute(any(RestrictChatMember.class));
+        verify(sender, never()).execute(any(SendPhoto.class));
+        verify(sender, never()).execute(any(SendMessage.class));
     }
 
     @Test
