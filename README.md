@@ -142,22 +142,23 @@ Telegram Update
 
 ### Docker 部署(推荐)
 
+**全新 VPS 一条命令**(自动安装 Docker → 拉源码 → 本地构建镜像 → 起库;MySQL 首次启动自动建库导表,无需手动导入):
+
 ```bash
-# 1. 下载部署套件(config.json / bot.sql / docker-compose.yml)
 bash <(curl -fsSL https://raw.githubusercontent.com/kurumiZafkiel12/RezeGuardBot/dev/start.sh)
-
-# 2. 编辑 /home/rezeguardbotconf/config.json,填入 token 与模型 key(见下文配置说明)
-
-# 3. 导入数据库(首次)
-mysql -uroot -p < /home/rezeguardbotconf/bot.sql
-
-# 4. 启动
-cd /home/rezeguardbotconf && docker compose up -d
-
-# 日常运维
-docker compose logs -f          # 看日志
-docker compose restart          # 重启
 ```
+
+脚本跑完后的三步:
+
+```bash
+nano /home/rezeguardbotconf/config.json                # 1. 填 botConfig.token 与模型 key
+cd /opt/RezeGuardBot && docker compose up -d --build   # 2. 应用配置启动
+docker compose logs -f                                 # 3. 看日志,出现 Started 即上线
+```
+
+- 源码放在 `/opt/RezeGuardBot`,配置在 `/home/rezeguardbotconf/config.json`
+- 镜像在 VPS 本地构建(首次约 5-10 分钟),不依赖 DockerHub
+- config.json 已存在时脚本不会覆盖它,重复执行是安全的
 
 ### 手动部署(Jar)
 

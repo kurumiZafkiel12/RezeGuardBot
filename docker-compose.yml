@@ -1,16 +1,17 @@
-version: '3'
-
 services:
   reze-guard-bot:
-    image: kurumizafkiel12/reze-guard-bot:latest # 使用您在DockerHub上的镜像
+    build: .
+    image: reze-guard-bot:local
     ports:
       - "38455:8080"
     volumes:
       - /home/rezeguardbotconf/config.json:/app/config.json
     restart: unless-stopped
     depends_on:
-      - mysql
-      - redis
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_started
     environment:
       - SPRING_DATASOURCE_URL=jdbc:mysql://mysql:3306/bot?useSSL=false&serverTimezone=GMT&allowPublicKeyRetrieval=true
       - SPRING_DATASOURCE_USERNAME=root
@@ -22,6 +23,11 @@ services:
     command:
       - --default-authentication-plugin=caching_sha2_password
       - --skip-bind-address
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-ppassword"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
     environment:
       MYSQL_ROOT_PASSWORD: password
       MYSQL_DATABASE: bot
