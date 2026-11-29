@@ -156,6 +156,8 @@ cd /opt/RezeGuardBot && docker compose up -d --build   # 2. 应用配置启动
 docker compose logs -f                                 # 3. 看日志,出现 Started 即上线
 ```
 
+> 💡 脚本是**交互式**的:中途会依次询问 bot token、bot 用户名、DeepSeek key、视觉模型 key(回车=复用 DeepSeek key),填完自动写入配置并构建启动,不需要手动编辑文件。config.json 已存在时不会重复询问,重复执行是安全的。
+
 - 源码放在 `/opt/RezeGuardBot`,配置在 `/home/rezeguardbotconf/config.json`
 - 镜像在 VPS 本地构建(首次约 5-10 分钟),不依赖 DockerHub
 - config.json 已存在时脚本不会覆盖它,重复执行是安全的
