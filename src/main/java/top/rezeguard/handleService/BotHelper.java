@@ -862,19 +862,24 @@ public class BotHelper {
             if (chatId == null || deleteGropuRuleMap.getAllRulesFromGroupId(chatId) == null) return;
             String longUuid = deleteGropuRuleMap.getAllRulesFromGroupId(chatId).getShortUuidToFullUuidMap().get(callbackData);
             if (longUuid != null && callbackData.equals(longUuid.substring(0, 5))) {
+                String originalRule = deleteGropuRuleMap.getAllRulesFromGroupId(chatId).getUuidToRuleMap().get(longUuid);
                 DeleteGropuRuleMapEntity deleteGropuRuleMapEntity = new DeleteGropuRuleMapEntity(deleteGropuRuleMap);
                 GroupInfoWithBLOBs groupInfoWithBLOBs = new GroupInfoWithBLOBs();
                 groupInfoWithBLOBs.setKeywords(deleteGropuRuleMapEntity.removeRuleAndAssembleString(chatId, longUuid).trim());
                 if (groupInfoService.updateSelectiveByChatId(groupInfoWithBLOBs, chatId)) {
-                    GroupInfoWithBLOBs groupInfoWithBLOBs2 = groupInfoService.selAllByGroupId(addRuleCacheMap.getGroupIdForUser(update.getCallbackQuery().getFrom().getId().toString()));
-                    String groupName = groupInfoWithBLOBs2.getGroupname();
-                    String keyWords = groupInfoWithBLOBs2.getKeywords();
-                    if (StringUtils.hasText(keyWords)) {
-                        handleOption.ruleHandle(sender, addRuleCacheMap.getGroupIdForUser(update.getCallbackQuery().getFrom().getId().toString()), groupName, keyWords);
-                    }
+                    GroupInfoWithBLOBs groupInfoWithBLOBs2 = groupInfoService.selAllByGroupId(chatId);
+                    String groupName = groupInfoWithBLOBs2 == null ? chatId : groupInfoWithBLOBs2.getGroupname();
+                    String keyWords = groupInfoWithBLOBs2 == null ? "" : groupInfoWithBLOBs2.getKeywords();
+                    handleOption.ruleHandle(sender, chatId, groupName, keyWords);
                     setDeleteView.deleteRuleSuccessCallBack(sender, update);
+                } else {
+                    if (originalRule != null) {
+                        deleteGropuRuleMap.addRuleToGroup(chatId, longUuid, originalRule);
+                    }
+                    setDeleteView.deleteRuleFailureCallBack(sender, update);
+                    answer.setText("删除失败，请重试。");
                 }
-
+                sender.execute(answer);
             }
         }
     }

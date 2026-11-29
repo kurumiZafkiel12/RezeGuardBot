@@ -84,11 +84,14 @@ public class AppealService {
         String firstName = callbackQuery.getFrom().getFirstName();
         String userName = callbackQuery.getFrom().getUserName();
 
+        String safeFirstName = ManagementMenu.escape(firstName);
+        String safeUserName = ManagementMenu.escape(userName);
+
         String text = "🛡️ <b>申诉请求</b>\n" +
-                String.format("用户 <b><a href=\"tg://user?id=%s\">%s</a></b> 对AI审核处罚提出申诉。\n", userId, firstName) +
+                String.format("用户 <b><a href=\"tg://user?id=%s\">%s</a></b> 对AI审核处罚提出申诉。\n", userId, safeFirstName) +
                 String.format("<b>违规用户UserID为：<a href=\"tg://user?id=%s\">%s</a></b>\n", userId, userId) +
                 String.format("违规计数:%d 次 | 正常计数:%d 次\n", violationCount, normalCount) +
-                (userName == null || userName.isEmpty() ? "" : "用户名:@" + userName + "\n") +
+                (userName == null || userName.isEmpty() ? "" : "用户名:@" + safeUserName + "\n") +
                 "请管理员核对后在下方选择处理结果(本消息15分钟后自动清理)。";
 
         InlineKeyboardButton approve = InlineKeyboardButton.builder()
@@ -134,7 +137,14 @@ public class AppealService {
         BotRecord zeroRecord = new BotRecord();
         zeroRecord.setViolationcount(0);
         zeroRecord.setNormalcount(0);
-        botRecordService.updateRecordByGidAndUid(groupId, userId, zeroRecord);
+        boolean cleared = botRecordService.updateRecordByGidAndUid(groupId, userId, zeroRecord);
+        if (!cleared) {
+            log.warn("Appeal unrestrict succeeded but DB reset failed: groupId={}, userId={}", groupId, userId);
+            auditLogService.record(groupId, userId, "APPEAL_APPROVED_DB_FAILED", "管理员同意申诉已解禁,但数据库计数清零失败", null, null);
+            answer.setText("已解除限制，但违规计数清零失败，请重试或检查数据库。");
+            sender.execute(answer);
+            return;
+        }
         pendingAppeals.remove(groupId + "_" + userId);
 
         auditLogService.record(groupId, userId, "APPEAL_APPROVED", "管理员同意申诉,解禁并清零计数", null, null);

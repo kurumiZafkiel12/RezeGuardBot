@@ -93,7 +93,9 @@ public class AddAutoReplyRule {
                 KeywordsFormat keywordsFormat = new KeywordsFormat();
                 keywordsButtons.add("🔎查看使用文档$$https://github.com/kurumiZafkiel12/RezeGuardBot");
                 keywordsButtons.add("◀️返回上一级##backToAutoReply");
-                keywordsFormat.setReplyText("⚡️<b>规则不合法，请重新添加！</b>⚡️\n当前群组：<b>" + addRuleCacheMap.getGroupNameForUser(userId) + "</b>\n当前群组ID：<b>" + addRuleCacheMap.getGroupIdForUser(userId) + "</b>\n当前可输入状态：<b>" + addRuleCacheMap.getKeywordsFlagForUser(userId) + "</b>️");
+                keywordsFormat.setReplyText(top.rezeguard.utils.ManagementMenu.header("规则设置",
+                        addRuleCacheMap.getGroupNameForUser(userId), addRuleCacheMap.getGroupIdForUser(userId))
+                        + "规则不合法，请重新添加。");
                 keywordsFormat.setKeywordsButtons(keywordsButtons);
                 SendMessage response = (SendMessage) sendContent.createResponseMessage(update, keywordsFormat, "html");
                 int messageId = sender.execute(response).getMessageId();

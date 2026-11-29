@@ -10,13 +10,15 @@ import java.util.regex.PatternSyntaxException;
 @Component
 public class ReplyLegal {
 
+    private static final Pattern MULTI_NEWLINE = Pattern.compile("\\R{2,}");
+
     private boolean seconds(String value) {
         try { return value.matches("[0-9]+") && Integer.parseInt(value) >= 0; }
         catch (NumberFormatException e) { return false; }
     }
 
     public boolean validateRule(String input) {
-        if (input.contains(" | ")) return false;
+        if (input == null || input.contains(" | ") || MULTI_NEWLINE.matcher(input).find()) return false;
         String[] mainParts = input.split("===", -1);
         if (mainParts.length != 2 || mainParts[0].trim().isEmpty()) return false;
 
@@ -70,12 +72,12 @@ public class ReplyLegal {
                 }
             } else if (conditions[i].startsWith("photo=")) {
                 hasPhoto = true;
-                String photoLink = conditions[i].substring(6).trim();
-                if (!photoLink.startsWith("https://")) return false; // 检查链接有效性
+                String photoLink = conditions[i].substring(6);
+                if (!photoLink.startsWith("https://") || photoLink.trim().length() <= "https://".length()) return false; // 检查链接有效性
             } else if (conditions[i].startsWith("video=")) {
                 hasVideo = true;
-                String videoLink = conditions[i].substring(6).trim();
-                if (!videoLink.startsWith("https://")) return false; // 检查链接有效性
+                String videoLink = conditions[i].substring(6);
+                if (!videoLink.startsWith("https://") || videoLink.trim().length() <= "https://".length()) return false; // 检查链接有效性
             }
         }
 

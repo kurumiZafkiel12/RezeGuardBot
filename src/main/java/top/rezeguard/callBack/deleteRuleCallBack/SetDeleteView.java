@@ -69,4 +69,16 @@ public class SetDeleteView {
         keywordsFormat.setKeywordsButtons(keywordsButtons);
         sender.execute(sendContent.editResponseMessage(update, keywordsFormat, "html"));
     }
+
+    public void deleteRuleFailureCallBack(AbsSender sender, Update update) throws TelegramApiException {
+        String userId = update.getCallbackQuery().getFrom().getId().toString();
+        List<String> keywordsButtons = new ArrayList<>();
+        KeywordsFormat keywordsFormat = new KeywordsFormat();
+        keywordsButtons.add("◀️返回上一级##deleteBackToAutoReply");
+        keywordsFormat.setReplyText(top.rezeguard.utils.ManagementMenu.header("规则设置",
+                addRuleCacheMap.getGroupNameForUser(userId), addRuleCacheMap.getGroupIdForUser(userId))
+                + "删除失败，请重试。规则尚未删除。");
+        keywordsFormat.setKeywordsButtons(keywordsButtons);
+        sender.execute(sendContent.editResponseMessage(update, keywordsFormat, "html"));
+    }
 }

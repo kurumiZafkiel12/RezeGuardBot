@@ -28,103 +28,84 @@ public class NightModeAndReport {
     private AddRuleCacheMap addRuleCacheMap;
 
     public void hadleCallBack(AbsSender sender, Update update) throws TelegramApiException {
-        String userId = update.getCallbackQuery().getFrom().getId().toString();
-        GroupInfoWithBLOBs groupInfoWithBLOBs = groupInfoService.selAllByGroupId(addRuleCacheMap.getGroupIdForUser(userId));
-        List<String> keywordsButtons = new ArrayList<>();
-        KeywordsFormat keywordsFormat = new KeywordsFormat();
-        keywordsButtons.add("🌙夜间值守设置##nightSetting%%🔔打开/关闭通知Admin##reportToAdmin");
-        keywordsButtons.add("🧹清理无用指令/通知##clearCommand%%🚫反频道马甲模式##spamChannelBot");
-        keywordsButtons.add("返回群设置##backMainMenu");
-        keywordsFormat.setReplyText("当前群组：<b>" + addRuleCacheMap.getGroupNameForUser(userId) + "</b>\n当前群组ID：<b>" + addRuleCacheMap.getGroupIdForUser(userId) + "</b>\n当前通知Admin状态：<b>" + groupInfoWithBLOBs.getReportflag() + "</b>\n当前清理指令/通知状态：<b>" + groupInfoWithBLOBs.getClearinfoflag() + "</b>\n当前反频道马甲模式状态：<b>" + groupInfoWithBLOBs.getChannelspamflag() + "</b>\n⚡️请选择一个操作!⚡️");
-        keywordsFormat.setKeywordsButtons(keywordsButtons);
-        sender.execute(sendContent.editResponseMessage(update, keywordsFormat, "html"));
+        render(sender, update, "");
     }
 
     public void reportToAdmin(AbsSender sender, Update update) throws TelegramApiException {
         String userId = update.getCallbackQuery().getFrom().getId().toString();
-        GroupInfoWithBLOBs groupInfoWithBLOBs = groupInfoService.selAllByGroupId(addRuleCacheMap.getGroupIdForUser(userId));
-        String reportFlag = "";
-        String text = "";
-        GroupInfoWithBLOBs groupInfoWithBLOBs1 = new GroupInfoWithBLOBs();
-        if ("close".equals(groupInfoWithBLOBs.getReportflag())) {
-            groupInfoWithBLOBs1.setReportflag("open");
-            if (groupInfoService.updateSelectiveByChatId(groupInfoWithBLOBs1, addRuleCacheMap.getGroupIdForUser(userId))) {
-                reportFlag = "open";
+        String groupId = addRuleCacheMap.getGroupIdForUser(userId);
+        GroupInfoWithBLOBs current = groupInfoService.selAllByGroupId(groupId);
+        String text = "保存失败，请重试。";
+        GroupInfoWithBLOBs change = new GroupInfoWithBLOBs();
+        if ("close".equals(current.getReportflag())) {
+            change.setReportflag("open");
+            if (groupInfoService.updateSelectiveByChatId(change, groupId)) {
                 text = "✅通知Admin模式已打开";
             }
         } else {
-            groupInfoWithBLOBs1.setReportflag("close");
-            if (groupInfoService.updateSelectiveByChatId(groupInfoWithBLOBs1, addRuleCacheMap.getGroupIdForUser(userId))) {
-                reportFlag = "close";
+            change.setReportflag("close");
+            if (groupInfoService.updateSelectiveByChatId(change, groupId)) {
                 text = "❗通知Admin模式已关闭";
             }
         }
-        List<String> keywordsButtons = new ArrayList<>();
-        KeywordsFormat keywordsFormat = new KeywordsFormat();
-        keywordsButtons.add("🌙夜间值守设置##nightSetting%%🔔打开/关闭通知Admin##reportToAdmin");
-        keywordsButtons.add("🧹清理无用指令/通知##clearCommand%%🚫反频道马甲模式##spamChannelBot");
-        keywordsButtons.add("返回群设置##backMainMenu");
-        keywordsFormat.setReplyText(text + "\n当前群组：<b>" + addRuleCacheMap.getGroupNameForUser(userId) + "</b>\n当前群组ID：<b>" + addRuleCacheMap.getGroupIdForUser(userId) + "</b>\n当前通知Admin状态：<b>" + reportFlag + "</b>\n当前清理指令/通知状态：<b>" + groupInfoWithBLOBs.getClearinfoflag() + "</b>\n当前反频道马甲模式状态：<b>" + groupInfoWithBLOBs.getChannelspamflag() + "</b>\n⚡️请选择一个操作!⚡️");
-        keywordsFormat.setKeywordsButtons(keywordsButtons);
-        sender.execute(sendContent.editResponseMessage(update, keywordsFormat, "html"));
-
+        render(sender, update, text);
     }
 
     public void clearCommand(AbsSender sender, Update update) throws TelegramApiException {
         String userId = update.getCallbackQuery().getFrom().getId().toString();
-        GroupInfoWithBLOBs groupInfoWithBLOBs = groupInfoService.selAllByGroupId(addRuleCacheMap.getGroupIdForUser(userId));
-        String clearFlag = "";
-        String text = "";
-        GroupInfoWithBLOBs groupInfoWithBLOBs1 = new GroupInfoWithBLOBs();
-        if ("close".equals(groupInfoWithBLOBs.getClearinfoflag())) {
-            groupInfoWithBLOBs1.setClearinfoflag("open");
-            if (groupInfoService.updateSelectiveByChatId(groupInfoWithBLOBs1, addRuleCacheMap.getGroupIdForUser(userId))) {
-                clearFlag = "open";
+        String groupId = addRuleCacheMap.getGroupIdForUser(userId);
+        GroupInfoWithBLOBs current = groupInfoService.selAllByGroupId(groupId);
+        String text = "保存失败，请重试。";
+        GroupInfoWithBLOBs change = new GroupInfoWithBLOBs();
+        if ("close".equals(current.getClearinfoflag())) {
+            change.setClearinfoflag("open");
+            if (groupInfoService.updateSelectiveByChatId(change, groupId)) {
                 text = "✅清理指令模式已打开";
             }
         } else {
-            groupInfoWithBLOBs1.setClearinfoflag("close");
-            if (groupInfoService.updateSelectiveByChatId(groupInfoWithBLOBs1, addRuleCacheMap.getGroupIdForUser(userId))) {
-                clearFlag = "close";
+            change.setClearinfoflag("close");
+            if (groupInfoService.updateSelectiveByChatId(change, groupId)) {
                 text = "❗清理指令模式已关闭";
             }
         }
-        List<String> keywordsButtons = new ArrayList<>();
-        KeywordsFormat keywordsFormat = new KeywordsFormat();
-        keywordsButtons.add("🌙夜间值守设置##nightSetting%%🔔打开/关闭通知Admin##reportToAdmin");
-        keywordsButtons.add("🧹清理无用指令/通知##clearCommand%%🚫反频道马甲模式##spamChannelBot");
-        keywordsButtons.add("返回群设置##backMainMenu");
-        keywordsFormat.setReplyText(text + "\n当前群组：<b>" + addRuleCacheMap.getGroupNameForUser(userId) + "</b>\n当前群组ID：<b>" + addRuleCacheMap.getGroupIdForUser(userId) + "</b>\n当前通知Admin状态：<b>" + groupInfoWithBLOBs.getReportflag() + "</b>\n当前清理指令/通知状态：<b>" + clearFlag + "</b>\n当前反频道马甲模式状态：<b>" + groupInfoWithBLOBs.getChannelspamflag() + "</b>\n⚡️请选择一个操作!⚡️");
-        keywordsFormat.setKeywordsButtons(keywordsButtons);
-        sender.execute(sendContent.editResponseMessage(update, keywordsFormat, "html"));
-
+        render(sender, update, text);
     }
 
     public void spamChannelBot(AbsSender sender, Update update) throws TelegramApiException {
         String userId = update.getCallbackQuery().getFrom().getId().toString();
-        GroupInfoWithBLOBs groupInfoWithBLOBs = groupInfoService.selAllByGroupId(addRuleCacheMap.getGroupIdForUser(userId));
-        String spamFlag = "";
-        String text = "";
-        GroupInfoWithBLOBs groupInfoWithBLOBs1 = new GroupInfoWithBLOBs();
-        if ("close".equals(groupInfoWithBLOBs.getChannelspamflag())) {
-            groupInfoWithBLOBs1.setChannelspamflag("open");
-            if (groupInfoService.updateSelectiveByChatId(groupInfoWithBLOBs1, addRuleCacheMap.getGroupIdForUser(userId))) {
-                spamFlag = "open";
+        String groupId = addRuleCacheMap.getGroupIdForUser(userId);
+        GroupInfoWithBLOBs current = groupInfoService.selAllByGroupId(groupId);
+        String text = "保存失败，请重试。";
+        GroupInfoWithBLOBs change = new GroupInfoWithBLOBs();
+        if ("close".equals(current.getChannelspamflag())) {
+            change.setChannelspamflag("open");
+            if (groupInfoService.updateSelectiveByChatId(change, groupId)) {
                 text = "✅反频道马甲模式已打开";
             }
         } else {
-            groupInfoWithBLOBs1.setChannelspamflag("close");
-            if (groupInfoService.updateSelectiveByChatId(groupInfoWithBLOBs1, addRuleCacheMap.getGroupIdForUser(userId))) {
-                spamFlag = "close";
+            change.setChannelspamflag("close");
+            if (groupInfoService.updateSelectiveByChatId(change, groupId)) {
                 text = "❗反频道马甲模式已关闭";
             }
         }
+        render(sender, update, text);
+    }
+
+    private void render(AbsSender sender, Update update, String feedback) throws TelegramApiException {
+        String userId = update.getCallbackQuery().getFrom().getId().toString();
+        String groupId = addRuleCacheMap.getGroupIdForUser(userId);
+        GroupInfoWithBLOBs current = groupInfoService.selAllByGroupId(groupId);
         List<String> keywordsButtons = new ArrayList<>();
         KeywordsFormat keywordsFormat = new KeywordsFormat();
         keywordsButtons.add("🌙夜间值守设置##nightSetting%%🔔打开/关闭通知Admin##reportToAdmin");
         keywordsButtons.add("🧹清理无用指令/通知##clearCommand%%🚫反频道马甲模式##spamChannelBot");
         keywordsButtons.add("返回群设置##backMainMenu");
-        keywordsFormat.setReplyText(text + "\n当前群组：<b>" + addRuleCacheMap.getGroupNameForUser(userId) + "</b>\n当前群组ID：<b>" + addRuleCacheMap.getGroupIdForUser(userId) + "</b>\n当前通知Admin状态：<b>" + groupInfoWithBLOBs.getReportflag() + "</b>\n当前清理指令/通知状态：<b>" + groupInfoWithBLOBs.getClearinfoflag() + "</b>\n当前反频道马甲模式状态：<b>" + spamFlag + "</b>\n⚡️请选择一个操作!⚡️");
+        keywordsFormat.setReplyText(top.rezeguard.utils.ManagementMenu.header("其他群组设置",
+                addRuleCacheMap.getGroupNameForUser(userId), groupId)
+                + "通知 Admin：" + top.rezeguard.utils.ManagementMenu.flag(current.getReportflag())
+                + "\n清理指令/通知：" + top.rezeguard.utils.ManagementMenu.flag(current.getClearinfoflag())
+                + "\n反频道马甲模式：" + top.rezeguard.utils.ManagementMenu.flag(current.getChannelspamflag())
+                + (feedback.isEmpty() ? "" : "\n" + feedback));
         keywordsFormat.setKeywordsButtons(keywordsButtons);
         sender.execute(sendContent.editResponseMessage(update, keywordsFormat, "html"));
     }

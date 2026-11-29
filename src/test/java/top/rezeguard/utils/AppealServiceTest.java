@@ -56,6 +56,49 @@ class AppealServiceTest {
         assertTrue(answer.getText().contains("重试"));
     }
 
+    @Test
+    void dbResetFailureAfterUnrestrictDoesNotClaimCountersCleared() throws Exception {
+        ChatMemberOwner owner = new ChatMemberOwner();
+        owner.setUser(new User(9L, "Owner", false));
+        when(sender.execute(any(org.telegram.telegrambots.meta.api.methods.groupadministration.GetChatMember.class))).thenReturn(owner);
+        when(restrictions.unrestrictUser(sender, 42L, "-1001")).thenReturn(true);
+        when(records.updateRecordByGidAndUid(eq("-1001"), eq("42"), any())).thenReturn(false);
+
+        AnswerCallbackQuery answer = new AnswerCallbackQuery();
+        service.handleAppealYes(sender, callback("adminAppealYes_-1001_42", -1001), answer);
+
+        verify(audit).record(eq("-1001"), eq("42"), eq("APPEAL_APPROVED_DB_FAILED"), anyString(), isNull(), isNull());
+        verify(sender, never()).execute(any(org.telegram.telegrambots.meta.api.methods.updatingmessages.EditMessageText.class));
+        assertTrue(answer.getText().contains("清零失败"));
+    }
+
+    @Test
+    void appealRequestEscapesHtmlInUserNames() throws Exception {
+        Message message = new Message();
+        message.setChat(new Chat(-1001L, "supergroup"));
+        message.setMessageId(7);
+        User user = new User(42L, "<script>bad&name</script>", false);
+        user.setUserName("a<b>c");
+        CallbackQuery query = new CallbackQuery();
+        query.setId("req");
+        query.setFrom(user);
+        query.setMessage(message);
+        query.setData("appealReq_-1001_42");
+        Update update = new Update();
+        update.setCallbackQuery(query);
+
+        AnswerCallbackQuery answer = new AnswerCallbackQuery();
+        service.handleAppealReq(sender, update, answer);
+
+        org.mockito.ArgumentCaptor<org.telegram.telegrambots.meta.api.methods.send.SendMessage> captor =
+                org.mockito.ArgumentCaptor.forClass(org.telegram.telegrambots.meta.api.methods.send.SendMessage.class);
+        verify(timer).sendTimedMessage(eq(sender), captor.capture(), anyInt());
+        String html = captor.getValue().getText();
+        assertTrue(html.contains("&lt;script&gt;bad&amp;name&lt;/script&gt;"));
+        assertTrue(html.contains("a&lt;b&gt;c"));
+        assertFalse(html.contains("<script>"));
+    }
+
     private Update callback(String data, long group) {
         Message message = new Message();
         message.setChat(new Chat(group, "supergroup"));

@@ -43,7 +43,7 @@ public class AntiFlood {
         }
         render(sender, update, feedback);
     }
-    static boolean validSetting(String setting) {
+    public static boolean validSetting(String setting) {
         if (setting == null) return false;
         String[] values = setting.split(",", -1);
         return values.length == 2 && validThreshold(values[0]) && validThreshold(values[1]);

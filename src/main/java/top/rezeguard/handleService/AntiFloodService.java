@@ -10,6 +10,7 @@ import org.telegram.telegrambots.meta.api.methods.updatingmessages.DeleteMessage
 import org.telegram.telegrambots.meta.api.objects.Update;
 import org.telegram.telegrambots.meta.bots.AbsSender;
 import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
+import top.rezeguard.callBack.spamOption.AntiFlood;
 import top.rezeguard.entity.BotRecord;
 import top.rezeguard.entity.GroupInfoWithBLOBs;
 import top.rezeguard.sqlService.AuditLogService;
@@ -17,6 +18,7 @@ import top.rezeguard.sqlService.BotRecordService;
 import top.rezeguard.sqlService.GlobalBanService;
 import top.rezeguard.sqlService.GroupInfoService;
 import top.rezeguard.utils.CheckUser;
+import top.rezeguard.utils.ManagementMenu;
 import top.rezeguard.utils.TimerDelete;
 import top.rezeguard.utils.groupCaptch.RestrictOrUnrestrictUser;
 
@@ -78,9 +80,15 @@ public class AntiFloodService {
         Integer messageId = update.getMessage().getMessageId();
         Instant messageTimestamp = Instant.ofEpochMilli(System.currentTimeMillis());
         GroupInfoWithBLOBs groupInfoWithBLOBs = groupInfoService.selAllByGroupId(groupId);
-        if (!checkUser.isGroupAdmin(sender,update) &&  groupInfoWithBLOBs!=null && "open".equals(groupInfoWithBLOBs.getAntifloodflag()) && StringUtils.hasText(groupInfoWithBLOBs.getAntifloodsetting())){
-            int floodSecond = Integer.parseInt(groupInfoWithBLOBs.getAntifloodsetting().split(",")[0]);
-            int floodInfoCount = Integer.parseInt(groupInfoWithBLOBs.getAntifloodsetting().split(",")[1]);
+        if (!checkUser.isGroupAdmin(sender,update) && groupInfoWithBLOBs!=null && "open".equals(groupInfoWithBLOBs.getAntifloodflag()) && StringUtils.hasText(groupInfoWithBLOBs.getAntifloodsetting())){
+            String setting = groupInfoWithBLOBs.getAntifloodsetting();
+            if (!AntiFlood.validSetting(setting)) {
+                log.warn("Invalid anti-flood setting for groupId={}, skipping flood check", groupId);
+                return;
+            }
+            String[] parts = setting.split(",", -1);
+            int floodSecond = Integer.parseInt(parts[0]);
+            int floodInfoCount = Integer.parseInt(parts[1]);
             String key = groupId + "_" + userId;
             List<MessageInfo> snapshot = new ArrayList<>();
             userGroupMessages.compute(key, (k, messages) -> {
@@ -158,7 +166,7 @@ public class AntiFloodService {
                 messages.isEmpty() ? null : messages.get(messages.size() - 1).messageId);
 
         String text = String.format("用户 <b><a href=\"tg://user?id=%d\">%s</a></b> 在 <b>%d秒内</b> 连续发送<b>%d条消息</b>，触发反刷屏模式！\n累计第 <b>%d</b> 次触发，本次处罚：%s",
-                userId, firstName, floodSecond, floodInfoCount, current, punishment);
+                userId, ManagementMenu.escape(firstName), floodSecond, floodInfoCount, current, punishment);
         SendMessage notification = new SendMessage();
         notification.setChatId(groupId);
         notification.setText(text);
