@@ -182,7 +182,17 @@ java -jar target/reze-guard-bot-2.0.0.jar \
 
 ### 存量升级
 
-已部署旧版的数据库执行幂等迁移脚本:`mysql -uroot -p bot < config/migration_v2.0.sql`
+已有 Docker Compose 部署时，在 VPS 的 root 终端运行以下命令。把最后一行的 `35d0c34` 换成要部署的提交。指定 40 位 SHA 可以直接检出该提交。使用短 SHA 时，目标必须能在更新后的 `dev` 历史中解析。
+
+```bash
+upgrade=$(mktemp) &&
+curl -fsSL https://raw.githubusercontent.com/kurumiZafkiel12/RezeGuardBot/dev/scripts/upgrade.sh -o "$upgrade" &&
+bash "$upgrade" 35d0c34
+```
+
+脚本先在 `/root/rezeguardbot-backup-*` 备份当前配置、MySQL 和 Redis，并记录旧提交和 Bot 镜像。通过备份检查后，脚本会检出指定提交并只重建 Bot，再核对 MySQL、Redis 容器 ID。升级后工作目录处于 detached HEAD，后续版本也用同一脚本切换。部署失败时终端会显示失败步骤和已创建的备份目录。仓库有本地改动时会停止，方便先处理改动。
+
+对于尚未执行 v2.0 数据库迁移的历史安装，先执行幂等迁移脚本 `mysql -uroot -p bot < config/migration_v2.0.sql`。
 
 ## ⚙️ 配置说明
 
