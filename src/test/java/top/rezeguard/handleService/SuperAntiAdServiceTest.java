@@ -143,6 +143,27 @@ class SuperAntiAdServiceTest {
         verify(audit).record(eq("-1001"), eq("42"), eq("ANTIAD_WARN"), contains("记警告(1/3)"), isNull(), eq(301));
     }
 
+    @Test
+    void catchesPureTextSolicitationAndSameUserRepeatSpam() {
+        SuperAntiAdService service = newService();
+        SuperAntiAdService.AntiAdPolicy policy = new SuperAntiAdService.AntiAdPolicy(
+                true, true, true, true, true, false, false, "delete");
+
+        // Pure text solicitation bait from real test group screenshot
+        assertTrue(SuperAntiAdService.matchesSolicitationIntent("进我主页收款100+"));
+        assertTrue(SuperAntiAdService.matchesSolicitationIntent("私聊我日结兼职"));
+        assertFalse(SuperAntiAdService.matchesSolicitationIntent("今天天气真不错"));
+
+        Message bait = baseMessage(401, "进我主页收款100+");
+        assertNotNull(service.inspectMessage(bait, policy, "-1001", bait.getFrom(), false));
+
+        // Same user repeating identical message within 90s
+        Message first = baseMessage(402, "普通消息重复刷屏测试");
+        Message second = baseMessage(403, "普通消息重复刷屏测试");
+        assertNull(service.inspectMessage(first, policy, "-1001", first.getFrom(), false));
+        assertNotNull(service.inspectMessage(second, policy, "-1001", second.getFrom(), false));
+    }
+
     private Message baseMessage(int msgId, String text) {
         Message msg = new Message();
         msg.setChat(new Chat(-1001L, "supergroup"));

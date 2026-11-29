@@ -35,6 +35,22 @@ import java.util.Locale;
 public class SuperAntiAdService {
     private static final int CUSTOM_EMOJI_SPAM_THRESHOLD = 5;
     private static final long MUTE_SECONDS = 3600L;
+    private static final long REPEAT_WINDOW_MILLIS = 90_000L;
+    private static final List<String> DEFAULT_SHARED_PHRASES = List.of(
+            "带你赚u", "进我主页", "看我主页", "点我主页", "主页有惊喜", "主页联系方式",
+            "日赚", "兼职日结", "刷单", "跑分", "代收代付", "搬砖套利", "带单回血",
+            "查档", "社工库", "同城上门", "裸聊", "网赌", "菠菜", "棋牌上下分",
+            "出u收u", "收u出u", "高价收号", "代实名"
+    );
+    private static final List<String> INTENT_REDIRECT = List.of(
+            "主页", "简介", "私聊", "私信", "联系我", "加我", "找我", "点头像", "看头像"
+    );
+    private static final List<String> INTENT_PROFIT = List.of(
+            "赚", "收款", "返现", "日结", "兼职", "带单", "领u", "usdt", "100+", "200+", "500+", "免费领", "暴富", "回血"
+    );
+
+    private final java.util.concurrent.ConcurrentHashMap<String, LastMessage> recentByUser =
+            new java.util.concurrent.ConcurrentHashMap<>();
 
     private final JdbcTemplate db;
     private final AuditLogService audit;
@@ -79,6 +95,18 @@ public class SuperAntiAdService {
                 + "created_at BIGINT NOT NULL, "
                 + "UNIQUE KEY uniq_shared_ad_sig(kind, value)"
                 + ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
+        seedDefaultSignatures();
+    }
+
+    private void seedDefaultSignatures() {
+        long now = System.currentTimeMillis() / 1000L;
+        for (String phrase : DEFAULT_SHARED_PHRASES) {
+            String normalized = TextNormalizer.normalize(phrase);
+            if (!normalized.isEmpty()) {
+                db.update("INSERT IGNORE INTO shared_ad_signatures(kind, value, level, added_by, created_at) VALUES('phrase',?,1,0,?)",
+                        normalized, now);
+            }
+        }
     }
 
     public AntiAdPolicy getPolicy(String groupId) {
@@ -310,7 +338,43 @@ public class SuperAntiAdService {
             }
         }
 
+        // 7. Zero-link pure-text solicitation intent (redirect + profit/payment bait)
+        if (!text.isEmpty() && matchesSolicitationIntent(text)) {
+            return new Hit("疑似无链接引流广告（诱导跳转+收益/收款话术）", false);
+        }
+
+        // 8. Same-user repeated identical message within 90s
+        if (from != null && !text.isEmpty() && isSameUserRepeatSpam(groupId, from.getId(), text)) {
+            return new Hit("短时间重复刷屏广告", false);
+        }
+
         return null;
+    }
+
+    static boolean matchesSolicitationIntent(String text) {
+        boolean hasRedirect = false;
+        for (String k : INTENT_REDIRECT) {
+            if (TextNormalizer.containsPhrase(text, k)) {
+                hasRedirect = true;
+                break;
+            }
+        }
+        if (!hasRedirect) return false;
+        for (String p : INTENT_PROFIT) {
+            if (TextNormalizer.containsPhrase(text, p)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean isSameUserRepeatSpam(String groupId, long userId, String text) {
+        String compact = TextNormalizer.compact(text);
+        if (compact.length() < 3) return false;
+        long now = System.currentTimeMillis();
+        String key = groupId + ":" + userId;
+        LastMessage prev = recentByUser.put(key, new LastMessage(compact, now));
+        return prev != null && compact.equals(prev.compactText) && (now - prev.timestampMillis) <= REPEAT_WINDOW_MILLIS;
     }
 
     private boolean isFirstMessageAd(String groupId, long userId, Message msg) {
@@ -401,6 +465,16 @@ public class SuperAntiAdService {
         Hit(String reason, boolean highSeverity) {
             this.reason = reason;
             this.highSeverity = highSeverity;
+        }
+    }
+
+    private static class LastMessage {
+        final String compactText;
+        final long timestampMillis;
+
+        LastMessage(String compactText, long timestampMillis) {
+            this.compactText = compactText;
+            this.timestampMillis = timestampMillis;
         }
     }
 }
