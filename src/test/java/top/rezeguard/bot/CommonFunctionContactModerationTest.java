@@ -26,6 +26,7 @@ import top.rezeguard.utils.aiMessageCheck.AiCheckMessage;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
@@ -206,6 +207,7 @@ class CommonFunctionContactModerationTest {
         // CommonFunction schedules moderation, membership/private-chat handling, and word-cloud work separately.
         // Run only the first task to exercise the group ingress route without background threads or external services.
         commonFunction.mainFunc(sender, update);
+        clearInvocations(groupInfoService); // Routing checks the group mode before dispatch.
         ArgumentCaptor<Runnable> tasks = ArgumentCaptor.forClass(Runnable.class);
         verify(threadPoolTaskExecutor, times(3)).execute(tasks.capture());
         tasks.getAllValues().get(0).run();

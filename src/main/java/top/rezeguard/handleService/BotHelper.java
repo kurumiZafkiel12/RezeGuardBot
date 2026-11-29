@@ -385,6 +385,9 @@ public class BotHelper {
             case "changeToJoinChannel":
                 setGroupSettingView.changeToJoinChannel(sender, update);
                 break;
+            case "changeToHighDefense":
+                setGroupSettingView.changeToHighDefense(sender, update);
+                break;
             case "changeToEmoji":
                 setGroupSettingView.changeToEmoji(sender, update);
                 break;

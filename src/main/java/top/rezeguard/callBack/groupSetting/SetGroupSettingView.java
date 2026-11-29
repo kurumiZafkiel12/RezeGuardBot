@@ -1,6 +1,12 @@
 package top.rezeguard.callBack.groupSetting;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.telegram.telegrambots.meta.api.methods.groupadministration.GetChat;
+import org.telegram.telegrambots.meta.api.methods.groupadministration.GetChatMember;
+import org.telegram.telegrambots.meta.api.objects.chatmember.ChatMember;
+import org.telegram.telegrambots.meta.api.objects.chatmember.ChatMemberAdministrator;
+import top.rezeguard.entity.BaseInfo;
+import top.rezeguard.handleService.HighDefenseVerification;
 import org.springframework.stereotype.Component;
 import org.telegram.telegrambots.meta.api.objects.Update;
 import org.telegram.telegrambots.meta.bots.AbsSender;
@@ -103,10 +109,13 @@ public class SetGroupSettingView {
             mode = "关注频道型";
         } else if ("emoji".equals(groupInfoWithBLOBs.getCaptchamode())) {
             mode = "emoji点击验证(渐进式)";
+        } else if (HighDefenseVerification.MODE.equals(groupInfoWithBLOBs.getCaptchamode())) {
+            mode = "高防图片验证";
         }
         List<String> keywordsButtons = new ArrayList<>();
         KeywordsFormat keywordsFormat = new KeywordsFormat();
         keywordsButtons.add("📱切换计算型验证##changeToCompute%%💡切换至加入频道验证##changeToJoinChannel%%🧩切换emoji点击验证##changeToEmoji");
+        keywordsButtons.add("高防图片验证##changeToHighDefense");
         keywordsButtons.add("🎈进群验证总开关##changeGroupCheckFlag%%◀️返回上一页##groupSetting");
         keywordsFormat.setReplyText("当前群组：<b>" + addRuleCacheMap.getGroupNameForUser(userId) + "</b>\n当前群组ID：<b>" + addRuleCacheMap.getGroupIdForUser(userId) + "</b>\n当前群组验证状态：<b>" + groupInfoWithBLOBs.getIntogroupcheckflag() + "</b>\n当前进群验证模式：<b>" + mode + "</b>\n⚡️注意，在切换至关联频道验证之前，必须将Bot拉入群组关联频道，并赋予管理员权限!⚡️");
         keywordsFormat.setKeywordsButtons(keywordsButtons);
@@ -121,6 +130,8 @@ public class SetGroupSettingView {
             mode = "关注频道型";
         } else if ("emoji".equals(groupInfoWithBLOBs.getCaptchamode())) {
             mode = "emoji点击验证(渐进式)";
+        } else if (HighDefenseVerification.MODE.equals(groupInfoWithBLOBs.getCaptchamode())) {
+            mode = "高防图片验证";
         }
         String intoGroupCheckFlag = "";
         String text = "";
@@ -141,6 +152,7 @@ public class SetGroupSettingView {
         List<String> keywordsButtons = new ArrayList<>();
         KeywordsFormat keywordsFormat = new KeywordsFormat();
         keywordsButtons.add("📱切换计算型验证##changeToCompute%%💡切换至加入频道验证##changeToJoinChannel%%🧩切换emoji点击验证##changeToEmoji");
+        keywordsButtons.add("高防图片验证##changeToHighDefense");
         keywordsButtons.add("🎈进群验证总开关##changeGroupCheckFlag%%◀️返回上一页##groupSetting");
         keywordsFormat.setReplyText(text + "\n当前群组：<b>" + addRuleCacheMap.getGroupNameForUser(userId) + "</b>\n当前群组ID：<b>" + addRuleCacheMap.getGroupIdForUser(userId) + "</b>\n当前群组验证状态：<b>" + intoGroupCheckFlag + "</b>\n当前进群验证模式：<b>" + mode + "</b>\n⚡️注意，在切换至关联频道验证之前，必须将Bot拉入群组关联频道，并赋予管理员权限!⚡️");
         keywordsFormat.setKeywordsButtons(keywordsButtons);
@@ -167,6 +179,7 @@ public class SetGroupSettingView {
         List<String> keywordsButtons = new ArrayList<>();
         KeywordsFormat keywordsFormat = new KeywordsFormat();
         keywordsButtons.add("📱切换计算型验证##changeToCompute%%💡切换至加入频道验证##changeToJoinChannel%%🧩切换emoji点击验证##changeToEmoji");
+        keywordsButtons.add("高防图片验证##changeToHighDefense");
         keywordsButtons.add("🎈进群验证总开关##changeGroupCheckFlag%%◀️返回上一页##groupSetting");
         keywordsFormat.setReplyText(text + "\n当前群组：<b>" + addRuleCacheMap.getGroupNameForUser(userId) + "</b>\n当前群组ID：<b>" + addRuleCacheMap.getGroupIdForUser(userId) + "</b>\n当前群组验证状态：<b>" + groupInfoWithBLOBs.getIntogroupcheckflag() + "</b>\n当前进群验证模式：<b>" + mode + "</b>\n⚡️注意，在切换至关联频道验证之前，必须将Bot拉入群组关联频道，并赋予管理员权限!⚡️");
         keywordsFormat.setKeywordsButtons(keywordsButtons);
@@ -193,6 +206,7 @@ public class SetGroupSettingView {
         List<String> keywordsButtons = new ArrayList<>();
         KeywordsFormat keywordsFormat = new KeywordsFormat();
         keywordsButtons.add("📱切换计算型验证##changeToCompute%%💡切换至加入频道验证##changeToJoinChannel%%🧩切换emoji点击验证##changeToEmoji");
+        keywordsButtons.add("高防图片验证##changeToHighDefense");
         keywordsButtons.add("🎈进群验证总开关##changeGroupCheckFlag%%◀️返回上一页##groupSetting");
         keywordsFormat.setReplyText(text + "\n当前群组：<b>" + addRuleCacheMap.getGroupNameForUser(userId) + "</b>\n当前群组ID：<b>" + addRuleCacheMap.getGroupIdForUser(userId) + "</b>\n当前群组验证状态：<b>" + groupInfoWithBLOBs.getIntogroupcheckflag() + "</b>\n当前进群验证模式：<b>" + mode + "</b>\n⚡️注意，在切换至关联频道验证之前，必须将Bot拉入群组关联频道，并赋予管理员权限!⚡️");
         keywordsFormat.setKeywordsButtons(keywordsButtons);
@@ -202,6 +216,27 @@ public class SetGroupSettingView {
     /**
      * 切换至 emoji 点击验证(渐进式)。
      */
+    public void changeToHighDefense(AbsSender sender, Update update) throws TelegramApiException {
+        String userId = update.getCallbackQuery().getFrom().getId().toString();
+        String groupId = addRuleCacheMap.getGroupIdForUser(userId);
+        if (!sender.execute(GetChat.builder().chatId(groupId).build()).isSuperGroupChat()) {
+            sender.execute(sendContent.messageText(update, "高防验证需要超级群组，普通群组无法执行成员禁言。"));
+            return;
+        }
+        ChatMember bot = sender.execute(GetChatMember.builder().chatId(groupId).userId(BaseInfo.getBotId()).build());
+        if (!(bot instanceof ChatMemberAdministrator)
+                || !Boolean.TRUE.equals(((ChatMemberAdministrator) bot).getCanDeleteMessages())
+                || !Boolean.TRUE.equals(((ChatMemberAdministrator) bot).getCanRestrictMembers())) {
+            sender.execute(sendContent.messageText(update, "请先给机器人删除消息和限制成员权限。"));
+            return;
+        }
+        GroupInfoWithBLOBs settings = new GroupInfoWithBLOBs();
+        settings.setIntogroupcheckflag("open");
+        settings.setCaptchamode(HighDefenseVerification.MODE);
+        groupInfoService.updateSelectiveByChatId(settings, groupId);
+        changeGroupCheckStatus(sender, update);
+    }
+
     public void changeToEmoji(AbsSender sender, Update update) throws TelegramApiException {
         String userId = update.getCallbackQuery().getFrom().getId().toString();
         GroupInfoWithBLOBs groupInfoWithBLOBs = groupInfoService.selAllByGroupId(addRuleCacheMap.getGroupIdForUser(userId));
@@ -224,6 +259,7 @@ public class SetGroupSettingView {
         List<String> keywordsButtons = new ArrayList<>();
         KeywordsFormat keywordsFormat = new KeywordsFormat();
         keywordsButtons.add("📱切换计算型验证##changeToCompute%%💡切换至加入频道验证##changeToJoinChannel%%🧩切换emoji点击验证##changeToEmoji");
+        keywordsButtons.add("高防图片验证##changeToHighDefense");
         keywordsButtons.add("🎈进群验证总开关##changeGroupCheckFlag%%◀️返回上一页##groupSetting");
         keywordsFormat.setReplyText(text + "当前群组：<b>" + addRuleCacheMap.getGroupNameForUser(userId) + "</b>\n当前群组ID：<b>" + addRuleCacheMap.getGroupIdForUser(userId) + "</b>\n当前群组验证状态：<b>" + groupInfoWithBLOBs.getIntogroupcheckflag() + "</b>\n当前进群验证模式：<b>" + mode + "</b>\n⚡️注意，在切换至关联频道验证之前，必须将Bot拉入群组关联频道，并赋予管理员权限!⚡️");
         keywordsFormat.setKeywordsButtons(keywordsButtons);

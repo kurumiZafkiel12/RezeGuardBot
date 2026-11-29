@@ -70,6 +70,9 @@ public class NewMemberIntoGroup {
     private AdminList adminList;
 
 
+    @Autowired
+    private HighDefenseVerification highDefenseVerification;
+
     public void handleMessage(AbsSender sender, Update update, User outUser) throws TelegramApiException {
 
 
@@ -103,7 +106,8 @@ public class NewMemberIntoGroup {
         GroupInfoWithBLOBs groupInfoWithBLOBs = groupInfoService.selAllByGroupId(chatId.toString());
 
         // 跨群联动封禁 + CAS 公共反垃圾名单前置检查(bot 与管理员不拦)
-        boolean joinerIsBot = update.getChatMember() != null && Boolean.TRUE.equals(update.getChatMember().getNewChatMember().getUser().getIsBot());
+        boolean joinerIsBot = Boolean.TRUE.equals(outUser != null ? outUser.getIsBot()
+                : update.getChatMember().getNewChatMember().getUser().getIsBot());
         boolean isAdminJoin = false;
         try {
             for (ChatMember adminMember : adminList.getAdmins(sender, chatId.toString())) {
@@ -141,6 +145,17 @@ public class NewMemberIntoGroup {
                 timerDelete.sendTimedMessage(sender, casNotice, 60);
                 return;
             }
+        }
+
+        if (HighDefenseVerification.enabled(groupInfoWithBLOBs) && (outUser == null
+                ? update.getChatMember().getChat().isSuperGroupChat() : update.getMessage().getChat().isSuperGroupChat())) {
+            if (!joinerIsBot && !isAdminJoin && !intoGroupNameCheck(
+                    sender, userId, chatId, groupInfoWithBLOBs, firstName, lastName)) {
+                highDefenseVerification.joined(sender, chatId, userId, Long.parseLong(joinedTime));
+            } else if (joinerIsBot || isAdminJoin) {
+                botRecordService.addUserRecord(chatId.toString(), userId.toString(), joinedTime);
+            }
+            return;
         }
 
         if (intoGroupNameCheck(sender, userId, chatId, groupInfoWithBLOBs, firstName, lastName)) {

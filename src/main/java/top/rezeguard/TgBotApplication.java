@@ -15,6 +15,7 @@ import org.telegram.telegrambots.updatesreceivers.DefaultBotSession;
 import top.rezeguard.bot.TgLongPollingBot;
 import top.rezeguard.bot.TgWebhookBot;
 import top.rezeguard.entity.BaseInfo;
+import top.rezeguard.handleService.HighDefenseVerification;
 import top.rezeguard.entity.InitWebhook;
 import javax.annotation.PostConstruct;
 import java.util.Arrays;
@@ -34,6 +35,9 @@ public class TgBotApplication implements CommandLineRunner {
     @Autowired
     private TgWebhookBot tgWebhookBot;
 
+    @Autowired
+    private HighDefenseVerification highDefenseVerification;
+
     private final List<String> allowed_Update = Arrays.asList("update_id", "message", "edited_message", "channel_post", "edited_channel_post", "inline_query", "chosen_inline_result", "callback_query", "shipping_query", "pre_checkout_query", "poll", "poll_answer", "my_chat_member", "chat_member", "chat_join_request");
 
     public static void main(String[] args) {
@@ -48,6 +52,7 @@ public class TgBotApplication implements CommandLineRunner {
 
     @Override
     public void run(String... args) throws Exception {
+        highDefenseVerification.initialize();
         if ("longPolling".equals(BaseInfo.getBotMode())) {
             tgLongPollingBot.setBotToken(BaseInfo.getBotToken());
             BaseInfo.setTelegramBotIdentity(tgLongPollingBot.execute(new GetMe()));
@@ -55,6 +60,7 @@ public class TgBotApplication implements CommandLineRunner {
             tgLongPollingBot.setGroupCommands();
             TelegramBotsApi botsApi = new TelegramBotsApi(DefaultBotSession.class);
             botsApi.registerBot(tgLongPollingBot);
+            highDefenseVerification.startRetries(tgLongPollingBot);
             log.info("longPolling模式已启动");
         } else if ("webhook".equals(BaseInfo.getBotMode())) {
             tgWebhookBot.setBotToken(BaseInfo.getBotToken());
@@ -63,6 +69,7 @@ public class TgBotApplication implements CommandLineRunner {
             SetWebhook setWebhook = SetWebhook.builder().allowedUpdates(allowed_Update).url(BaseInfo.getBotPath()).build();
             TelegramBotsApi telegramBotsApi = new TelegramBotsApi(DefaultBotSession.class);
             telegramBotsApi.registerBot(tgWebhookBot, setWebhook);
+            highDefenseVerification.startRetries(tgWebhookBot);
             if (InitWebhook.diySetWebhook(BaseInfo.getBotToken(),BaseInfo.getBotPath(),allowed_Update)){
                 log.info("webhook模式已启动");
             }

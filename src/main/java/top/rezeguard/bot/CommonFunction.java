@@ -40,6 +40,7 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.stream.IntStream;
 
@@ -71,6 +72,9 @@ public class CommonFunction {
 
     @Autowired
     private PendingVerificationGuard pendingVerificationGuard;
+
+    @Autowired
+    private HighDefenseVerification highDefenseVerification;
 
     @Autowired
     private BotHelper botHelper;
@@ -278,8 +282,46 @@ public class CommonFunction {
         return chatId == null ? null : privateChatLocks[Math.floorMod(chatId.hashCode(), privateChatLocks.length)];
     }
 
+    private final Map<Long, CompletableFuture<Void>> groupWork = new ConcurrentHashMap<>();
+
+    private void executeGroupOrdered(Update update, Runnable action) {
+        Long group = null;
+        Message message = update.hasMessage() ? update.getMessage() : update.getEditedMessage();
+        if (message != null && message.getChat().isSuperGroupChat()) {
+            group = message.getChatId();
+        } else if (update.getChatMember() != null && update.getChatMember().getChat().isSuperGroupChat()) {
+            group = update.getChatMember().getChat().getId();
+        }
+        if (group == null || !HighDefenseVerification.enabled(groupInfoService.selAllByGroupId(group.toString()))) {
+            threadPoolTaskExecutor.execute(action);
+            return;
+        }
+        long groupId = group;
+        CompletableFuture<Void> next = groupWork.compute(groupId, (key, previous) ->
+                (previous == null ? CompletableFuture.completedFuture(null) : previous.handle((value, error) -> null))
+                        .thenRunAsync(action, threadPoolTaskExecutor));
+        next.whenComplete((value, error) -> {
+            groupWork.remove(groupId, next);
+            if (error != null) log.error("群消息处理失败：group={}", groupId, error);
+        });
+    }
+
+    private void executeModeration(AbsSender sender, Update update, Runnable action) {
+        Message message = update.hasMessage() ? update.getMessage() : update.getEditedMessage();
+        if (message != null && message.getChat().isSuperGroupChat()
+                && HighDefenseVerification.enabled(groupInfoService.selAllByGroupId(message.getChatId().toString()))) {
+            executeGroupOrdered(update, () -> {
+                if (!highDefenseVerification.intercept(sender, message)) {
+                    threadPoolTaskExecutor.execute(action);
+                }
+            });
+        } else {
+            threadPoolTaskExecutor.execute(action);
+        }
+    }
+
     public void mainFunc(AbsSender sender, Update update) {
-        threadPoolTaskExecutor.execute(() -> {
+        executeModeration(sender, update, () -> {
             try {
                 if ((update.hasMessage() && (update.getMessage().getChat().isGroupChat() || update.getMessage().getChat().isSuperGroupChat()))
                         || (update.hasEditedMessage() && (update.getEditedMessage().getChat().isGroupChat() || update.getEditedMessage().getChat().isSuperGroupChat()))
@@ -365,12 +407,29 @@ public class CommonFunction {
             }
         });
 
-        threadPoolTaskExecutor.execute(() -> {
+        executeGroupOrdered(update, () -> {
             ReentrantLock privateLock = privateChatLock(update);
             if (privateLock != null) privateLock.lock();
             try {
+                if (update.getChatMember() != null && update.getChatMember().getChat().isSuperGroupChat()) {
+                    org.telegram.telegrambots.meta.api.objects.ChatMemberUpdated memberUpdate = update.getChatMember();
+                    String status = memberUpdate.getNewChatMember().getStatus();
+                    if (("left".equals(status) || "kicked".equals(status))
+                            && HighDefenseVerification.enabled(groupInfoService.selAllByGroupId(memberUpdate.getChat().getId().toString()))) {
+                        highDefenseVerification.left(memberUpdate.getChat().getId(),
+                                memberUpdate.getNewChatMember().getUser().getId(), memberUpdate.getDate());
+                    }
+                }
+                if (update.hasMessage() && update.getMessage().getChat().isSuperGroupChat()
+                        && update.getMessage().getLeftChatMember() != null
+                        && HighDefenseVerification.enabled(groupInfoService.selAllByGroupId(update.getMessage().getChatId().toString()))) {
+                    highDefenseVerification.left(update.getMessage().getChatId(),
+                            update.getMessage().getLeftChatMember().getId(), update.getMessage().getDate());
+                }
+
                 //检测新入群用户且状态正常的用户
-                if (update.getChatMember() != null && "left".equals(update.getChatMember().getOldChatMember().getStatus()) && "member".equals(update.getChatMember().getNewChatMember().getStatus()) && (update.getChatMember().getChat().isGroupChat() || update.getChatMember().getChat().isSuperGroupChat())) {
+                if (update.getChatMember() != null && ("left".equals(update.getChatMember().getOldChatMember().getStatus())
+                        || "kicked".equals(update.getChatMember().getOldChatMember().getStatus())) && "member".equals(update.getChatMember().getNewChatMember().getStatus()) && (update.getChatMember().getChat().isGroupChat() || update.getChatMember().getChat().isSuperGroupChat())) {
                     // Anti-Raid 统计与 raid 模式接管
                     antiRaidService.checkRaid(sender, update);
                     if (antiRaidService.isRaidActive(update.getChatMember().getChat().getId().toString())) {
@@ -383,6 +442,16 @@ public class CommonFunction {
                 //检测新入群Bot
                 if (update.hasMessage() && (update.getMessage().getNewChatMembers() != null && !update.getMessage().getNewChatMembers().isEmpty()) && (update.getMessage().getChat().isGroupChat() || update.getMessage().getChat().isSuperGroupChat())) {
                     botFirstIntoGroup.handleMessage(sender, update);
+                    Long group = update.getMessage().getChatId();
+                    if (update.getMessage().getChat().isSuperGroupChat()
+                            && HighDefenseVerification.enabled(groupInfoService.selAllByGroupId(group.toString()))
+                            && !antiRaidService.isRaidActive(group.toString())) {
+                        for (User newMember : update.getMessage().getNewChatMembers()) {
+                            if (!Boolean.TRUE.equals(newMember.getIsBot())) {
+                                newMemberIntoGroup.handleMessage(sender, update, newMember);
+                            }
+                        }
+                    }
                 }
 
                 if (update.hasMessage() && update.getMessage().getText() != null && update.getMessage().getChat().isUserChat()) {
@@ -402,6 +471,8 @@ public class CommonFunction {
                                 followChannelVerification.sendCaptcha(sender, update, chatId);
                             } else if ("emoji".equals(groupInfoWithBLOBs.getCaptchamode())) {
                                 emojiCaptchaService.sendCaptcha(sender, update, chatId);
+                            } else if (HighDefenseVerification.MODE.equals(groupInfoWithBLOBs.getCaptchamode())) {
+                                highDefenseVerification.open(sender, Long.parseLong(chatId), Long.parseLong(userId));
                             }
                         } else {
                             sender.execute(sendContent.messageText(update, "❌这不是你的验证"));
@@ -410,7 +481,7 @@ public class CommonFunction {
                         botHelper.sendPrivateHome(sender, update);
                     } else if (payload != null) {
                         sender.execute(sendContent.messageText(update, "这个链接无法打开。发送 /start 返回主菜单。"));
-                    } else {
+                    } else if (!highDefenseVerification.answer(sender, update.getMessage())) {
                         String userId = update.getMessage().getFrom().getId().toString();
                         boolean addingRule = "allow".equals(addRuleCacheMap.getKeywordsFlagForUser(userId));
                         boolean deletingRule = "candelete".equals(deleteRuleCacheMap.getDeleteKeywordFlagMap(userId));
