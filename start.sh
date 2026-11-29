@@ -3,6 +3,9 @@
 # 用法: bash <(curl -fsSL https://raw.githubusercontent.com/kurumiZafkiel12/RezeGuardBot/dev/start.sh)
 set -e
 
+# 防御:如果调用者正站在被删除的目录里(rm -rf 后常见),所有子进程都会失败
+cd /
+
 REPO_DIR="/opt/RezeGuardBot"
 CONF_DIR="/home/rezeguardbotconf"
 REPO_URL="https://github.com/kurumiZafkiel12/RezeGuardBot.git"
@@ -19,7 +22,7 @@ if ! docker compose version >/dev/null 2>&1; then
     (apt-get update && apt-get install -y docker-compose-plugin) \
         || (yum install -y docker-compose-plugin)
 fi
-command -v git >/dev/null 2>&1 || apt-get install -y git
+command -v git >/dev/null 2>&1 || (apt-get install -y git 2>/dev/null || yum install -y git)
 echo "Docker 就绪: $(docker --version)"
 
 echo "==> [2/4] 拉取源码(在 VPS 本地构建镜像,无需 DockerHub)..."
