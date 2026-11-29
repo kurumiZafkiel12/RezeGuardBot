@@ -7,6 +7,7 @@ services:
     volumes:
       - /home/rezeguardbotconf/config.json:/app/config.json
     restart: unless-stopped
+    mem_limit: 384m
     depends_on:
       mysql:
         condition: service_healthy
@@ -17,12 +18,16 @@ services:
       - SPRING_DATASOURCE_USERNAME=root
       - SPRING_DATASOURCE_PASSWORD=password
       - SPRING_DATASOURCE_DRIVER_CLASS_NAME=com.mysql.cj.jdbc.Driver
+      - JAVA_TOOL_OPTIONS=-Djava.awt.headless=true -Xms128m -Xmx256m
 
   mysql:
     image: mysql:8.0
     command:
       - --default-authentication-plugin=caching_sha2_password
       - --skip-bind-address
+      - --innodb-buffer-pool-size=128M
+      - --performance-schema=OFF
+    mem_limit: 512m
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-ppassword"]
       interval: 5s
