@@ -104,7 +104,7 @@ public class SetGroupSettingView {
         page.setKeywordsButtons(List.of(
                 "高防 · 私聊键盘##changeToHighDefense%%渐进 · 表情验证##changeToEmoji",
                 "算术验证##changeToCompute%%关注关联频道##changeToJoinChannel",
-                "试用高防键盘$$https://t.me/" + BaseInfo.getBotName() + "?start=_previewVerify" + groupId,
+                "👁 预览各验证方式##previewVerifyMenu",
                 (enabled ? "关闭验证" : "开启验证") + "##changeGroupCheckFlag%%返回##groupSetting"));
         sender.execute(sendContent.editResponseMessage(update, page, "html"));
     }

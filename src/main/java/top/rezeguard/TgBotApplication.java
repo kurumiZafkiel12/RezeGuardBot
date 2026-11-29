@@ -16,7 +16,9 @@ import top.rezeguard.bot.TgLongPollingBot;
 import top.rezeguard.bot.TgWebhookBot;
 import top.rezeguard.entity.BaseInfo;
 import top.rezeguard.handleService.HighDefenseVerification;
+import top.rezeguard.handleService.AdminModerationCommands;
 import top.rezeguard.handleService.AntiRaidService;
+import top.rezeguard.handleService.GroupGuardPolicyService;
 import top.rezeguard.handleService.ModerationRules;
 import top.rezeguard.handleService.ReportInbox;
 import top.rezeguard.entity.InitWebhook;
@@ -44,6 +46,8 @@ public class TgBotApplication implements CommandLineRunner {
     @Autowired private AntiRaidService antiRaidService;
     @Autowired private ReportInbox reportInbox;
     @Autowired private ModerationRules moderationRules;
+    @Autowired private GroupGuardPolicyService groupGuardPolicyService;
+    @Autowired private AdminModerationCommands adminModerationCommands;
 
     private final List<String> allowed_Update = Arrays.asList("update_id", "message", "edited_message", "channel_post", "edited_channel_post", "inline_query", "chosen_inline_result", "callback_query", "shipping_query", "pre_checkout_query", "poll", "poll_answer", "my_chat_member", "chat_member", "chat_join_request");
 
@@ -63,6 +67,8 @@ public class TgBotApplication implements CommandLineRunner {
         antiRaidService.initialize();
         reportInbox.initialize();
         moderationRules.initialize();
+        groupGuardPolicyService.initialize();
+        adminModerationCommands.initialize();
         if ("longPolling".equals(BaseInfo.getBotMode())) {
             tgLongPollingBot.setBotToken(BaseInfo.getBotToken());
             BaseInfo.setTelegramBotIdentity(tgLongPollingBot.execute(new GetMe()));

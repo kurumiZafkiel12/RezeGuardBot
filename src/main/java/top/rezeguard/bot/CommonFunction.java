@@ -69,6 +69,8 @@ public class CommonFunction {
 
     @Autowired private ReportInbox reportInbox;
     @Autowired private ModerationRules moderationRules;
+    @Autowired private GroupGuardPolicyService groupGuardPolicyService;
+    @Autowired private AdminModerationCommands adminModerationCommands;
 
     @Autowired
     private EmojiCaptchaService emojiCaptchaService;
@@ -383,7 +385,8 @@ public class CommonFunction {
                             sender.execute(new DeleteMessage(update.getMessage().getChatId().toString(), update.getMessage().getMessageId()));
                             return;
                         }
-                        if (reportInbox.onGroupMessage(sender, update.getMessage(), BaseInfo.getBotName())
+                        if (adminModerationCommands.handleGroupCommand(sender, update)
+                                || reportInbox.onGroupMessage(sender, update.getMessage(), BaseInfo.getBotName())
                                 || checkTextMessage(sender, update)) {
                             return;
                         } else if (reportToOwner.haddle(sender, update)) {
@@ -391,6 +394,9 @@ public class CommonFunction {
                         }
                         // 未完成入群验证的发言拦截(渐进式验证)
                         if (pendingVerificationGuard.check(sender, update)) {
+                            return;
+                        }
+                        if (groupGuardPolicyService.checkAndEnforce(sender, update)) {
                             return;
                         }
                         String text = update.getMessage().getText();
@@ -413,6 +419,9 @@ public class CommonFunction {
                 }
                     // 未完成入群验证的媒体消息拦截(渐进式验证)
                     if (pendingVerificationGuard.check(sender, update)) {
+                        return;
+                    }
+                    if (groupGuardPolicyService.checkAndEnforce(sender, update)) {
                         return;
                     }
                     if (StringUtils.hasText(update.getMessage().getCaption())) {

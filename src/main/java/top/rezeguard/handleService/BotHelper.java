@@ -88,6 +88,9 @@ public class BotHelper {
     @Autowired
     private top.rezeguard.utils.CheckUser checkUser;
 
+    @Autowired(required = false)
+    private VerificationPreviewService verificationPreviewService;
+
     @Autowired
     private CommonCallBack commonCallBack;
 
@@ -154,7 +157,7 @@ public class BotHelper {
         }
         buttons.add("管理群组##manageGroups:0");
         if (BaseInfo.canJoinGroups()) {
-            buttons.add("添加到群组$$https://t.me/" + BaseInfo.getBotName() + "?startgroup=start");
+            buttons.add("添加到群组并设为管理员$$" + SendContent.permissionSetupUrl(BaseInfo.getBotName(), true, true));
         }
         buttons.add("关闭##close");
         KeywordsFormat home = new KeywordsFormat();
@@ -542,10 +545,19 @@ public class BotHelper {
         Message message = update.getMessage();
         String input = message.getText().trim();
         String command = input.split("\\s+", 2)[0].toLowerCase(java.util.Locale.ROOT);
-        if (!List.of("/myreports", "/ruleadd", "/ruledel", "/ruletest").contains(command)) return false;
+        if (!List.of("/myreports", "/ruleadd", "/ruledel", "/ruletest", "/exportcfg", "/copycfg").contains(command)) return false;
         long user = message.getFrom().getId();
         String group = !"/myreports".equals(command) && canUseSettings(sender, user)
                 ? addRuleCacheMap.getGroupIdForUser(Long.toString(user)) : null;
+        if ("/copycfg".equals(command) && group != null) {
+            String[] copyParts = input.split("\\s+", 2);
+            if (copyParts.length < 2 || !copyParts[1].trim().matches("-?[0-9]{5,20}")
+                    || !hasLiveGroupAccess(sender, copyParts[1].trim(), user)) {
+                sender.execute(SendMessage.builder().chatId(Long.toString(user))
+                        .text("请填写你有管理权限的源群组 ID，例如：/copycfg -1001234567890").build());
+                return true;
+            }
+        }
         return moderationConsole.command(sender, update, group, user, input);
     }
 
@@ -670,6 +682,13 @@ public class BotHelper {
         switch (callbackData) {
             case "changeGroupCheckFlag":
                 setGroupSettingView.changeGroupCheckFlag(sender, update);
+                break;
+            case "previewVerifyMenu":
+                if (verificationPreviewService != null) {
+                    String uid = Long.toString(userId);
+                    verificationPreviewService.showPreviewMenu(sender, update,
+                            addRuleCacheMap.getGroupNameForUser(uid), addRuleCacheMap.getGroupIdForUser(uid));
+                }
                 break;
             case "changeToJoinChannel":
                 setGroupSettingView.changeToJoinChannel(sender, update);
@@ -853,6 +872,20 @@ public class BotHelper {
 
         if (callbackData.startsWith("emojiCaptcha_")) {
             emojiCaptchaService.handleEmojiClick(sender, update, answer);
+            return;
+        }
+
+        if (callbackData.startsWith("previewVerifyMode:") && verificationPreviewService != null) {
+            String uid = Long.toString(userId);
+            verificationPreviewService.showModePreview(sender, update,
+                    callbackData.substring("previewVerifyMode:".length()),
+                    addRuleCacheMap.getGroupNameForUser(uid), addRuleCacheMap.getGroupIdForUser(uid));
+            sender.execute(answer);
+            return;
+        }
+
+        if (callbackData.startsWith("previewVerifyAns:") && verificationPreviewService != null) {
+            verificationPreviewService.handlePreviewAnswer(sender, update, answer, callbackData);
             return;
         }
 

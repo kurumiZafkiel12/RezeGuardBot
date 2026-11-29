@@ -63,6 +63,9 @@ public class AntiFloodService {
     @Autowired
     private GlobalBanService globalBanService;
 
+    @Autowired(required = false)
+    private GroupGuardPolicyService guardPolicy;
+
     public static class MessageInfo {
         public final int messageId;
         public final Instant timestamp;
@@ -80,7 +83,7 @@ public class AntiFloodService {
         Integer messageId = update.getMessage().getMessageId();
         Instant messageTimestamp = Instant.ofEpochMilli(System.currentTimeMillis());
         GroupInfoWithBLOBs groupInfoWithBLOBs = groupInfoService.selAllByGroupId(groupId);
-        if (!checkUser.isGroupAdmin(sender,update) && groupInfoWithBLOBs!=null && "open".equals(groupInfoWithBLOBs.getAntifloodflag()) && StringUtils.hasText(groupInfoWithBLOBs.getAntifloodsetting())){
+        if (!checkUser.isGroupAdmin(sender,update) && (guardPolicy == null || !guardPolicy.isTrusted(groupId, userId)) && groupInfoWithBLOBs!=null && "open".equals(groupInfoWithBLOBs.getAntifloodflag()) && StringUtils.hasText(groupInfoWithBLOBs.getAntifloodsetting())){
             String setting = groupInfoWithBLOBs.getAntifloodsetting();
             if (!AntiFlood.validSetting(setting)) {
                 log.warn("Invalid anti-flood setting for groupId={}, skipping flood check", groupId);

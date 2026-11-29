@@ -21,6 +21,12 @@ public class ModerationConsole {
     private final ModerationRules rules;
     @org.springframework.beans.factory.annotation.Autowired
     private top.rezeguard.utils.ruleCacheMap.AddRuleCacheMap sessions = new top.rezeguard.utils.ruleCacheMap.AddRuleCacheMap();
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private GroupGuardPolicyService guardPolicy;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AdminModerationCommands adminCommands;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private GroupConfigTransferService configTransfer;
     private final SendContent content;
 
     public ModerationConsole(AntiRaidService raid, ReportInbox reports, ModerationRules rules, SendContent content) {
@@ -37,7 +43,8 @@ public class ModerationConsole {
         String action = parts[1];
         String footer = "";
         long id = 0;
-        if (parts.length == 3) {
+        String param = parts.length == 3 ? parts[2] : "";
+        if (parts.length == 3 && !"lock".equals(action)) {
             try {
                 id = Long.parseLong(parts[2]);
                 if (id <= 0) return "入口无效。";
@@ -47,9 +54,33 @@ public class ModerationConsole {
         }
         switch (action) {
             case "desk":
-                render(sender, update, "群管工作台\n选择要处理的事项。", List.of(
-                        "Anti-Raid##mod:raid%%举报待办##mod:pending", "文字规则与观察##mod:rules",
-                        "返回防护概览##protectionOverview"));
+                render(sender, update, "群管工作台\n选择要处理的事项。\n提示：私聊可直接发送 /exportcfg 导出配置，或 /copycfg 源群ID 复制配置。", List.of(
+                        "Anti-Raid##mod:raid%%举报待办##mod:pending",
+                        "文字规则与观察##mod:rules%%内容锁与新人保护##mod:locks",
+                        "警告规则设置##mod:warns%%返回防护概览##protectionOverview"));
+                return null;
+            case "lock":
+                if (guardPolicy == null) return "内容锁服务未就绪。";
+                guardPolicy.toggleLock(group, actor, param);
+                lockSettings(sender, update, group);
+                return null;
+            case "locks":
+                if (guardPolicy == null) return "内容锁服务未就绪。";
+                lockSettings(sender, update, group);
+                return null;
+            case "warnLimit":
+                if (adminCommands == null) return "警告设置服务未就绪。";
+                adminCommands.cycleWarnLimit(group, actor);
+                warnSettings(sender, update, group);
+                return null;
+            case "warnAction":
+                if (adminCommands == null) return "警告设置服务未就绪。";
+                adminCommands.cycleWarnAction(group, actor);
+                warnSettings(sender, update, group);
+                return null;
+            case "warns":
+                if (adminCommands == null) return "警告设置服务未就绪。";
+                warnSettings(sender, update, group);
                 return null;
             case "raidConfirm":
                 if (id == 0) return "本轮保护已结束。";
@@ -140,8 +171,12 @@ public class ModerationConsole {
                             ? "规则已保存。" : "相同规则已存在。";
                 } else if ("/ruledel".equalsIgnoreCase(parts[0]) && parts.length == 2 && parts[1].matches("[0-9]{1,18}")) {
                     result = rules.remove(group, user, Long.parseLong(parts[1])) ? "规则已删除。" : "当前群中没有这条规则。";
+                } else if ("/exportcfg".equalsIgnoreCase(parts[0]) && configTransfer != null) {
+                    result = configTransfer.exportSummary(group);
+                } else if ("/copycfg".equalsIgnoreCase(parts[0]) && parts.length == 2 && configTransfer != null) {
+                    result = configTransfer.copyConfig(parts[1].trim(), group, user);
                 } else {
-                    result = "用法：/ruleadd 类型 内容，、/ruledel 规则编号，或 /ruletest 测试文字。";
+                    result = "用法：/ruleadd 类型 内容、/ruledel 规则编号、/ruletest 测试文字、/exportcfg 或 /copycfg 源群ID。";
                 }
             } catch (IllegalArgumentException e) {
                 result = e.getMessage();
@@ -195,12 +230,41 @@ public class ModerationConsole {
         ModerationRules.Policy policy = rules.policy(group);
         render(sender, update, "文字规则与观察\n当前：" + (policy.observe ? "观察模式" : "执行模式")
                 + "\n重复引流检测：" + (policy.duplicates ? "开启" : "关闭")
-                + "\n\n观察模式仅记录文字规则和 AI 命中。入群验证、防刷屏和人工处置独立。"
-                + "\n\n在此私聊输入 /ruleadd 类型 内容，、/ruledel 编号，或 /ruletest 测试文字。"
+                + "\n\n观察模式仅记录文字规则命中（支持繁简与抗混淆）。入群验证、防刷屏和人工处置独立。"
+                + "\n\n在此私聊输入 /ruleadd 类型 内容、/ruledel 编号，或 /ruletest 测试文字。"
                 + "\n类型：phrase 短语、domain 拦截域名、account 拦截账号、allowdomain 域名例外、allowaccount 账号例外。",
                 List.of("只观察##mod:observe%%执行删除##mod:enforce",
                         (policy.duplicates ? "关闭重复检测##mod:dupOff" : "开启重复检测##mod:dupOn"),
                         "规则列表##mod:ruleList", "返回工作台##mod:desk"));
+    }
+
+    private void lockSettings(AbsSender sender, Update update, String group) throws TelegramApiException {
+        GroupGuardPolicyService.LockPolicy p = guardPolicy.getPolicy(group);
+        String cooldownLabel = p.newcomerCooldownMinutes <= 0 ? "关闭" : p.newcomerCooldownMinutes + " 分钟";
+        render(sender, update, "内容锁与新人保护\n禁止链接：" + (p.lockLinks ? "开启" : "关闭")
+                + "\n禁止转发：" + (p.lockForwards ? "开启" : "关闭")
+                + "\n禁止贴纸/GIF：" + (p.lockStickers ? "开启" : "关闭")
+                + "\n禁止语音/视频笔记：" + (p.lockVoice ? "开启" : "关闭")
+                + "\n新人冷启动限制：" + cooldownLabel + "（入群冷却期内禁链/禁转/禁媒体）"
+                + "\n\n管理员与 /trust 信任白名单成员不受限制。",
+                List.of(
+                        (p.lockLinks ? "关闭禁链接" : "开启禁链接") + "##mod:lock:links%%"
+                                + (p.lockForwards ? "关闭禁转发" : "开启禁转发") + "##mod:lock:forwards",
+                        (p.lockStickers ? "关闭禁贴纸" : "开启禁贴纸") + "##mod:lock:stickers%%"
+                                + (p.lockVoice ? "关闭禁语音" : "开启禁语音") + "##mod:lock:voice",
+                        "切换新人冷却（当前：" + cooldownLabel + "）##mod:lock:cooldown",
+                        "返回工作台##mod:desk"));
+    }
+
+    private void warnSettings(AbsSender sender, Update update, String group) throws TelegramApiException {
+        AdminModerationCommands.WarnSettings s = adminCommands.getWarnSettings(group);
+        render(sender, update, "警告规则设置\n警告上限：" + s.warnLimit + " 次"
+                + "\n达上限动作：" + AdminModerationCommands.actionLabel(s.warnAction)
+                + "\n警告有效期：" + s.expireDays + " 天"
+                + "\n\n群内管理员均可使用 /warn、/unwarn、/warns、/purge、/trust、/untrust。",
+                List.of(
+                        "调整上限（当前 " + s.warnLimit + " 次）##mod:warnLimit%%切换处罚（" + AdminModerationCommands.actionLabel(s.warnAction) + "）##mod:warnAction",
+                        "返回工作台##mod:desk"));
     }
 
     private void render(AbsSender sender, Update update, String text, List<String> buttons) throws TelegramApiException {

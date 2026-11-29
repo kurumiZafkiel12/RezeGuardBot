@@ -44,6 +44,8 @@ public class ModerationRules {
     private final AuditLogService audit;
     private final AuditStatus status;
     private final CheckUser users;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private GroupGuardPolicyService guardPolicy;
 
     public ModerationRules(JdbcTemplate db, StringRedisTemplate redis, AuditLogService audit, AuditStatus status, CheckUser users) {
         this.db = db;
@@ -109,6 +111,7 @@ public class ModerationRules {
         Message message = update.getMessage();
         if (message.getFrom() == null) return false;
         String group = message.getChatId().toString();
+        if (guardPolicy != null && guardPolicy.isTrusted(group, message.getFrom().getId())) return false;
         String body = normalize(message.hasText() ? message.getText() : message.getCaption());
         if (body.isEmpty()) return false;
         Policy policy = policy(group);
@@ -201,7 +204,7 @@ public class ModerationRules {
 
     private static String firstMatch(List<Rule> rules, String text, List<String> domains, List<String> accounts) {
         for (Rule rule : rules) {
-            boolean hit = "phrase".equals(rule.kind) && text.contains(rule.value);
+            boolean hit = "phrase".equals(rule.kind) && top.rezeguard.utils.TextNormalizer.containsPhrase(text, rule.value);
             if ("domain".equals(rule.kind)) {
                 hit = domains.stream().anyMatch(domain -> hostMatches(domain, rule.value) && !allowedHost(rules, domain));
             } else if ("account".equals(rule.kind)) {
@@ -265,8 +268,7 @@ public class ModerationRules {
     }
 
     static String normalize(String value) {
-        return value == null ? "" : Normalizer.normalize(value, Normalizer.Form.NFKC).toLowerCase(Locale.ROOT)
-                .replaceAll("\\p{Cf}", "").replaceAll("[\\s\\p{Z}]+", " ").trim();
+        return top.rezeguard.utils.TextNormalizer.normalize(value);
     }
 
     static String validate(String kind, String raw) {
