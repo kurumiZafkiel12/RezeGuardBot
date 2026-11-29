@@ -48,6 +48,12 @@ public class HighDefenseVerificationStore {
         return groups.isEmpty() ? null : groups.get(0);
     }
 
+    public List<Long> findPrivateChallenges(long userId) {
+        return db.queryForList("SELECT group_id FROM high_defense_verification "
+                + "WHERE user_id=? AND private_message IS NOT NULL AND state='pending' LIMIT 2",
+                Long.class, userId);
+    }
+
     public void begin(long groupId, long userId, long joinedAt) {
         db.update("INSERT INTO high_defense_verification(group_id,user_id,joined_at,state) VALUES(?,?,?,'pending') "
                 + "ON DUPLICATE KEY UPDATE joined_at=?,state='pending',mute_until=0,challenge_until=0,"

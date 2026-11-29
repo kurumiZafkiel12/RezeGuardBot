@@ -15,6 +15,7 @@ import org.telegram.telegrambots.meta.api.objects.Message;
 import org.telegram.telegrambots.meta.api.objects.chatmember.ChatMember;
 import org.telegram.telegrambots.meta.api.objects.chatmember.ChatMemberRestricted;
 import org.telegram.telegrambots.meta.api.objects.replykeyboard.InlineKeyboardMarkup;
+import org.telegram.telegrambots.meta.api.objects.replykeyboard.ForceReplyKeyboard;
 import org.telegram.telegrambots.meta.api.objects.replykeyboard.buttons.InlineKeyboardButton;
 import org.telegram.telegrambots.meta.bots.AbsSender;
 import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
@@ -30,6 +31,7 @@ import java.io.ByteArrayInputStream;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.Collections;
+import java.util.List;
 import java.util.Objects;
 import java.util.stream.IntStream;
 
@@ -163,22 +165,40 @@ public class HighDefenseVerification {
                 return;
             }
             Session challenge = ensureChallenge(group, user, session);
-            SendPhoto photo = photo(user, challenge.image, "请回复这张图片，输入算术结果。");
+            SendPhoto photo = photo(user, challenge.image, "请输入算术结果。如果同时验证多个群，请回复对应图片。");
+            ForceReplyKeyboard keyboard = new ForceReplyKeyboard();
+            keyboard.setForceReply(true);
+            keyboard.setInputFieldPlaceholder("输入算术结果");
+            photo.setReplyMarkup(keyboard);
             store.trackMessage(group, user, MessageKind.PRIVATE, sender.execute(photo).getMessageId());
         }
     }
 
     public boolean answer(AbsSender sender, Message message) throws TelegramApiException {
         Message reply = message.getReplyToMessage();
-        if (reply == null || reply.getFrom() == null || !Objects.equals(reply.getFrom().getId(), BaseInfo.getBotId())) {
-            return false;
-        }
         long user = message.getFrom().getId();
-        Long group = store.findByReply(user, reply.getMessageId());
-        if (group == null) return false;
+        Long group;
+        if (reply == null) {
+            if (!message.getText().trim().matches("-?[0-9]{1,16}")) return false;
+            List<Long> candidates = store.findPrivateChallenges(user);
+            if (candidates.isEmpty()) return false;
+            if (candidates.size() > 1) {
+                tell(sender, user, "你有多个群的待完成验证。请使用 Telegram 的「回复」，把结果发给对应的验证码图片。");
+                return true;
+            }
+            group = candidates.get(0);
+        } else {
+            if (reply.getFrom() == null || !Objects.equals(reply.getFrom().getId(), BaseInfo.getBotId())) return false;
+            group = store.findByReply(user, reply.getMessageId());
+            if (group == null) return false;
+        }
         synchronized (lock(group, user)) {
-            if (!group.equals(store.findByReply(user, reply.getMessageId()))) return true;
             Session session = store.find(group, user);
+            if (session == null || !"pending".equals(session.state)
+                    || (reply != null && !group.equals(store.findByReply(user, reply.getMessageId())))) {
+                tell(sender, user, "这个验证码已失效，请从群内入口重新打开。");
+                return true;
+            }
             if (!enabled(groups.selAllByGroupId(group.toString())) || session.challengeUntil <= now() || session.attempts >= 5) {
                 tell(sender, user, "这个验证码已失效，请从群内入口重新打开。");
             } else if (!message.getText().trim().equals(session.answer)) {

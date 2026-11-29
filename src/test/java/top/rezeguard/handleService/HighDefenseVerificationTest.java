@@ -14,12 +14,14 @@ import org.telegram.telegrambots.meta.api.objects.User;
 import org.telegram.telegrambots.meta.api.objects.chatmember.ChatMember;
 import org.telegram.telegrambots.meta.api.objects.chatmember.ChatMemberRestricted;
 import org.telegram.telegrambots.meta.bots.AbsSender;
+import top.rezeguard.entity.GroupInfoWithBLOBs;
 import top.rezeguard.sqlService.BotRecordService;
 import top.rezeguard.sqlService.GroupInfoService;
 import top.rezeguard.sqlService.HighDefenseVerificationStore;
 import top.rezeguard.sqlService.HighDefenseVerificationStore.Session;
 
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.Collections;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -32,8 +34,42 @@ class HighDefenseVerificationTest {
     private final HighDefenseVerificationStore store = mock(HighDefenseVerificationStore.class);
     private final TaskScheduler scheduler = mock(TaskScheduler.class);
     private final AbsSender sender = mock(AbsSender.class);
+    private final GroupInfoService groupInfo = mock(GroupInfoService.class);
     private final HighDefenseVerification service = new HighDefenseVerification(
-            store, mock(GroupInfoService.class), mock(BotRecordService.class), scheduler);
+            store, groupInfo, mock(BotRecordService.class), scheduler);
+
+    @Test
+    void acceptsPlainAnswerForOnePrivateChallenge() throws Exception {
+        Session session = new Session();
+        session.state = "pending";
+        session.answer = "18";
+        session.challengeUntil = Instant.now().getEpochSecond() + 100;
+        GroupInfoWithBLOBs group = new GroupInfoWithBLOBs();
+        group.setIntogroupcheckflag("open");
+        group.setCaptchamode(HighDefenseVerification.MODE);
+        when(store.findPrivateChallenges(USER)).thenReturn(Collections.singletonList(GROUP));
+        when(store.find(GROUP, USER)).thenReturn(session);
+        when(groupInfo.selAllByGroupId(Long.toString(GROUP))).thenReturn(group);
+
+        assertTrue(service.answer(sender, plainAnswer()));
+        verify(store).complete(GROUP, USER);
+        verify(sender).execute(any(SendMessage.class));
+    }
+
+    @Test
+    void multiplePrivateChallengesAskForExplicitReply() throws Exception {
+        when(store.findPrivateChallenges(USER)).thenReturn(Arrays.asList(GROUP, -100124L));
+        assertTrue(service.answer(sender, plainAnswer()));
+        verify(store, never()).complete(anyLong(), anyLong());
+        verify(sender).execute(any(SendMessage.class));
+    }
+
+    private Message plainAnswer() {
+        Message message = new Message();
+        message.setFrom(new User(USER, "Member", false));
+        message.setText("18");
+        return message;
+    }
 
     @Test
     void dualEventsDoNotRestartVerificationButARejoinDoes() {
