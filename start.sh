@@ -63,15 +63,23 @@ if [ "$NEED_CONFIG" = "1" ]; then
         done
         read -r -p "② bot 用户名(不带 @,回车默认 RezeGuardBot): " BOT_NAME
         BOT_NAME=${BOT_NAME:-RezeGuardBot}
+        echo "  ℹ️ 文字审核端点需兼容「base + v1/chat/completions」格式:DeepSeek/OpenAI/Ollama/SiliconFlow 均可;"
+        echo "     若要用 GLM 做文字审核,建议填 SiliconFlow 的 v1 兼容端点"
+        read -r -p "③ 文字审核 API 地址(回车默认 DeepSeek 官方): " T_HOST
+        T_HOST=${T_HOST:-https://api.deepseek.com/}
+        read -r -p "④ 文字审核模型名(回车默认 deepseek-v4-flash): " T_MODEL
+        T_MODEL=${T_MODEL:-deepseek-v4-flash}
         DS_KEY=""
         while [ -z "$DS_KEY" ]; do
-            read -r -p "③ DeepSeek API Key(文字审核,形如 sk-xxx): " DS_KEY
+            read -r -p "⑤ 文字审核 API Key: " DS_KEY
             [ -z "$DS_KEY" ] && echo "  ⚠️ key 不能为空,请重新输入"
         done
-        read -r -p "④ 视觉模型 Key(图片审核,回车=复用 DeepSeek key): " V_KEY
-        V_KEY=${V_KEY:-$DS_KEY}
-        read -r -p "⑤ 视觉模型名(回车默认 glm-4v-flash,智谱免费档): " V_MODEL
+        read -r -p "⑥ 图片审核 API 地址(完整 URL,回车默认智谱免费档端点): " V_URL
+        V_URL=${V_URL:-https://open.bigmodel.cn/api/paas/v4/chat/completions}
+        read -r -p "⑦ 图片审核模型名(回车默认 glm-4v-flash): " V_MODEL
         V_MODEL=${V_MODEL:-glm-4v-flash}
+        read -r -p "⑧ 图片审核 API Key(回车=复用文字审核 key): " V_KEY
+        V_KEY=${V_KEY:-$DS_KEY}
 
         cat > "$CONF_DIR/config.json" <<EOF
 {
@@ -86,11 +94,11 @@ if [ "$NEED_CONFIG" = "1" ]; then
     "whiteList": ["", ""]
   },
   "openAIApiKey": ["${DS_KEY}"],
-  "openAIModel": "deepseek-v4-flash",
-  "openAIApiHost": "https://api.deepseek.com/",
+  "openAIModel": "${T_MODEL}",
+  "openAIApiHost": "${T_HOST}",
   "aiMaxInputLen": 500,
   "aiPromptFile": "",
-  "visionApiUrl": "https://open.bigmodel.cn/api/paas/v4/chat/completions",
+  "visionApiUrl": "${V_URL}",
   "visionApiKey": ["${V_KEY}"],
   "visionModel": "${V_MODEL}",
   "api-server": "",
