@@ -4,6 +4,7 @@ import base64
 import getpass
 import json
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -50,6 +51,23 @@ def sample_image():
     return "data:image/png;base64," + base64.b64encode(png).decode("ascii")
 
 
+def describe_http_error(error):
+    status = f"HTTP {error.code}"
+    try:
+        payload = json.loads(error.read(8192))
+    except (ValueError, OSError):
+        if error.code == 403 and error.headers and error.headers.get("CF-Ray"):
+            return status + "（Cloudflare 返回非 JSON 拒绝，请核对网关访问规则）"
+        return status
+    if not isinstance(payload, dict):
+        return status
+    detail = payload.get("error")
+    code = payload.get("code") or (detail.get("code") if isinstance(detail, dict) else None)
+    if isinstance(code, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,47}", code):
+        return f"{status}（API 错误码 {code}）"
+    return status + "（API 返回 JSON 错误）"
+
+
 def probe(address, model, key, vision):
     prompt = '这是审核接口测试。仅用 JSON 返回 {"spamChance":0,"spamReason":"test"}。'
     body = {"model": model, "temperature": 0.2, "max_tokens": 500 if vision else 1000}
@@ -65,6 +83,7 @@ def probe(address, model, key, vision):
             body["thinking"] = {"type": "disabled"}
     req = urllib.request.Request(endpoint(address, vision), json.dumps(body).encode(), {
         "Authorization": "Bearer " + key, "Content-Type": "application/json",
+        "User-Agent": "RezeGuardBot/configure-ai",
     })
     try:
         with urllib.request.build_opener(NoRedirect()).open(req, timeout=30) as response:
@@ -76,7 +95,8 @@ def probe(address, model, key, vision):
             return "spamChance 必须是 0 到 10 的整数"
         return None
     except urllib.error.HTTPError as exc:
-        return f"HTTP {exc.code}"
+        with exc:
+            return describe_http_error(exc)
     except (urllib.error.URLError, OSError):
         return "网络、证书或超时错误"
     except (ValueError, KeyError, IndexError, TypeError, AttributeError):
