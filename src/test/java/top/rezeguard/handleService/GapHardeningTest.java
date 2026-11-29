@@ -205,6 +205,46 @@ class GapHardeningTest {
         }
     }
 
+    @Test
+    void groupStartAutoBindsAndCreatesMissingGroupInfoWhenPermissionsReady() throws Exception {
+        BotHelper bot = new BotHelper() {
+            @Override long botId() { return 777L; }
+        };
+        top.rezeguard.utils.TimerDelete timerDelete = mock(top.rezeguard.utils.TimerDelete.class);
+        injectInto(BotHelper.class, bot, "groupInfoService", groups);
+        injectInto(BotHelper.class, bot, "checkUser", checkUser);
+        injectInto(BotHelper.class, bot, "sendContent", new SendContent());
+        injectInto(BotHelper.class, bot, "timerDelete", timerDelete);
+
+        org.telegram.telegrambots.meta.api.objects.chatmember.ChatMemberAdministrator botAdmin =
+                new org.telegram.telegrambots.meta.api.objects.chatmember.ChatMemberAdministrator();
+        botAdmin.setCanDeleteMessages(true);
+        botAdmin.setCanRestrictMembers(true);
+        ChatMemberOwner owner = new ChatMemberOwner();
+        owner.setUser(new User(9L, "Owner", false));
+        when(sender.execute(any(org.telegram.telegrambots.meta.api.methods.groupadministration.GetChatMember.class)))
+                .thenReturn(botAdmin, owner);
+        when(checkUser.fetchHighAdminList(eq(sender), any(Update.class))).thenReturn("9");
+        when(groups.updateSelectiveByChatId(any(GroupInfoWithBLOBs.class), eq("-1009"))).thenReturn(false);
+
+        Chat chat = new Chat(-1009L, "supergroup");
+        chat.setTitle("测试2");
+        Message msg = new Message();
+        msg.setChat(chat);
+        msg.setFrom(new User(9L, "Owner", false));
+        msg.setText("/start@RezeGuardBot start");
+        Update update = new Update();
+        update.setMessage(msg);
+
+        bot.sendGroupStart(sender, update, null);
+
+        ArgumentCaptor<GroupInfoWithBLOBs> created = ArgumentCaptor.forClass(GroupInfoWithBLOBs.class);
+        verify(groups).addGroup(created.capture());
+        assertEquals("-1009", created.getValue().getGroupid());
+        assertEquals("9", created.getValue().getOwnerandanonymousadmins());
+        verify(timerDelete).sendTimedMessage(eq(sender), any(), eq(60));
+    }
+
     private Update privateCallback(long userId, int msgId, String data) {
         Message message = new Message();
         message.setChat(new Chat(userId, "private"));
@@ -220,8 +260,12 @@ class GapHardeningTest {
     }
 
     private static void inject(Object target, String fieldName, Object value) {
+        injectInto(target.getClass(), target, fieldName, value);
+    }
+
+    private static void injectInto(Class<?> type, Object target, String fieldName, Object value) {
         try {
-            Field field = target.getClass().getDeclaredField(fieldName);
+            Field field = type.getDeclaredField(fieldName);
             field.setAccessible(true);
             field.set(target, value);
         } catch (Exception e) {

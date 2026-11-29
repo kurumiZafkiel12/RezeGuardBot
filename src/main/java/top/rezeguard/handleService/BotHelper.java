@@ -86,6 +86,9 @@ public class BotHelper {
     private SendContent sendContent;
 
     @Autowired
+    private top.rezeguard.utils.CheckUser checkUser;
+
+    @Autowired
     private CommonCallBack commonCallBack;
 
     @Autowired
@@ -185,10 +188,14 @@ public class BotHelper {
                 && Arrays.asList(group.getOwnerandanonymousadmins().split("\\|")).contains(Long.toString(userId));
     }
 
+    long botId() {
+        return BaseInfo.getBotId();
+    }
+
     public void sendGroupStart(AbsSender sender, Update update, GroupInfo group) throws TelegramApiException {
         String groupId = update.getMessage().getChatId().toString();
         long userId = update.getMessage().getFrom().getId();
-        ChatMember bot = getMember(sender, groupId, BaseInfo.getBotId());
+        ChatMember bot = getMember(sender, groupId, botId());
         boolean anonymousAdmin = update.getMessage().getSenderChat() != null
                 && update.getMessage().getChatId().equals(update.getMessage().getSenderChat().getId());
         ChatMember user = null;
@@ -206,9 +213,11 @@ public class BotHelper {
             sender.execute(sendContent.messageText(update, "群设置由群主或匿名管理员管理。"));
             return;
         }
+        String groupTitle = update.getMessage().getChat().getTitle();
+        String targetLabel = StringUtils.hasText(groupTitle) ? "「" + groupTitle + "」" : "本群";
         if (!(bot instanceof ChatMemberAdministrator)) {
             sender.execute(sendContent.permissionSetup(update,
-                    "需要管理员权限才能管理消息。请选择本群并确认授权。", true, true));
+                    "需要管理员权限才能管理消息。受 Telegram 限制，点击下方按钮后需在弹窗中选择本群" + targetLabel + "确认授权（也可直接在群资料 → 管理员中手动授权）。", true, true));
             return;
         }
         ChatMemberAdministrator admin = (ChatMemberAdministrator) bot;
@@ -219,13 +228,21 @@ public class BotHelper {
             if (needsDelete) missing.add("删除消息");
             if (needsRestrict) missing.add("限制成员");
             sender.execute(sendContent.permissionSetup(update,
-                    "还缺少「" + String.join("」「", missing) + "」权限。请选择本群并确认授权。",
+                    "还缺少「" + String.join("」「", missing) + "」权限。点击下方按钮后请在弹窗中选择本群" + targetLabel + "确认授权（也可直接在群资料 → 管理员中开启）。",
                     needsDelete, needsRestrict));
         } else if (isBound(group, userId) || (anonymousAdmin && group != null
                 && StringUtils.hasText(group.getOwnerandanonymousadmins()))) {
             sendAdminButton(sender, update);
         } else {
-            sender.execute(sendContent.messageText(update, "权限已就绪。请发送 /setbot 绑定群组并打开设置。"));
+            GroupInfoWithBLOBs binding = new GroupInfoWithBLOBs();
+            binding.setOwnerandanonymousadmins(checkUser.fetchHighAdminList(sender, update));
+            binding.setGroupname(groupTitle);
+            binding.setSettingtimestamp(String.valueOf(System.currentTimeMillis()));
+            if (!groupInfoService.updateSelectiveByChatId(binding, groupId)) {
+                binding.setGroupid(groupId);
+                groupInfoService.addGroup(binding);
+            }
+            sendAdminButton(sender, update);
         }
     }
 
