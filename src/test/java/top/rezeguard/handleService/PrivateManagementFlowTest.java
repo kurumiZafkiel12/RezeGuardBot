@@ -46,10 +46,10 @@ class PrivateManagementFlowTest {
         bot.handleCallbackQuery(sender, callback(7, "manageGroups:0"));
         bot.handleCallbackQuery(sender, callback(7, "openBoundGroup:-1002"));
         assertEquals(9, sessions.getSettingsMessage(42));
-        bot.handleCallbackQuery(sender, callback(7, "aiOption"));
+        bot.handleCallbackQuery(sender, callback(7, "cronOption"));
         verifyNoInteractions(actions);
-        bot.handleCallbackQuery(sender, callback(9, "aiOption"));
-        verify(actions).aiOption(eq(sender), any(Update.class));
+        bot.handleCallbackQuery(sender, callback(9, "cronOption"));
+        verify(actions).cronOption(eq(sender), any(Update.class));
     }
 
     @org.junit.jupiter.params.ParameterizedTest
@@ -69,10 +69,10 @@ class PrivateManagementFlowTest {
         assertTrue(edits.get(0).getReplyMarkup().getKeyboard().isEmpty());
         assertEquals(9, sessions.getSettingsMessage(42));
         assertEquals("-1002", sessions.getGroupIdForUser("42"));
-        bot.handleCallbackQuery(sender, callback(7, "aiOption"));
+        bot.handleCallbackQuery(sender, callback(7, "cronOption"));
         verifyNoInteractions(actions);
-        bot.handleCallbackQuery(sender, callback(9, "aiOption"));
-        verify(actions).aiOption(eq(sender), any(Update.class));
+        bot.handleCallbackQuery(sender, callback(9, "cronOption"));
+        verify(actions).cronOption(eq(sender), any(Update.class));
     }
 
     @Test void listSelectionIsConsumedAndLateNavigationCannotReplaceNewMenu() throws Exception {
@@ -83,6 +83,8 @@ class PrivateManagementFlowTest {
         inject(handler, "groupInfoService", groups);
         inject(handler, "addRuleCacheMap", sessions);
         inject(handler, "sendContent", new SendContent());
+        inject(handler, "schedulerService", mock(top.rezeguard.scheduledTasks.SchedulerService.class));
+        inject(handler, "handleOption", mock(top.rezeguard.scheduledTasks.HandleOption.class));
         inject(bot, "commonCallBack", handler);
         clearInvocations(sender);
         bot.handleCallbackQuery(sender, callback(7, "manageGroups:0"));
@@ -90,9 +92,9 @@ class PrivateManagementFlowTest {
         verify(sender, never()).execute(any(EditMessageText.class));
         verify(sender, never()).execute(any(SendMessage.class));
         assertEquals(9, sessions.getSettingsMessage(42));
-        bot.handleCallbackQuery(sender, callback(7, "aiOption"));
+        bot.handleCallbackQuery(sender, callback(7, "cronOption"));
         verify(groups, never()).updateSelectiveByChatId(any(), anyString());
-        bot.handleCallbackQuery(sender, callback(9, "aiOption"));
+        bot.handleCallbackQuery(sender, callback(9, "cronOption"));
         verify(groups).updateSelectiveByChatId(any(), eq("-1002"));
     }
 
@@ -109,7 +111,7 @@ class PrivateManagementFlowTest {
         doThrow(new TelegramApiException("offline")).when(sender).execute(any(EditMessageText.class));
         assertThrows(TelegramApiException.class, () -> bot.handleCallbackQuery(sender, callback(7, "manageGroups:0")));
         assertNull(sessions.getSettingsMessage(42));
-        bot.handleCallbackQuery(sender, callback(7, "aiOption"));
+        bot.handleCallbackQuery(sender, callback(7, "cronOption"));
         verifyNoInteractions(actions);
     }
 
@@ -118,7 +120,7 @@ class PrivateManagementFlowTest {
         doThrow(new TelegramApiException("offline render failure")).when(sender).execute(any(SendMessage.class));
         assertThrows(TelegramApiException.class, () -> bot.handleCallbackQuery(sender, callback(7, "openBoundGroup:-1002")));
         assertEquals(java.util.List.of(7), cleanedMessageIds());
-        bot.handleCallbackQuery(sender, callback(7, "aiOption"));
+        bot.handleCallbackQuery(sender, callback(7, "cronOption"));
         verifyNoInteractions(actions);
         assertNull(sessions.getSettingsMessage(42));
     }

@@ -46,7 +46,7 @@ class BotHelperGroupAccessTest {
     @Test
     void ordinarySettingsCannotRunFromGroupChat() throws Exception {
         Update update = auditCallback(-1001L, "supergroup");
-        update.getCallbackQuery().setData("aiOption");
+        update.getCallbackQuery().setData("cronOption");
         bot.handleCallbackQuery(sender, update);
         verifyNoInteractions(commonCallBack);
     }
@@ -54,7 +54,7 @@ class BotHelperGroupAccessTest {
     @Test
     void ordinarySettingsRequireAnActiveMessage() throws Exception {
         Update update = auditCallback(42L, "private");
-        update.getCallbackQuery().setData("aiOption");
+        update.getCallbackQuery().setData("cronOption");
         bot.handleCallbackQuery(sender, update);
         verifyNoInteractions(commonCallBack);
     }
@@ -64,7 +64,7 @@ class BotHelperGroupAccessTest {
         when(sessions.getSettingsMessage(42L)).thenReturn(8);
         when(sessions.getGroupIdForUser("42")).thenReturn("-1002");
         Update update = auditCallback(42L, "private");
-        update.getCallbackQuery().setData("aiOption");
+        update.getCallbackQuery().setData("cronOption");
         bot.handleCallbackQuery(sender, update);
         verifyNoInteractions(commonCallBack);
     }
@@ -75,9 +75,9 @@ class BotHelperGroupAccessTest {
         when(sessions.getGroupIdForUser("42")).thenReturn("-1001");
         when(sender.execute(any(GetChatMember.class))).thenReturn(new ChatMemberOwner());
         Update update = auditCallback(42L, "private");
-        update.getCallbackQuery().setData("aiOption");
+        update.getCallbackQuery().setData("cronOption");
         bot.handleCallbackQuery(sender, update);
-        verify(commonCallBack).aiOption(sender, update);
+        verify(commonCallBack).cronOption(sender, update);
     }
 
     @Test

@@ -22,13 +22,13 @@ import top.rezeguard.callBack.deleteRuleCallBack.DeleteSingleRuleByKeyWord;
 import top.rezeguard.callBack.replyRuleCallBack.AddAutoReplyRule;
 import top.rezeguard.entity.BaseInfo;
 import top.rezeguard.entity.GroupInfoWithBLOBs;
+import top.rezeguard.entity.KeywordsFormat;
 import top.rezeguard.handleService.*;
 import top.rezeguard.scheduledTasks.HandleOption;
 import top.rezeguard.sqlService.GroupInfoService;
 import top.rezeguard.utils.CheckUser;
+import top.rezeguard.utils.MatchList;
 import top.rezeguard.utils.SendContent;
-import top.rezeguard.utils.aiMessageCheck.AiTextBatch;
-import top.rezeguard.utils.aiMessageCheck.AiCheckMessage;
 import top.rezeguard.utils.groupCaptch.*;
 import top.rezeguard.utils.ruleCacheMap.AddRuleCacheMap;
 import top.rezeguard.utils.ruleCacheMap.DeleteRuleCacheMap;
@@ -56,10 +56,10 @@ public class CommonFunction {
     private ClearOtherInfo clearOtherInfo;
 
     @Autowired
-    private AiCheckMessage aiCheckMessage;
+    private MatchList matchList;
 
     @Autowired
-    private AiTextBatch aiTextBatch;
+    private MessageHandle messageHandle;
 
     @Autowired
     private NewMemberIntoGroup newMemberIntoGroup;
@@ -325,7 +325,8 @@ public class CommonFunction {
 
     private boolean checkModerationRules(AbsSender sender, Update update) throws TelegramApiException {
         if (moderationRules.check(sender, update)) return true;
-        return aiCheckMessage.checkLocalRules(sender, update);
+        java.util.List<KeywordsFormat> rules = matchList.createBanKeyDeleteOptionList(update);
+        return rules != null && messageHandle.processUserMessage(sender, update, rules);
     }
 
     public void mainFunc(AbsSender sender, Update update) {
@@ -406,9 +407,7 @@ public class CommonFunction {
                                 return;
                             }
                         }
-                        if (!checkModerationRules(sender, update)) {
-                            aiTextBatch.enqueue(sender, update);
-                        }
+                        checkModerationRules(sender, update);
                         clearOtherInfo.clearBotCommand(sender, update);
                         return;
                 }
@@ -416,8 +415,8 @@ public class CommonFunction {
                     if (pendingVerificationGuard.check(sender, update)) {
                         return;
                     }
-                    if (StringUtils.hasText(update.getMessage().getCaption()) && !checkModerationRules(sender, update)) {
-                        aiTextBatch.enqueue(sender, update);
+                    if (StringUtils.hasText(update.getMessage().getCaption())) {
+                        checkModerationRules(sender, update);
                     }
                     clearOtherInfo.clearAdviceInfo(sender, update);
                 }

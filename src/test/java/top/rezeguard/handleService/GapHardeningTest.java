@@ -160,7 +160,7 @@ class GapHardeningTest {
     }
 
     @Test
-    void nightAndAiPagesEscapeGroupNameAndReportSaveFailure() throws Exception {
+    void nightAndCronPagesEscapeGroupNameAndReportSaveFailure() throws Exception {
         AddRuleCacheMap addCache = new AddRuleCacheMap();
         addCache.updateUserMapping("9", "-1001", "A<B>&C", "notallow", "close", "close");
         SendContent sendContent = new SendContent();
@@ -168,7 +168,7 @@ class GapHardeningTest {
         GroupInfoWithBLOBs current = new GroupInfoWithBLOBs();
         current.setGroupid("-1001");
         current.setGroupname("A<B>&C");
-        current.setAiflag("close");
+        current.setCrontabflag("close");
         current.setReportflag("close");
         current.setClearinfoflag("close");
         current.setChannelspamflag("close");
@@ -181,7 +181,9 @@ class GapHardeningTest {
         inject(common, "sendContent", sendContent);
         inject(common, "addRuleCacheMap", addCache);
         inject(common, "groupInfoService", groups);
-        common.aiOption(sender, privateCallback(9L, 7, "aiOption"));
+        inject(common, "schedulerService", scheduler);
+        inject(common, "handleOption", handleOption);
+        common.cronOption(sender, privateCallback(9L, 7, "cronOption"));
 
         NightModeAndReport other = new NightModeAndReport();
         inject(other, "sendContent", sendContent);

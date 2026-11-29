@@ -64,7 +64,7 @@ public class CommonCallBack {
         List<String> keywordsButtons = new ArrayList<>();
         KeywordsFormat keywordsFormat = new KeywordsFormat();
         keywordsButtons.add("📝规则设置##autoReply%%⚙️群组设置##groupSetting");
-        keywordsButtons.add("🕐打开/关闭定时发送消息##cronOption%%🔮打开/关闭AI##aiOption");
+        keywordsButtons.add("🕐打开/关闭定时发送消息##cronOption");
         keywordsButtons.add("🌊防刷屏模式##antiFlood%%💎其他群组设置##otherGroupSetting");
         keywordsButtons.add("👨🏻‍💻仓库地址$$https://github.com/kurumiZafkiel12/RezeGuardBot%%👥官方群组$$https://t.me/rezeguardbot");
         keywordsButtons.add("返回##backMainMenu");
@@ -77,41 +77,6 @@ public class CommonCallBack {
         addRuleCacheMap.updateUserMapping(userId, addRuleCacheMap.getGroupIdForUser(userId), addRuleCacheMap.getGroupNameForUser(userId), addRuleCacheMap.getKeywordsFlagForUser(userId), addRuleCacheMap.getAiFlagForUser(userId), crontabFlag);
         sender.execute(sendContent.editResponseMessage(update, keywordsFormat, "html"));
 
-    }
-
-
-    public void aiOption(AbsSender sender, Update update) throws TelegramApiException {
-        String userId = update.getCallbackQuery().getFrom().getId().toString();
-        String groupId = addRuleCacheMap.getGroupIdForUser(userId);
-        GroupInfoWithBLOBs groupInfoWithBLOBs = groupInfoService.selAllByGroupId(groupId);
-        String text = "保存失败，请重试。";
-        GroupInfoWithBLOBs groupInfoWithBLOBs1 = new GroupInfoWithBLOBs();
-        if ("close".equals(groupInfoWithBLOBs.getAiflag())) {
-            groupInfoWithBLOBs1.setAiflag("open");
-            if (groupInfoService.updateSelectiveByChatId(groupInfoWithBLOBs1, groupId)) {
-                text = "✅智能AI监控已打开";
-            }
-        } else {
-            groupInfoWithBLOBs1.setAiflag("close");
-            if (groupInfoService.updateSelectiveByChatId(groupInfoWithBLOBs1, groupId)) {
-                text = "❗智能AI监控已关闭";
-            }
-        }
-        groupInfoWithBLOBs = groupInfoService.selAllByGroupId(groupId);
-        String aiFlag = "open".equals(groupInfoWithBLOBs.getAiflag()) ? "open" : "close";
-        List<String> keywordsButtons = new ArrayList<>();
-        KeywordsFormat keywordsFormat = new KeywordsFormat();
-        keywordsButtons.add("📝规则设置##autoReply%%⚙️群组设置##groupSetting");
-        keywordsButtons.add("🕐打开/关闭定时发送消息##cronOption%%🔮打开/关闭AI##aiOption");
-        keywordsButtons.add("🌊防刷屏模式##antiFlood%%💎其他群组设置##otherGroupSetting");
-        keywordsButtons.add("👨🏻‍💻仓库地址$$https://github.com/kurumiZafkiel12/RezeGuardBot%%👥官方群组$$https://t.me/rezeguardbot");
-        keywordsButtons.add("返回##backMainMenu");
-        keywordsFormat.setReplyText(top.rezeguard.utils.ManagementMenu.header("AI 审核",
-                addRuleCacheMap.getGroupNameForUser(userId), groupId)
-                + "状态：" + top.rezeguard.utils.ManagementMenu.flag(aiFlag) + "\n" + text);
-        keywordsFormat.setKeywordsButtons(keywordsButtons);
-        addRuleCacheMap.updateUserMapping(userId, groupId, addRuleCacheMap.getGroupNameForUser(userId), addRuleCacheMap.getKeywordsFlagForUser(userId), aiFlag, addRuleCacheMap.getCrontabFlagForUser(userId));
-        sender.execute(sendContent.editResponseMessage(update, keywordsFormat, "html"));
     }
 
 }
