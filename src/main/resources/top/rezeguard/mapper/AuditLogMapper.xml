@@ -26,4 +26,14 @@
     order by rid desc
     limit #{limit,jdbcType=INTEGER}
   </select>
+  <select id="latestByGroup" resultMap="BaseResultMap">
+    select rid, groupId, userId, action, messageId, createTime from auditlog
+    where groupId = #{groupId,jdbcType=VARCHAR}
+    <if test="actions != null and !actions.isEmpty()">
+      and action in
+      <foreach collection="actions" item="action" open="(" separator="," close=")">#{action}</foreach>
+    </if>
+    order by rid desc
+    limit #{limit,jdbcType=INTEGER}
+  </select>
 </mapper>

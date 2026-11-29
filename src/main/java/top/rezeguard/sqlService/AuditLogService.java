@@ -46,6 +46,10 @@ public class AuditLogService {
         }
     }
 
+    public List<AuditLog> latestByGroup(String groupId, List<String> actions) {
+        return auditLogMapper.latestByGroup(groupId, actions, 10);
+    }
+
     public List<AuditLog> selRecentByGidAndUid(String groupId, String userId, int limit) {
         return auditLogMapper.selByGidAndUid(groupId, userId, limit);
     }
