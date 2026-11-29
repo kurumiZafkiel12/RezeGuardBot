@@ -384,6 +384,12 @@ public class CommonFunction {
                             return;
                         }
                         String text = update.getMessage().getText();
+                        if (text.regionMatches(true, 0, "/testverify", 0, "/testverify".length())
+                                && ("/testverify".equalsIgnoreCase(text.trim())
+                                || ("/testverify@" + BaseInfo.getBotName()).equalsIgnoreCase(text.trim()))) {
+                            botHelper.offerVerificationPreview(sender, update);
+                            return;
+                        }
                         if (text.startsWith("/start")) {
                             String payload = startPayload(text, BaseInfo.getBotName());
                             if ("".equals(payload) || "start".equals(payload)) {
@@ -391,7 +397,9 @@ public class CommonFunction {
                                 return;
                             }
                         }
-                        aiCheckMessage.checkMessage(sender, update);
+                        if (!aiCheckMessage.checkLocalRules(sender, update)) {
+                            aiCheckMedia.enqueue(sender, update);
+                        }
                         clearOtherInfo.clearBotCommand(sender, update);
                         return;
                 }
@@ -399,7 +407,7 @@ public class CommonFunction {
                     if (pendingVerificationGuard.check(sender, update)) {
                         return;
                     }
-                    aiCheckMedia.checkMedia(sender, update);
+                    aiCheckMedia.enqueue(sender, update);
                     clearOtherInfo.clearAdviceInfo(sender, update);
                 }
             } catch (TelegramApiException e) {
@@ -459,6 +467,8 @@ public class CommonFunction {
                     String payload = startPayload(update.getMessage().getText(), BaseInfo.getBotName());
                     if (payload != null && payload.matches("_groupId-?\\d+")) {
                         botHelper.openBoundGroup(sender, update, payload.substring("_groupId".length()));
+                    } else if (payload != null && payload.matches("_previewVerify-?[0-9]{1,19}")) {
+                        botHelper.openVerificationPreview(sender, update, payload.substring("_previewVerify".length()));
                     } else if (payload != null && payload.matches("_intoGroupInfo-?\\d+and\\d+")) {
                         String[] idGroup = payload.substring("_intoGroupInfo".length()).split("and", 2);
                         String chatId = idGroup[0];

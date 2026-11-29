@@ -34,6 +34,7 @@ import top.rezeguard.entity.KeywordsFormat;
 import top.rezeguard.scheduledTasks.HandleOption;
 import top.rezeguard.sqlService.GroupInfoService;
 import top.rezeguard.utils.*;
+import top.rezeguard.utils.aiMessageCheck.AuditStatus;
 import top.rezeguard.utils.groupCaptch.AdminAllow;
 import top.rezeguard.utils.groupCaptch.CaptchaManagerCacheMap;
 import top.rezeguard.utils.ruleCacheMap.AddRuleCacheMap;
@@ -49,6 +50,12 @@ public class BotHelper {
 
     @Autowired
     private NightSetting nightSetting;
+
+    @Autowired
+    private AuditStatus auditStatus;
+
+    @Autowired
+    private HighDefenseVerification highDefenseVerification;
 
     @Autowired
     private SetFloodTime setFloodTime;
@@ -295,6 +302,7 @@ public class BotHelper {
         keywordsButtons.add("📝规则设置##autoReply%%⚙️群组设置##groupSetting");
         keywordsButtons.add("🕐打开/关闭定时发送消息##cronOption%%🔮打开/关闭AI##aiOption");
         keywordsButtons.add("🌊防刷屏模式##antiFlood%%💎其他群组设置##otherGroupSetting");
+        keywordsButtons.add("审核状态##auditStatus");
         keywordsButtons.add("返回群组列表##manageGroups:0");
         keywordsButtons.add("关闭##closeMenu");
         String groupName = HtmlUtils.htmlEscape(addRuleCacheMap.getGroupNameForUser(userId));
@@ -307,6 +315,50 @@ public class BotHelper {
             return update.getCallbackQuery().getMessage().getMessageId();
         }
         return sender.execute((SendMessage) sendContent.createResponseMessage(update, keywordsFormat, "html")).getMessageId();
+    }
+
+    private void showAuditStatus(AbsSender sender, Update update, long userId) throws TelegramApiException {
+        String groupId = addRuleCacheMap.getGroupIdForUser(Long.toString(userId));
+        GroupInfo settings = groupInfoService.selAllByGroupId(groupId);
+        String deletion;
+        try {
+            ChatMember bot = getMember(sender, groupId, BaseInfo.getBotId());
+            deletion = bot instanceof ChatMemberAdministrator
+                    && Boolean.TRUE.equals(((ChatMemberAdministrator) bot).getCanDeleteMessages())
+                    ? "已授权" : "缺少权限";
+        } catch (TelegramApiException e) {
+            deletion = "查询失败";
+        }
+        KeywordsFormat view = new KeywordsFormat();
+        view.setReplyText("审核状态\nAI 审核：" + (settings != null && "open".equals(settings.getAiflag()) ? "开启" : "关闭")
+                + "\nBot 删除消息权限：" + deletion
+                + "\n文字模型：" + BaseInfo.getOpenAIModel() + "\n图片模型：" + BaseInfo.getVisionModel()
+                + "\n\n本次运行累计（按批或按删除请求）\n" + auditStatus.describe(groupId));
+        view.setKeywordsButtons(Collections.singletonList("返回群设置##backMainMenu"));
+        sender.execute(sendContent.editResponseMessage(update, view, "def"));
+    }
+
+    public void offerVerificationPreview(AbsSender sender, Update update) throws TelegramApiException {
+        long groupId = update.getMessage().getChatId();
+        long userId = update.getMessage().getFrom().getId();
+        if (!canManage(getMember(sender, Long.toString(groupId), userId))) {
+            sender.execute(sendContent.messageText(update, "请群主或匿名管理员使用此预览。匿名管理员请切换为个人身份发送。"));
+            return;
+        }
+        KeywordsFormat view = new KeywordsFormat();
+        view.setReplyText("高防验证预览。点按钮在私聊查看示例验证码。");
+        view.setKeywordsButtons(Collections.singletonList("去私信预览$$https://t.me/" + BaseInfo.getBotName()
+                + "?start=_previewVerify" + groupId));
+        sender.execute((SendMessage) sendContent.createResponseMessage(update, view, "def"));
+    }
+
+    public void openVerificationPreview(AbsSender sender, Update update, String groupId) throws TelegramApiException {
+        long userId = update.getMessage().getFrom().getId();
+        if (!hasLiveGroupAccess(sender, groupId, userId)) {
+            sender.execute(sendContent.messageText(update, "无权预览该群验证。"));
+            return;
+        }
+        highDefenseVerification.preview(sender, userId);
     }
 
     private void exitSettingsIfActive(long userId, Integer messageId) {
@@ -468,6 +520,9 @@ public class BotHelper {
                 break;
             case "deleteBackToAutoReply":
                 setDeleteView.deleteBackToAutoReply(sender, update);
+                break;
+            case "auditStatus":
+                showAuditStatus(sender, update, userId);
                 break;
             case "backMainMenu":
                 renderGroupSettings(sender, update, Long.toString(userId));

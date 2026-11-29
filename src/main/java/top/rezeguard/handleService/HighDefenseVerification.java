@@ -234,15 +234,28 @@ public class HighDefenseVerification {
                 && Objects.equals(((ChatMemberRestricted) member).getUntilDate(), until);
     }
 
+    public void preview(AbsSender sender, long user) throws TelegramApiException {
+        ArithmeticCaptcha captcha = newCaptcha();
+        sender.execute(photo(user, captchaImage(captcha), "预览：正式验证时，请在私聊输入算术结果。预览无需作答。"));
+    }
+
     private Session ensureChallenge(long group, long user, Session session) {
         if (session.image != null && session.challengeUntil > now()) return session;
+        ArithmeticCaptcha captcha = newCaptcha();
+        String answer = captcha.text();
+        store.challenge(group, user, answer, captchaImage(captcha), now() + CHALLENGE_SECONDS);
+        return store.find(group, user);
+    }
+
+    private ArithmeticCaptcha newCaptcha() {
         ArithmeticCaptcha captcha = new ArithmeticCaptcha(160, 56);
         captcha.setLen(3);
-        String answer = captcha.text();
+        return captcha;
+    }
+
+    private byte[] captchaImage(ArithmeticCaptcha captcha) {
         String encoded = captcha.toBase64();
-        byte[] image = Base64.getDecoder().decode(encoded.substring(encoded.indexOf(',') + 1));
-        store.challenge(group, user, answer, image, now() + CHALLENGE_SECONDS);
-        return store.find(group, user);
+        return Base64.getDecoder().decode(encoded.substring(encoded.indexOf(',') + 1));
     }
 
     private ChatMember member(AbsSender sender, long group, long user) throws TelegramApiException {

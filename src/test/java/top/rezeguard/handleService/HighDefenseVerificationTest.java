@@ -40,6 +40,16 @@ class HighDefenseVerificationTest {
             store, groupInfo, mock(BotRecordService.class), scheduler);
 
     @Test
+    void previewSendsOnlyAPrivateSampleWithoutCreatingAChallenge() throws Exception {
+        service.preview(sender, USER);
+        ArgumentCaptor<SendPhoto> sample = ArgumentCaptor.forClass(SendPhoto.class);
+        verify(sender).execute(sample.capture());
+        assertEquals(Long.toString(USER), sample.getValue().getChatId());
+        assertTrue(sample.getValue().getCaption().contains("预览"));
+        verifyNoInteractions(store);
+    }
+
+    @Test
     void acceptsPlainAnswerForOnePrivateChallenge() throws Exception {
         Session session = new Session();
         session.state = "pending";

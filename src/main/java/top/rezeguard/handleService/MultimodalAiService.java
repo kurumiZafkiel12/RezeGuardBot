@@ -58,15 +58,12 @@ public class MultimodalAiService {
     /**
      * 审核一张图片,返回违规判定;调用失败时返回 valid=false(调用方按 fail-open 处理)。
      */
-    public AiVerdict analyzeImage(File imageFile, String caption, String userName) {
+    public AiVerdict analyzeImages(List<File> imageFiles, String caption, String userName) {
         AiVerdict verdict = new AiVerdict();
         try {
-            String dataUri = buildImageDataUri(imageFile);
-            if (dataUri == null) {
-                return verdict;
-            }
+            if (imageFiles.isEmpty()) return verdict;
             StringBuilder userText = new StringBuilder();
-            userText.append("你正在审核聊天群组。用户 ").append(userName).append(" 发送了一张图片");
+            userText.append("你正在审核聊天群组。用户 ").append(userName).append(" 连续发送了以下内容，请结合所有图片和文字判断");
             if (caption != null && !caption.trim().isEmpty()) {
                 userText.append("，图片附带的文字说明：").append(caption);
             }
@@ -84,12 +81,17 @@ public class MultimodalAiService {
             JSONObject textPart = new JSONObject();
             textPart.put("type", "text");
             textPart.put("text", userText.toString());
-            JSONObject imagePart = new JSONObject();
-            imagePart.put("type", "image_url");
-            imagePart.put("image_url", new JSONObject().fluentPut("url", dataUri));
             JSONArray userContent = new JSONArray();
             userContent.add(textPart);
-            userContent.add(imagePart);
+            for (File imageFile : imageFiles) {
+                String dataUri = buildImageDataUri(imageFile);
+                if (dataUri == null) continue;
+                JSONObject imagePart = new JSONObject();
+                imagePart.put("type", "image_url");
+                imagePart.put("image_url", new JSONObject().fluentPut("url", dataUri));
+                userContent.add(imagePart);
+            }
+            if (userContent.size() == 1) return verdict;
             JSONObject userMessage = new JSONObject();
             userMessage.put("role", "user");
             userMessage.put("content", userContent);
@@ -112,7 +114,7 @@ public class MultimodalAiService {
                         continue;
                     }
                     Integer spamChance = jsonObject.getInteger("spamChance");
-                    if (spamChance == null) {
+                    if (spamChance == null || spamChance < 0 || spamChance > 10) {
                         log.warn("多模态AI返回JSON缺少spamChance,跳过。返回内容: {}", jsonObject);
                         continue;
                     }
@@ -205,7 +207,7 @@ public class MultimodalAiService {
             log.error("读取图片文件失败", e);
             return null;
         }
-        if (bytes.length == 0) {
+        if (bytes.length < 4) {
             return null;
         }
         String mime;
@@ -227,29 +229,38 @@ public class MultimodalAiService {
      * 下载 Telegram 文件到临时文件(带重试),供多模态审核使用。
      */
     public File downloadFileWithOkHttp(String url) {
-        int attempt = 0;
-        while (attempt < MAX_RETRIES) {
-            OkHttpClient downloader = new OkHttpClient();
-            Request request = new Request.Builder().url(url).build();
+        final int maxBytes = 1024 * 1024;
+        OkHttpClient downloader = new OkHttpClient.Builder().callTimeout(12, java.util.concurrent.TimeUnit.SECONDS).build();
+        Request request = new Request.Builder().url(url).build();
+        for (int attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+            File tempFile = null;
+            boolean complete = false;
             try (Response response = downloader.newCall(request).execute()) {
-                if (!response.isSuccessful()) {
-                    throw new IOException("下载文件失败: " + response);
+                if (!response.isSuccessful() || response.body() == null) {
+                    log.warn("Telegram 媒体下载失败：HTTP {}，第 {} 次", response.code(), attempt);
+                    continue;
                 }
-                File tempFile = Files.createTempFile("mmcheck-", ".img").toFile();
-                if (response.body() != null) {
-                    try (FileOutputStream fos = new FileOutputStream(tempFile);
-                         InputStream is = response.body().byteStream()) {
-                        byte[] buffer = new byte[4096];
-                        int bytesRead;
-                        while ((bytesRead = is.read(buffer)) != -1) {
-                            fos.write(buffer, 0, bytesRead);
-                        }
+                if (response.body().contentLength() > maxBytes) return null;
+                tempFile = Files.createTempFile("mmcheck-", ".img").toFile();
+                try (FileOutputStream out = new FileOutputStream(tempFile);
+                     InputStream in = response.body().byteStream()) {
+                    byte[] buffer = new byte[4096];
+                    int total = 0;
+                    int size;
+                    while ((size = in.read(buffer)) != -1) {
+                        total += size;
+                        if (total > maxBytes) return null;
+                        out.write(buffer, 0, size);
                     }
                 }
+                complete = true;
                 return tempFile;
-            } catch (Exception e) {
-                attempt++;
-                log.error("下载文件失败，尝试次数：{}，原因：{}", attempt, e.getMessage(), e);
+            } catch (IOException e) {
+                log.warn("Telegram 媒体下载失败：{}，第 {} 次", e.getClass().getSimpleName(), attempt);
+            } finally {
+                if (!complete && tempFile != null && !tempFile.delete()) {
+                    log.warn("无法清理未完成的媒体下载");
+                }
             }
         }
         return null;
