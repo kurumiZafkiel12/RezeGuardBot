@@ -1,122 +1,264 @@
-# RezeGuardBot 蕾塞群管机器人(v2.0)
+<div align="center">
 
-> 💥 把垃圾消息,炸得干干净净。
+<img src="docs/assets/reze.png" width="320" alt="Reze"/>
 
-基于 Spring Boot + TelegramBots 的多功能 Telegram 群管理机器人,聚焦两大方向:**AI 审核升级** 与 **反垃圾/入群验证强化**。
+# RezeGuardBot 蕾塞群管机器人
 
-> 命名由来:蕾塞——电锯人中的原子弹恶魔;本 bot 专职炸广告、炸博彩、炸垃圾消息。
+💥 **把垃圾消息,炸得干干净净。**
 
-## 一、AI 审核升级
+`Apache-2.0` · `Java 17` · `Spring Boot 2.7` · `Telegram Bot API 6.9`
 
-### 1. 多供应商可配置(OpenAI 兼容)
-- `config.json` 核心字段:
+一个聚焦 **AI 审核** 与 **反垃圾/入群验证强化** 的多功能 Telegram 群管机器人
 
-| 字段 | 说明 | 默认值 |
+---
+
+</div>
+
+> 命名由来:蕾塞——《电锯人》中的原子弹恶魔。
+> 本 bot 和她一样:平时温和,看到广告佬、博彩图、垃圾消息时——**轰**。
+
+## 📋 目录
+
+- [✨ 功能总览](#-功能总览)
+- [🧠 AI 审核](#-ai-审核)
+- [🛡️ 反垃圾强化](#️-反垃圾强化)
+- [🧩 入群验证](#-入群验证)
+- [🏗️ 架构](#️-架构)
+- [🚀 快速开始](#-快速开始)
+- [⚙️ 配置说明](#️-配置说明)
+- [🎛️ 群内设置](#️-群内设置)
+- [❓ FAQ](#-faq)
+- [🗺️ 路线图](#️-路线图)
+- [📄 License](#-license)
+
+## ✨ 功能总览
+
+| 模块 | 功能 | 一句话说明 |
 |---|---|---|
-| `openAIApiHost` | 文本审核 API 地址(OpenAI 兼容,客户端自动追加 `v1/chat/completions`) | `https://api.deepseek.com/` |
-| `openAIModel` | 文本审核模型(原版已有) | `deepseek-v4-flash` |
-| `openAIApiKey` | key 数组,多 key 自动轮换(原版已有) | — |
-| `aiMaxInputLen` | 送审文本最大长度 | `500`(原版硬编码 200) |
-| `aiPromptFile` | 外置审核规则提示词文件路径(可选)。文件只放"规则"部分,JSON 输出契约由程序固定拼接,不怕改坏 | 内置 |
-| `visionApiUrl` | **图片审核完整端点 URL**(OpenAI 兼容 chat/completions,支持 GLM /v4 这类非 v1 路径) | `https://open.bigmodel.cn/api/paas/v4/chat/completions` |
-| `visionApiKey` | 视觉模型 key 数组(留空则复用 `openAIApiKey`) | — |
-| `visionModel` | 视觉模型 | `glm-4v-flash`(免费) |
+| AI 审核 | 文字审核 | 任意 OpenAI 兼容大模型判定违规,删消息+匿名 spoiler 公示原因 |
+| AI 审核 | 图片审核 | 多模态模型直接"看图",色情/博彩截图/二维码/引流图全拦,支持 GIF |
+| AI 审核 | 信任机制 | 新用户进"考察期",累计 5 次正常判定后免检,违规 5 次永禁 |
+| AI 审核 | 申诉闭环 | 处罚通知自带申诉按钮,管理员裁决后解禁并清零计数 |
+| 反垃圾 | 刷屏阶梯禁言 | 警告 → 禁言 10 分钟 → 1 小时 → 永久,逐级升级 |
+| 反垃圾 | Anti-Raid | 短时集中进群自动切换审批制邀请链接,管理员一键解除 |
+| 反垃圾 | 跨群联动封禁 | 一个群永禁,所有开启联动的群入群即拦 |
+| 反垃圾 | CAS 公库检查 | 接入公共广告号黑名单,广告小号进群即封 |
+| 入群验证 | emoji 点击验证 | 3×3 表情键盘点一点,防脚本绕过 |
+| 入群验证 | 渐进式策略 | 入群不禁言,验证前发言才处罚,减少误伤 |
+| 基础 | 关键字规则 | 正则删除/回复/定时消息/夜间禁媒体/词云统计 |
+| 基础 | 处罚审计 | 全部处罚动作落库,30 天自动清理 |
 
-- 环境变量同名大写可覆盖(`OPENAI_API_HOST`/`VISION_MODEL` 等)。
-- `thinking` 字段仅对 DeepSeek 发送,GLM/Ollama 不会再收到未知字段。
+## 🧠 AI 审核
 
-### 2. 多模态图片审核(替代 Google Vision)
-- 媒体消息(照片/文件/贴纸/视频/圆视频/**GIF 动图**)的缩略图直接发给视觉模型判定,**不再需要 GCP 绑卡**。
-- caption 一并送审;输出与文本链同一契约 `{spamChance, spamReason}`,处罚逻辑(删消息+spoiler 原因+计数)完全一致。
-- 模型调用失败按 fail-open 处理(放行 + 日志),限流器控制并发。
-- `google-cloud-vision` 依赖与 `googleServiceAccount` 配置已不再被使用,可留空。
+### 文字审核
 
-### 3. 审核闭环补齐
-- **管理员豁免**:管理员发言不再触发 AI 审核(关键词规则仍然生效)。
-- **限流**:全局并发 4 路 + 每用户 1 秒冷却,群多时不会打爆模型供应商。
-- **审计日志**:`auditlog` 表记录所有处罚动作(AI 删消息/违规上限/刷屏处罚/申诉),保留 30 天每日自动清理。
-- **申诉按钮**:AI 处罚通知自带 `🛡️申请人工申诉` 按钮 → 群内生成管理员裁决消息 → 管理员点同意即解禁**并清零违规计数**(修复了原版申诉解禁后计数不清零的 bug)。
+每条群消息(管理员豁免)先过本地正则关键字规则,未命中再送大模型判定。
+模型返回 `{spamChance: 0-10, spamReason: "..."}` JSON,`≥6` 判违规。
 
-## 二、反垃圾强化
+- **多供应商**:默认 DeepSeek,也可接 GLM / Ollama / SiliconFlow 等任何 OpenAI 兼容端点,改配置即换
+- **提示词可外置**:`aiPromptFile` 指向自定义规则文件,JSON 输出契约由程序固定拼接,改提示词不怕改坏
+- **限流保护**:全局并发上限 + 每用户冷却,群多消息多也不会打爆供应商
+- **信任机制**:用户累计 5 次"正常"判定进入信任名单(不再调用 AI),违规累计 5 次直接永久禁言——成本与骚扰双向可控
 
-### 1. 刷屏阶梯禁言()
-- 原"只删消息"升级为按 `botrecord.floodCount` 递增:
-  - 第 1 次:删消息 + 警告
-  - 第 2 次:删消息 + 禁言 10 分钟
-  - 第 3 次:删消息 + 禁言 1 小时
-  - 第 4 次起:删消息 + 永久禁言
-- 通知会显示"累计第 N 次触发,本次处罚:xxx"。
+### 图片审核
 
-### 2. Anti-Raid 防轰炸
-- 开关:`群设置 → 🛡️深度防护设置 → 🚨Anti-Raid`,参数默认 `60,5`(秒,人数)。
-- 触发后:自动创建**审批制邀请链接**、告警提示管理员、30 分钟内新成员直接限制发言等待审批;管理员点 `🔓解除Anti-Raid` 一键恢复。
+- 媒体消息(照片/文件/贴纸/视频/圆视频/**GIF 动图**)的缩略图直接发给视觉模型(如免费的 `glm-4v-flash`),**无需 Google Cloud Vision、无需绑卡**
+- caption 文字一并送审;博彩截图里的"上分 contact"文字也能被读出来
+- 模型返回与文字链同一套 JSON 契约,处罚逻辑(删消息 + spoiler 公示 + 计数)完全一致
+- 视觉模型故障时按 fail-open 处理:放行 + 记日志,绝不误伤
 
-### 3. 跨群联动封禁 + CAS 公库
-- 开关:`🛡️深度防护设置 → 🔗跨群联动封禁`。
-- 开启后:本群 AI 违规≥5 永禁 / 刷屏阶梯永禁 会写入 `globalban` 表;其他开启此开关的群在**入群时前置检查**,命中自动封禁。
-- `🧨CAS公库检查`:入群时查询 [api.cas.chat](https://cas.chat) 公共广告号黑名单(带内存缓存),命中自动封禁。
+## 🛡️ 反垃圾强化
 
-## 三、入群验证强化
+### 刷屏阶梯禁言
 
-### 1. emoji 点击验证(新模式,渐进式)
-- 验证模式新增 `emoji`:私聊发 3×3 表情键盘,点击唯一正确表情即通过;点错两次或超时才禁言。
-- **渐进式策略**:入群**不再立即禁言**;验证前发言会被删消息并升级禁言。计算型/关注频道型保持原有立即禁言逻辑。
-- 按钮回调只携带"会话+位置索引",不携带答案,无法抓包绕过。
+同一用户在设定时间窗(默认 3 秒 5 条,群可调)内超量发言,按 `floodCount` 逐级处罚:
 
-### 2. 技术债修复
-- `CaptchaManager` 原 O(n) 全表遍历反查改为 O(1) 二级索引。
-- 多群并发验证以最新会话为准,不再互相随机覆盖。
+| 第 N 次触发 | 处罚 |
+|---|---|
+| 1 | 删除窗口内全部消息 + 警告 |
+| 2 | 删除 + 禁言 **10 分钟** |
+| 3 | 删除 + 禁言 **1 小时** |
+| 4 及以上 | 删除 + **永久禁言** |
 
-## 四、部署
+计数持久化在数据库,重启不清零;管理员不受影响。
 
-### 全新部署
-1. 导入 `config/bot.sql`(已包含全部新表/新列)
-2. `config.json` 参考上表补齐 AI 字段(视觉模型推荐免费的 `glm-4v-flash`,到 [智谱开放平台](https://open.bigmodel.cn) 领 key)
-3. `docker-compose up -d`
+### Anti-Raid 防轰炸
+
+开关打开后,若出现「默认 60 秒内 5 人」短时集中进群:
+
+1. 自动生成**审批制邀请链接**(新成员需管理员批准才能加入)
+2. 群内告警,未来 30 分钟内新进群成员一律自动限制发言
+3. 管理员点击「🔓解除Anti-Raid」一键恢复正常
+
+### 跨群联动封禁 + CAS 公库
+
+- **联动封禁**:开启后,本群产生的永久禁言(AI 违规满 5 次、阶梯禁言到顶)写入全库;其他开启联动的群在**入群事件前置检查**中命中即自动封禁并公示来源
+- **CAS 公库**:入群时查询 [api.cas.chat](https://cas.chat) 公共反垃圾名单(带内存缓存),命中自动封禁——广告号惯犯在进群前就有案底
+
+## 🧩 入群验证
+
+三种验证模式,群管理员随选随切:
+
+| 模式 | 形式 | 策略 |
+|---|---|---|
+| `compute` | 算术图片验证码,私聊回复答案 | 入群即禁言,答对/超时前不解 |
+| `joinChannel` | 关注关联频道后点"完成验证" | 同上 |
+| `emoji`(推荐) | 3×3 表情键盘,点击唯一正确表情 | **渐进式**:入群不禁言;验证前发言会被删除并升级禁言,两次点错或超时才永禁 |
+
+emoji 模式的按钮回调只携带"会话 + 位置索引",不携带答案,抓包也绕不过;同一用户在多个群同时验证互不干扰。
+
+## 🏗️ 架构
+
+| 层 | 技术 |
+|---|---|
+| 语言/框架 | Java 17 · Spring Boot 2.7.12 |
+| Bot 库 | telegrambots 6.9.7.1(longPolling / webhook 双模式) |
+| ORM | MyBatis + MySQL 8 |
+| 缓存 | Ehcache(群配置/管理员/用户记录)+ Redis |
+| 调度 | Quartz(定时消息/夜间模式)+ Spring TaskScheduler(延时删除/超时链) |
+| AI | 任意 OpenAI 兼容端点(文本)+ OpenAI 兼容视觉模型(图片) |
+
+```
+Telegram Update
+   │
+   ├─ 群消息链 ─► 联系人/Bot消息/外群引用拦截 ─► 防flood ─► 渐进验证拦截
+   │                                               ├─► 文字: 关键字规则 → AI 文本审核
+   │                                               └─► 媒体: 多模态图片审核
+   ├─ 事件链  ─► Anti-Raid 统计 ─► 联动封禁/CAS 检查 ─► 入群验证(三种模式)
+   └─ 统计链  ─► 词云记录
+处罚动作 ─► 删除/禁言/封禁 ─► auditlog 审计 ─► 申诉回调裁决
+```
+
+数据表:`groupinfo`(群级配置)· `botrecord`(用户信用:violation/normal/flood 计数)· `globalban`(联动封禁)· `auditlog`(审计日志)
+
+## 🚀 快速开始
+
+### 前置要求
+
+- 一个 Telegram Bot:@BotFather 创建,记下 `token`,**关闭 Privacy Mode**
+- MySQL 8 与 Redis 6.7+(或直接用 Docker Compose)
+- 大模型 key:DeepSeek(文字审核)+ 智谱/其他视觉模型(图片审核,`glm-4v-flash` 有免费档)
+- 服务器需能直连 `api.telegram.org`
+
+### Docker 部署(推荐)
+
+```bash
+# 1. 下载部署套件(config.json / bot.sql / docker-compose.yml)
+bash <(curl -fsSL https://raw.githubusercontent.com/kurumiZafkiel12/RezeGuardBot/dev/start.sh)
+
+# 2. 编辑 /home/rezeguardbotconf/config.json,填入 token 与模型 key(见下文配置说明)
+
+# 3. 导入数据库(首次)
+mysql -uroot -p < /home/rezeguardbotconf/bot.sql
+
+# 4. 启动
+cd /home/rezeguardbotconf && docker compose up -d
+
+# 日常运维
+docker compose logs -f          # 看日志
+docker compose restart          # 重启
+```
+
+### 手动部署(Jar)
+
+```bash
+mvn clean package -DskipTests
+java -jar target/reze-guard-bot-2.0.0.jar \
+  --spring.datasource.url="jdbc:mysql://127.0.0.1:3306/bot?useSSL=false&serverTimezone=GMT&allowPublicKeyRetrieval=true" \
+  --spring.datasource.username=root --spring.datasource.password=你的密码 \
+  --spring.redis.host=127.0.0.1
+```
+
+> ⚠️ `config.json` 必须放在**启动命令的工作目录**下。
 
 ### 存量升级
-执行 `config/migration_v2.0.sql`(幂等,可重复执行),再替换 jar/镜像。
 
-### 本机开发(Windows 便携版方案,本项目实际使用)
-```
-.tools/jdk-17.0.21.1+2/bin/java    # JDK 17
-.tools/apache-maven-3.9.9/bin/mvn  # Maven
-.tools/mysql-8.0.37-winx64         # MySQL(免安装)
-.tools/Redis-x64-5.0.14.1          # Redis(免安装)
-```
-初始化 MySQL:
-```
-.tools/mysql-8.0.37-winx64/bin/mysqld --initialize-insecure --datadir=... --console
-.tools/mysql-8.0.37-winx64/bin/mysqld --datadir=...
-mysql -uroot -e "CREATE DATABASE bot; USE bot; SOURCE config/bot.sql;"
-```
-启动 bot(需能直连 api.telegram.org,不通则加 `-Dhttps.proxyHost=... -Dhttps.proxyPort=...`):
-```
-mvn package -DskipTests
-java -jar target/reze-guard-bot-*.jar   # config.json 放运行目录
-```
+已部署旧版的数据库执行幂等迁移脚本:`mysql -uroot -p bot < config/migration_v2.0.sql`
 
-## 五、配置文件完整示例(新增部分)
-```json
-{
-  "botConfig": { "mode": "longPolling", "name": "your_bot", "token": "123:ABC", "path": "" },
-  "groupLimit": { "status": "close", "whiteList": ["", ""] },
-  "openAIApiKey": ["sk-xxx"],
-  "openAIModel": "deepseek-chat",
-  "openAIApiHost": "https://api.deepseek.com/",
-  "aiMaxInputLen": 500,
-  "aiPromptFile": "",
-  "visionApiUrl": "https://open.bigmodel.cn/api/paas/v4/chat/completions",
-  "visionApiKey": ["your-zhipu-key"],
-  "visionModel": "glm-4v-flash",
-  "api-server": "",
-  "googleServiceAccount": { }
-}
+## ⚙️ 配置说明
+
+`config.json` 核心字段:
+
+| 字段 | 必填 | 默认值 | 说明 |
+|---|---|---|---|
+| `botConfig.token` | ✅ | — | BotFather 下发的 bot token |
+| `botConfig.mode` | ❌ | `longPolling` | `longPolling` 或 `webhook` |
+| `botConfig.name` | ✅ | — | bot 用户名(不带 @) |
+| `openAIApiKey` | ✅ | — | 文字审核 key **数组**,多 key 自动轮换 |
+| `openAIModel` | ❌ | `deepseek-v4-flash` | 文字审核模型 |
+| `openAIApiHost` | ❌ | `https://api.deepseek.com/` | OpenAI 兼容端点(自动追加 `v1/chat/completions`) |
+| `aiMaxInputLen` | ❌ | `500` | 送审文本最大长度 |
+| `aiPromptFile` | ❌ | 内置 | 外置审核规则文件路径,只写"规则"部分 |
+| `visionApiUrl` | ❌ | 智谱 `/v4/chat/completions` | 图片审核**完整端点 URL**(兼容非 v1 路径的供应商) |
+| `visionApiKey` | ❌ | 复用 `openAIApiKey` | 视觉模型 key 数组 |
+| `visionModel` | ❌ | `glm-4v-flash` | 视觉模型(智谱免费档) |
+
+同名大写环境变量可覆盖配置(`OPENAI_API_HOST` / `VISION_MODEL` / `AI_MAX_INPUT_LEN` / `AI_PROMPT_FILE`)。
+`googleServiceAccount` 字段已不再使用,可留空。
+
+## 🎛️ 群内设置
+
+把 bot 拉进群并设为管理员,私聊发送 `/start _群ID`(或群里发消息点跳转按钮)进入设置菜单:
+
+```
+📝规则设置 ── 关键字删除/回复规则(正则)、定时消息(crontab)
+⚙️群组设置 ── 进群验证(三种模式) / 欢迎词 / 昵称违规检测 / 🛡️深度防护
+🕐定时发送 ── cron 定时开关
+🔮AI 开关  ── aiflag 总开关
+🌊防刷屏   ── 开关 + 时间窗/条数调节
+💎其他设置 ── 夜间模式 / @管理员举报 / 频道马甲拦截 / 消息清理
 ```
 
-## 六、后续 TODO(P2)
-- 验证状态落库,bot 重启后恢复验证中的会话
-- 群级 AI 阈值(当前 spamChance>=6 全局硬编码)
-- 关键字规则匹配支持繁简中文自动互转
-- 语音消息转写审核(多模态模型可直接听)
-- Web 管理面板(审计日志可视化)
+**🛡️深度防护设置**(二开核心):`🚨Anti-Raid防轰炸` · `🔗跨群联动封禁` · `🧨CAS公库检查` 三个独立开关。
+
+管理命令:`/setbot` 绑定群设置 · `/ban` `/dban` `/unban` 封禁管理 · `/mute` `/unmute` 禁言管理 · `/rank` 每日词云 · 群内 `@admin` 一键召唤管理员。
+
+## ❓ FAQ
+
+<details>
+<summary><b>AI 审核要花多少钱?</b></summary>
+
+文字审核走 DeepSeek,百万 token 按元级计价;信任机制让每个新用户最多触发约 5 次调用,之后免检——500 人的群一天成本通常不到几分钱。图片审核可用智谱 `glm-4v-flash` 免费档,成本为零。
+</details>
+
+<details>
+<summary><b>误判了怎么办?</b></summary>
+
+每条 AI 处罚通知都带「🛡️申请人工申诉」按钮,点击后群内生成裁决消息,管理员点「同意」即解禁**并清零违规计数**(不清理会继续被永久禁言闸门拦截)。
+</details>
+
+<details>
+<summary><b>还需要申请 Google Cloud Vision 吗?</b></summary>
+
+不需要。图片审核已改为多模态模型直接读图,`visionApiUrl` 可指向任何 OpenAI 兼容视觉服务;旧的 `googleServiceAccount` 配置可以删掉。
+</details>
+
+<details>
+<summary><b>管理员会被 AI 误伤吗?</b></summary>
+
+不会。管理员发言豁免 AI 审核(关键词规则仍然生效);防刷屏、夜间禁媒体等同样对管理员豁免。
+</details>
+
+<details>
+<summary><b>emoji 验证为什么入群不禁言?</b></summary>
+
+渐进式策略:先假设来的是正常人,给台阶;一旦未验证就发言,立即删消息 + 升级禁言。把"拦错人"的代价从"所有人"降到"行为可疑的人"。
+</details>
+
+<details>
+<summary><b>CAS 公库是什么?会不会误封?</b></summary>
+
+[api.cas.chat](https://cas.chat) 是跨 bot 共享的滥用人黑名单,只查不改;担心误伤可以只开联动封禁、不开 CAS。
+</details>
+
+## 🗺️ 路线图
+
+- [ ] 语音消息转写审核(多模态模型直接听)
+- [ ] Web 管理面板(审计日志可视化 / 举报审核)
+- [ ] 关键字规则繁简中文自动互转匹配
+- [ ] 验证状态落库,bot 重启后恢复验证中的会话
+- [ ] 群级 AI 阈值与处罚策略自定义
+
+## 📄 License
+
+[Apache-2.0](LICENSE)
