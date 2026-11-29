@@ -252,6 +252,17 @@ public class CommonFunction {
         return user != null && Boolean.TRUE.equals(user.getIsBot());
     }
 
+    static String startPayload(String text, String botName) {
+        if (text == null) {
+            return null;
+        }
+        String[] parts = text.trim().split("\\s+", 2);
+        if (!"/start".equals(parts[0]) && !("/start@" + botName).equalsIgnoreCase(parts[0])) {
+            return null;
+        }
+        return parts.length == 2 ? parts[1] : "";
+    }
+
     public void mainFunc(AbsSender sender, Update update) {
         threadPoolTaskExecutor.execute(() -> {
             try {
@@ -315,6 +326,15 @@ public class CommonFunction {
                         if (pendingVerificationGuard.check(sender, update)) {
                             return;
                         }
+                        String text = update.getMessage().getText();
+                        if (text.startsWith("/start")) {
+                            String payload = startPayload(text, BaseInfo.getBotName());
+                            if ("".equals(payload) || "start".equals(payload)) {
+                                sender.execute(sendContent.messageText(update,
+                                        "群主可先把我设为管理员，再发送 /setbot 打开群设置。"));
+                                return;
+                            }
+                        }
                         aiCheckMessage.checkMessage(sender, update);
                         clearOtherInfo.clearBotCommand(sender, update);
                         return;
@@ -351,19 +371,24 @@ public class CommonFunction {
 
                 if (update.hasMessage() && update.getMessage().getText() != null && update.getMessage().getChat().isUserChat()) {
 
-                    if (update.getMessage().getText().contains("start _groupId")) {
-                        GroupInfoWithBLOBs groupInfoWithBLOBs = groupInfoService.selAllByGroupId(update.getMessage().getText().split("_")[1].substring(7));
-                        if (groupInfoWithBLOBs.getOwnerandanonymousadmins().contains(update.getMessage().getFrom().getId().toString())) {
+                    String payload = startPayload(update.getMessage().getText(), BaseInfo.getBotName());
+                    if (payload != null && payload.matches("_groupId-?\\d+")) {
+                        GroupInfoWithBLOBs groupInfoWithBLOBs = groupInfoService.selAllByGroupId(payload.substring("_groupId".length()));
+                        String authorizedUsers = groupInfoWithBLOBs == null ? null : groupInfoWithBLOBs.getOwnerandanonymousadmins();
+                        if (authorizedUsers != null && java.util.Arrays.asList(authorizedUsers.split("\\|"))
+                                .contains(update.getMessage().getFrom().getId().toString())) {
                             addRuleCacheMap.updateUserMapping(update.getMessage().getFrom().getId().toString(), groupInfoWithBLOBs.getGroupid(), groupInfoWithBLOBs.getGroupname(), groupInfoWithBLOBs.getKeywordsflag(), groupInfoWithBLOBs.getAiflag(), groupInfoWithBLOBs.getCrontabflag());
                             deleteRuleCacheMap.updateUserMapping(update.getMessage().getFrom().getId().toString(), groupInfoWithBLOBs.getGroupid(), groupInfoWithBLOBs.getGroupname(), groupInfoWithBLOBs.getDeletekeywordflag());
                             botHelper.sendInlineKeyboard(sender, update);
+                        } else {
+                            sender.execute(sendContent.messageText(update, "该群设置无法打开。请让群主在群里发送 /setbot 获取入口。"));
                         }
-                    } else if (update.getMessage().getText().contains("start _intoGroupInfo")) {
-                        String[] idGroup = update.getMessage().getText().split("_")[1].substring(13).split("and");
+                    } else if (payload != null && payload.matches("_intoGroupInfo-?\\d+and\\d+")) {
+                        String[] idGroup = payload.substring("_intoGroupInfo".length()).split("and", 2);
                         String chatId = idGroup[0];
                         String userId = idGroup[1];
                         GroupInfoWithBLOBs groupInfoWithBLOBs = groupInfoService.selAllByGroupId(chatId);
-                        if (update.getMessage().getFrom().getId().toString().equals(userId) && "open".equals(groupInfoWithBLOBs.getIntogroupcheckflag())) {
+                        if (update.getMessage().getFrom().getId().toString().equals(userId) && groupInfoWithBLOBs != null && "open".equals(groupInfoWithBLOBs.getIntogroupcheckflag())) {
                             if ("compute".equals(groupInfoWithBLOBs.getCaptchamode())) {
                                 captchaGenerator.sendCaptcha(sender, update, chatId);
                             } else if ("joinChannel".equals(groupInfoWithBLOBs.getCaptchamode())) {
@@ -374,15 +399,26 @@ public class CommonFunction {
                         } else {
                             sender.execute(sendContent.messageText(update, "❌这不是你的验证"));
                         }
-                    } else if ("/start".equals(update.getMessage().getText())) {
+                    } else if ("".equals(payload)) {
                         String url = String.format("https://t.me/%s?startgroup=start", BaseInfo.getBotName());
                         List<String> keywordsButtons = new ArrayList<>();
                         KeywordsFormat keywordsFormat = new KeywordsFormat();
-                        keywordsButtons.add("➕将Bot加入群组$$" + url);
+                        String instructions;
+                        if (BaseInfo.canJoinGroups()) {
+                            keywordsButtons.add("➕将 Bot 加入群组$$" + url);
+                            instructions = "添加后，请群主把机器人设为管理员，再在群里发送 /setbot。";
+                        } else {
+                            instructions = "当前机器人无法加入群组。请让机器人所有者在 @BotFather 开启加入群组权限。";
+                        }
                         keywordsButtons.add("❌关闭菜单##close");
-                        keywordsFormat.setReplyText("<b>GitHub地址：</b><b><a href='https://github.com/kurumiZafkiel12/RezeGuardBot'>点击查看</a></b>\n<b>官方群组：</b><b><a href='https://t.me/rezeguardbot'>点击加入</a></b>\n");
+                        keywordsFormat.setReplyText("<b>蕾塞群管机器人</b>\n" + instructions + "\n"
+                                + "<a href='https://github.com/kurumiZafkiel12/RezeGuardBot'>查看项目</a>");
                         keywordsFormat.setKeywordsButtons(keywordsButtons);
-                        sender.execute((SendMessage) sendContent.createResponseMessage(update, keywordsFormat, "html"));
+                        SendMessage menu = (SendMessage) sendContent.createResponseMessage(update, keywordsFormat, "html");
+                        menu.setDisableWebPagePreview(true);
+                        sender.execute(menu);
+                    } else if (payload != null) {
+                        sender.execute(sendContent.messageText(update, "这个链接无法打开。发送 /start 返回主菜单。"));
                     } else {
                         String userId = update.getMessage().getFrom().getId().toString();
                         if ("allow".equals(addRuleCacheMap.getKeywordsFlagForUser(userId))) {

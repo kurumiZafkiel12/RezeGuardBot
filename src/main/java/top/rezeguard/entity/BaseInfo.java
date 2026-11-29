@@ -4,6 +4,7 @@ import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 import com.alibaba.fastjson2.JSONReader;
+import org.telegram.telegrambots.meta.api.objects.User;
 
 import java.io.BufferedReader;
 import java.io.FileInputStream;
@@ -156,8 +157,20 @@ public class BaseInfo {
         return getConfigValue("botConfig", "mode");
     }
 
+    private static volatile User telegramBot;
+
+    public static void setTelegramBotIdentity(User bot) {
+        telegramBot = bot;
+    }
+
     public static String getBotName() {
-        return getConfigValue("botConfig", "name");
+        User bot = telegramBot;
+        return bot != null && bot.getUserName() != null ? bot.getUserName() : getConfigValue("botConfig", "name");
+    }
+
+    public static boolean canJoinGroups() {
+        User bot = telegramBot;
+        return bot == null || !Boolean.FALSE.equals(bot.getCanJoinGroups());
     }
 
     public static String getBotToken() {

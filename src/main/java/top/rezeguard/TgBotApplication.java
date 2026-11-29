@@ -9,6 +9,7 @@ import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.cache.annotation.EnableCaching;
 import org.telegram.telegrambots.meta.TelegramBotsApi;
+import org.telegram.telegrambots.meta.api.methods.GetMe;
 import org.telegram.telegrambots.meta.api.methods.updates.SetWebhook;
 import org.telegram.telegrambots.updatesreceivers.DefaultBotSession;
 import top.rezeguard.bot.TgLongPollingBot;
@@ -48,14 +49,16 @@ public class TgBotApplication implements CommandLineRunner {
     @Override
     public void run(String... args) throws Exception {
         if ("longPolling".equals(BaseInfo.getBotMode())) {
-            tgLongPollingBot.setBotName(BaseInfo.getBotName());
             tgLongPollingBot.setBotToken(BaseInfo.getBotToken());
+            BaseInfo.setTelegramBotIdentity(tgLongPollingBot.execute(new GetMe()));
+            tgLongPollingBot.setBotName(BaseInfo.getBotName());
             tgLongPollingBot.setGroupCommands();
             TelegramBotsApi botsApi = new TelegramBotsApi(DefaultBotSession.class);
             botsApi.registerBot(tgLongPollingBot);
             log.info("longPolling模式已启动");
         } else if ("webhook".equals(BaseInfo.getBotMode())) {
             tgWebhookBot.setBotToken(BaseInfo.getBotToken());
+            BaseInfo.setTelegramBotIdentity(tgWebhookBot.execute(new GetMe()));
             tgWebhookBot.setGroupCommands();
             SetWebhook setWebhook = SetWebhook.builder().allowedUpdates(allowed_Update).url(BaseInfo.getBotPath()).build();
             TelegramBotsApi telegramBotsApi = new TelegramBotsApi(DefaultBotSession.class);

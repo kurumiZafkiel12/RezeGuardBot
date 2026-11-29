@@ -3,6 +3,7 @@ package top.rezeguard.handleService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
+import org.springframework.web.util.HtmlUtils;
 import org.telegram.telegrambots.meta.api.methods.AnswerCallbackQuery;
 import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
 import org.telegram.telegrambots.meta.api.objects.CallbackQuery;
@@ -114,9 +115,9 @@ public class BotHelper {
         List<String> keywordsButtons = new ArrayList<>();
         keywordsButtons.add("🤖Bot设置$$" + url);
         KeywordsFormat keywordsFormat = new KeywordsFormat();
-        keywordsFormat.setReplyText("点击跳转至群组设置：");
+        keywordsFormat.setReplyText("点击下方按钮，在私聊中打开群设置。此入口将在 60 秒后删除。");
         keywordsFormat.setKeywordsButtons(keywordsButtons);
-        timerDelete.sendTimedMessage(sender, (SendMessage) sendContent.createResponseMessage(update, keywordsFormat, "def"), 10);
+        timerDelete.sendTimedMessage(sender, (SendMessage) sendContent.createResponseMessage(update, keywordsFormat, "def"), 60);
     }
 
 
@@ -128,9 +129,12 @@ public class BotHelper {
         keywordsButtons.add("📝规则设置##autoReply%%⚙️群组设置##groupSetting");
         keywordsButtons.add("🕐打开/关闭定时发送消息##cronOption%%🔮打开/关闭AI##aiOption");
         keywordsButtons.add("🌊防刷屏模式##antiFlood%%💎其他群组设置##otherGroupSetting");
-        keywordsButtons.add("👨🏻‍💻仓库地址$$https://github.com/kurumiZafkiel12/RezeGuardBot%%👥官方群组$$https://t.me/rezeguardbot");
+        keywordsButtons.add("查看项目$$https://github.com/kurumiZafkiel12/RezeGuardBot");
         keywordsButtons.add("❌关闭菜单##closeMenu");
-        keywordsFormat.setReplyText("当前群组：<b>" + addRuleCacheMap.getGroupNameForUser(userId) + "</b>\n当前群组ID：<b>" + addRuleCacheMap.getGroupIdForUser(userId) + "</b>\n当前可输入状态：<b>" + addRuleCacheMap.getKeywordsFlagForUser(userId) + "</b>\n当前定时发送消息状态：<b>" + addRuleCacheMap.getCrontabFlagForUser(userId) + "</b>\n当前AI状态：<b>" + addRuleCacheMap.getAiFlagForUser(userId) + "</b>\n⚡️请选择一个操作!⚡️");
+        String groupName = HtmlUtils.htmlEscape(addRuleCacheMap.getGroupNameForUser(userId));
+        keywordsFormat.setReplyText("正在设置 <b>" + groupName + "</b>\n"
+                + "定时消息：" + ("open".equals(addRuleCacheMap.getCrontabFlagForUser(userId)) ? "已开启" : "已关闭") + "\n"
+                + "AI 审核：" + ("open".equals(addRuleCacheMap.getAiFlagForUser(userId)) ? "已开启" : "已关闭"));
         keywordsFormat.setKeywordsButtons(keywordsButtons);
         sender.execute((SendMessage) sendContent.createResponseMessage(update, keywordsFormat, "html"));
     }
@@ -142,119 +146,139 @@ public class BotHelper {
 
         AnswerCallbackQuery answer = new AnswerCallbackQuery();
         answer.setCallbackQueryId(callbackQuery.getId());
+        if ("close".equals(callbackData) || "closeMenu".equals(callbackData)) {
+            boolean exitSettings = "closeMenu".equals(callbackData);
+            boolean closed = timerDelete.closePrivateMenu(sender, update, exitSettings);
+            String confirmation = exitSettings ? "已退出群设置" : "菜单已关闭";
+            answer.setText(closed ? confirmation : "这条菜单暂时无法关闭");
+            sender.execute(answer);
+            return;
+        }
+        if ("answerReplyhandle".equals(callbackData)) {
+            followChannelVerificationl.answerReplyhandle(sender, update);
+            return;
+        }
+
+        if (callbackQuery.getMessage() != null
+                && callbackQuery.getFrom().getId().equals(callbackQuery.getMessage().getChatId())
+                && !callbackData.startsWith("emojiCaptcha_")
+                && addRuleCacheMap.getGroupIdForUser(callbackQuery.getFrom().getId().toString()) == null) {
+            answer.setText("群设置已过期，请在群里重新发送 /setbot");
+            sender.execute(answer);
+            return;
+        }
+
+        boolean settingsAction = true;
         switch (callbackData) {
             case "changeGroupCheckFlag":
                 setGroupSettingView.changeGroupCheckFlag(sender, update);
-                return;
+                break;
             case "changeToJoinChannel":
                 setGroupSettingView.changeToJoinChannel(sender, update);
-                return;
+                break;
             case "changeToEmoji":
                 setGroupSettingView.changeToEmoji(sender, update);
-                return;
+                break;
             case "changeToCompute":
                 setGroupSettingView.changeToCompute(sender, update);
-                return;
-            case "answerReplyhandle":
-                followChannelVerificationl.answerReplyhandle(sender, update);
-                return;
+                break;
             case "openCanSendMediaFlag":
                 nightSetting.openCanSendMediaFlag(sender, update);
-                return;
+                break;
             case "closeCanSendMediaFlag":
                 nightSetting.closeCanSendMediaFlag(sender, update);
-                return;
+                break;
             case "nightSetting":
                 nightSetting.hadleCallBack(sender, update);
-                return;
+                break;
             case "spamChannelBot":
                 nightModeAndReport.spamChannelBot(sender, update);
-                return;
+                break;
             case "setFloodTime":
                 setFloodTime.haddle(sender, update, false);
-                return;
+                break;
             case "setFloodInfoCount":
                 setFloodInfoCount.haddle(sender, update, false);
-                return;
+                break;
             case "closeAntiFloodFlag":
                 antiFlood.closeAntiFloodFlag(sender, update);
-                return;
+                break;
             case "openAntiFloodFlag":
                 antiFlood.openAntiFloodFlag(sender, update);
-                return;
+                break;
             case "antiFlood":
                 antiFlood.hadleCallBack(sender, update);
-                return;
+                break;
             case "changeIntoGroupUserNameCheckStatus":
                 setGroupSettingView.changeIntoGroupUserNameCheckStatus(sender, update);
-                return;
+                break;
             case "enhancedProtection":
                 setGroupSettingView.enhancedProtection(sender, update);
-                return;
+                break;
             case "changeAntiRaidFlag":
                 setGroupSettingView.changeAntiRaidFlag(sender, update);
-                return;
+                break;
             case "changeGlobalBanFlag":
                 setGroupSettingView.changeGlobalBanFlag(sender, update);
-                return;
+                break;
             case "changeCasCheckFlag":
                 setGroupSettingView.changeCasCheckFlag(sender, update);
-                return;
+                break;
             case "changeGroupWelcomeStatus":
                 setGroupSettingView.changeGroupWelcomeStatus(sender, update);
-                return;
+                break;
             case "autoReply":
                 setAutoReplyMenu.hadleCallBack(sender, update);
-                return;
+                break;
             case "groupSetting":
                 setGroupSettingView.hadleCallBack(sender, update);
-                return;
+                break;
             case "changeGroupCheckStatus":
                 setGroupSettingView.changeGroupCheckStatus(sender, update);
-                return;
+                break;
             case "addReplyRule":
                 setAutoReplyMenu.addReplyRule(sender, update);
-                return;
+                break;
             case "selAllReplyRules":
                 keywordFileSender.sendKeywordsFile(sender, update);
-                return;
+                break;
             case "selAndDeleteReplyRule":
                 setDeleteView.deleteRuleView(sender, update);
-                return;
+                break;
             case "backToAutoReply":
                 setAutoReplyMenu.backToAutoReply(sender, update);
-                return;
+                break;
             case "deleteBackToAutoReply":
                 setDeleteView.deleteBackToAutoReply(sender, update);
-                return;
+                break;
             case "backMainMenu":
                 commonCallBack.backMainMenu(sender, update);
-                return;
-            case "closeMenu":
-                timerDelete.deletePrivateMessageImmediately(sender, update);
-                return;
+                break;
             case "aiOption":
                 commonCallBack.aiOption(sender, update);
-                return;
+                break;
             case "cronOption":
                 commonCallBack.cronOption(sender, update);
-                return;
+                break;
             case "otherGroupSetting":
                 nightModeAndReport.hadleCallBack(sender, update);
-                return;
+                break;
             case "changeNightModeFlag":
                 nightSetting.changeNightModeFlag(sender, update);
-                return;
+                break;
             case "reportToAdmin":
                 nightModeAndReport.reportToAdmin(sender, update);
-                return;
+                break;
             case "clearCommand":
                 nightModeAndReport.clearCommand(sender, update);
-                return;
-            case "close":
-                timerDelete.deletePrivateUsualMessageImmediately(sender, update);
-                return;
+                break;
             default:
+                settingsAction = false;
+        }
+
+        if (settingsAction) {
+            sender.execute(answer);
+            return;
         }
 
         if (callbackData.startsWith("adminUnrestrict")) {

@@ -9,7 +9,10 @@ import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
 import org.telegram.telegrambots.meta.api.methods.send.SendPhoto;
 import org.telegram.telegrambots.meta.api.methods.send.SendVideo;
 import org.telegram.telegrambots.meta.api.methods.updatingmessages.DeleteMessage;
+import org.telegram.telegrambots.meta.api.methods.updatingmessages.EditMessageReplyMarkup;
 import org.telegram.telegrambots.meta.api.methods.groupadministration.RestrictChatMember;
+import org.telegram.telegrambots.meta.api.objects.CallbackQuery;
+import org.telegram.telegrambots.meta.api.objects.MaybeInaccessibleMessage;
 import org.telegram.telegrambots.meta.api.objects.ChatPermissions;
 import org.telegram.telegrambots.meta.api.objects.Message;
 import org.telegram.telegrambots.meta.api.objects.Update;
@@ -48,24 +51,33 @@ public class TimerDelete {
     @Autowired
     private CaptchaManagerCacheMap captchaManagerCacheMap;
 
-    public void deletePrivateMessageImmediately(AbsSender sender, Update update) {
-        String userId = update.getCallbackQuery().getFrom().getId().toString();
-        addRuleCacheMap.updateUserMapping(userId, addRuleCacheMap.getGroupIdForUser(userId), addRuleCacheMap.getGroupNameForUser(userId), "notallow", addRuleCacheMap.getAiFlagForUser(userId), addRuleCacheMap.getCrontabFlagForUser(userId));
-        deleteRuleCacheMap.updateUserMapping(userId, deleteRuleCacheMap.getGroupIdForUser(userId), deleteRuleCacheMap.getGroupNameForUser(userId), "notdelete");
-        try {
-            sender.execute(new DeleteMessage(update.getCallbackQuery().getMessage().getChatId().toString(), ((Message) update.getCallbackQuery().getMessage()).getMessageId()));
-            sender.execute(sendContent.messageText(update, "当前群组ID：" + addRuleCacheMap.getGroupIdForUser(userId) + " \n当前可输入状态：" + addRuleCacheMap.getKeywordsFlagForUser(userId) + "\n你已退出 " + addRuleCacheMap.getGroupNameForUser(userId) + " 的设置"));
-        } catch (TelegramApiException e) {
-            // 这里可以捕获异常，但是我们可以选择不执行任何操作，因为我们不关心消息是否确实已经被删除
+    public boolean closePrivateMenu(AbsSender sender, Update update, boolean exitSettings) {
+        CallbackQuery callback = update.getCallbackQuery();
+        MaybeInaccessibleMessage message = callback.getMessage();
+        if (message == null || !callback.getFrom().getId().equals(message.getChatId())) {
+            return false;
         }
-    }
-
-    public void deletePrivateUsualMessageImmediately(AbsSender sender, Update update) {
+        if (exitSettings) {
+            String userId = callback.getFrom().getId().toString();
+            addRuleCacheMap.clearMappingsForUser(userId);
+            deleteRuleCacheMap.clearMappingsForUser(userId);
+        }
+        String chatId = message.getChatId().toString();
         try {
-            sender.execute(new DeleteMessage(update.getCallbackQuery().getMessage().getChatId().toString(), ((Message) update.getCallbackQuery().getMessage()).getMessageId()));
-            sender.execute(sendContent.messageText(update, "你已退出设置"));
-        } catch (TelegramApiException e) {
-            // 这里可以捕获异常，但是我们可以选择不执行任何操作，因为我们不关心消息是否确实已经被删除
+            if (Boolean.TRUE.equals(sender.execute(new DeleteMessage(chatId, message.getMessageId())))) {
+                return true;
+            }
+        } catch (TelegramApiException ignored) {
+            // Telegram can reject deletion of older messages. Remove the buttons instead.
+        }
+        try {
+            EditMessageReplyMarkup edit = new EditMessageReplyMarkup();
+            edit.setChatId(chatId);
+            edit.setMessageId(message.getMessageId());
+            sender.execute(edit);
+            return true;
+        } catch (TelegramApiException ignored) {
+            return false;
         }
     }
 

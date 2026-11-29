@@ -29,7 +29,7 @@ services:
       - --performance-schema=OFF
     mem_limit: 512m
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-ppassword"]
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-ppassword"]
       interval: 5s
       timeout: 5s
       retries: 30

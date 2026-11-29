@@ -1,135 +1,180 @@
 #!/bin/bash
-# RezeGuardBot 一键部署脚本(Docker 版,交互式配置)
-# 用法: bash <(curl -fsSL https://raw.githubusercontent.com/kurumiZafkiel12/RezeGuardBot/dev/start.sh)
+# RezeGuardBot Docker deployment.
 set -e
+set -o pipefail
 
-# 防御:如果调用者正站在被删除的目录里(rm -rf 后常见),所有子进程都会失败
 cd /
-
+umask 077
 REPO_DIR="/opt/RezeGuardBot"
 CONF_DIR="/home/rezeguardbotconf"
+CONFIG="$CONF_DIR/config.json"
 REPO_URL="https://github.com/kurumiZafkiel12/RezeGuardBot.git"
 BRANCH="dev"
 
-echo "==> [1/4] 检查 Docker..."
+install_packages() {
+    if command -v apt-get >/dev/null 2>&1; then
+        apt-get update
+        apt-get install -y "$@"
+    else
+        yum install -y "$@"
+    fi
+}
+
+echo "==> [1/4] 检查部署依赖..."
+missing=()
+for command in git python3; do
+    command -v "$command" >/dev/null 2>&1 || missing+=("$command")
+done
+if [ "${#missing[@]}" -gt 0 ]; then
+    install_packages "${missing[@]}"
+fi
 if ! command -v docker >/dev/null 2>&1; then
-    echo "未检测到 Docker,自动安装中(约 1-2 分钟)..."
     curl -fsSL https://get.docker.com | sh
     systemctl enable --now docker
 fi
 if ! docker compose version >/dev/null 2>&1; then
-    echo "缺少 Compose 插件,尝试补装..."
-    (apt-get update && apt-get install -y docker-compose-plugin) \
-        || (yum install -y docker-compose-plugin)
+    install_packages docker-compose-plugin
 fi
-command -v git >/dev/null 2>&1 || (apt-get install -y git 2>/dev/null || yum install -y git)
-echo "Docker 就绪: $(docker --version)"
 
-echo "==> [2/4] 拉取源码(在 VPS 本地构建镜像,无需 DockerHub)..."
+echo "==> [2/4] 同步 dev 源码..."
+if [ -e "$REPO_DIR" ] && [ ! -d "$REPO_DIR/.git" ]; then
+    echo "部署目录已存在且不是 Git 仓库，请保留目录内容并移开后重试：$REPO_DIR" >&2
+    exit 1
+fi
 if [ -d "$REPO_DIR/.git" ]; then
-    git -C "$REPO_DIR" fetch --depth 1 origin "$BRANCH"
-    git -C "$REPO_DIR" reset --hard "origin/$BRANCH"
+    if [ "$(git -C "$REPO_DIR" remote get-url origin)" != "$REPO_URL" ] ||
+        [ "$(git -C "$REPO_DIR" branch --show-current)" != "$BRANCH" ] ||
+        [ -n "$(git -C "$REPO_DIR" status --porcelain)" ]; then
+        echo "部署仓库的远端、分支或本地修改需要处理：$REPO_DIR" >&2
+        exit 1
+    fi
+    git -C "$REPO_DIR" pull --ff-only origin "$BRANCH"
 else
-    rm -rf "$REPO_DIR"
     git clone --depth 1 -b "$BRANCH" "$REPO_URL" "$REPO_DIR"
 fi
 
-echo "==> [3/4] 配置 bot..."
+echo "==> [3/4] 检查 Bot 配置..."
 mkdir -p "$CONF_DIR"
-# bot.sql 由 mysql 容器首次启动自动导入,这里同步最新版
-cp -f "$REPO_DIR/config/bot.sql" "$CONF_DIR/bot.sql"
-
-# 触发交互式的两种情况:配置文件不存在,或存在但 token 为空
-NEED_CONFIG=0
-if [ ! -f "$CONF_DIR/config.json" ]; then
-    NEED_CONFIG=1
-elif grep -q '"token": *""' "$CONF_DIR/config.json"; then
-    NEED_CONFIG=1
-    echo "检测到 config.json 存在但 token 为空,重新进入交互式配置..."
+# The MySQL image must be able to read the initialization SQL as its mysql user.
+install -m 644 "$REPO_DIR/config/bot.sql" "$CONF_DIR/bot.sql"
+new_config=0
+if [ ! -e "$CONFIG" ]; then
+    install -m 600 "$REPO_DIR/config/config.json" "$CONFIG"
+    new_config=1
 fi
 
-if [ "$NEED_CONFIG" = "1" ]; then
-    if [ ! -t 0 ]; then
-        # 非交互环境(管道/CI):落一份空配置模板,靠后续手动编辑
-        cp "$REPO_DIR/config/config.json" "$CONF_DIR/config.json"
-        echo "非交互环境:已生成模板 $CONF_DIR/config.json,请手动填写 token 与 key"
-        INTERACTIVE_DONE=0
-    else
-        echo "开始交互式配置(输入的内容只写入本机 $CONF_DIR/config.json,权限 600):"
-        TG_TOKEN=""
-        while [ -z "$TG_TOKEN" ]; do
-            read -r -p "① BotFather 下发的 bot token(形如 123456:ABC-xxx): " TG_TOKEN
-            [ -z "$TG_TOKEN" ] && echo "  ⚠️ token 不能为空,请重新输入"
-        done
-        read -r -p "② bot 用户名(不带 @,回车默认 RezeGuardBot): " BOT_NAME
-        BOT_NAME=${BOT_NAME:-RezeGuardBot}
-        echo "  ℹ️ 文字审核端点需兼容「base + v1/chat/completions」格式:DeepSeek/OpenAI/Ollama/SiliconFlow 均可;"
-        echo "     若要用 GLM 做文字审核,建议填 SiliconFlow 的 v1 兼容端点"
-        read -r -p "③ 文字审核 API 地址(回车默认 DeepSeek 官方): " T_HOST
-        T_HOST=${T_HOST:-https://api.deepseek.com/}
-        read -r -p "④ 文字审核模型名(回车默认 deepseek-v4-flash): " T_MODEL
-        T_MODEL=${T_MODEL:-deepseek-v4-flash}
-        DS_KEY=""
-        while [ -z "$DS_KEY" ]; do
-            read -r -p "⑤ 文字审核 API Key: " DS_KEY
-            [ -z "$DS_KEY" ] && echo "  ⚠️ key 不能为空,请重新输入"
-        done
-        read -r -p "⑥ 图片审核 API 地址(完整 URL,回车默认智谱免费档端点): " V_URL
-        V_URL=${V_URL:-https://open.bigmodel.cn/api/paas/v4/chat/completions}
-        read -r -p "⑦ 图片审核模型名(回车默认 glm-4v-flash): " V_MODEL
-        V_MODEL=${V_MODEL:-glm-4v-flash}
-        read -r -p "⑧ 图片审核 API Key(回车=复用文字审核 key): " V_KEY
-        V_KEY=${V_KEY:-$DS_KEY}
+# 0: nonblank string token, 1: missing/blank token, 2: malformed configuration.
+config_status() {
+    python3 - "$CONFIG" <<'PY'
+import json
+import sys
 
-        cat > "$CONF_DIR/config.json" <<EOF
-{
-  "botConfig": {
-    "mode": "longPolling",
-    "name": "${BOT_NAME}",
-    "token": "${TG_TOKEN}",
-    "path": ""
-  },
-  "groupLimit": {
-    "status": "close",
-    "whiteList": ["", ""]
-  },
-  "openAIApiKey": ["${DS_KEY}"],
-  "openAIModel": "${T_MODEL}",
-  "openAIApiHost": "${T_HOST}",
-  "aiMaxInputLen": 500,
-  "aiPromptFile": "",
-  "visionApiUrl": "${V_URL}",
-  "visionApiKey": ["${V_KEY}"],
-  "visionModel": "${V_MODEL}",
-  "api-server": "",
-  "googleServiceAccount": {}
+try:
+    with open(sys.argv[1], encoding="utf-8") as source:
+        config = json.load(source)
+    bot = config.get("botConfig", {})
+    token = bot.get("token")
+    if token is not None and not isinstance(token, str):
+        raise ValueError("invalid token type")
+except (OSError, ValueError, AttributeError):
+    sys.exit(2)
+sys.exit(0 if token and token.strip() else 1)
+PY
 }
-EOF
-        chmod 600 "$CONF_DIR/config.json"
-        echo "✅ 配置已写入 $CONF_DIR/config.json"
-        INTERACTIVE_DONE=1
-        JUST_CONFIGURED=1
-    fi
-else
-    echo "✅ 已有有效配置 $CONF_DIR/config.json,跳过交互(想重新配置就先删掉它)"
-    INTERACTIVE_DONE=1
+
+status=0
+config_status || status=$?
+if [ "$status" = 1 ] && [ -t 0 ]; then
+    echo "填写 Bot 配置。留空时保留已有的审核配置，或采用提示中的默认值。"
+    TG_TOKEN=""
+    while [[ ! "$TG_TOKEN" =~ [^[:space:]] ]]; do
+        read -r -s -p "① BotFather Token（必填）: " TG_TOKEN
+        printf '\n'
+    done
+    read -r -p "② Bot 用户名（不带 @，可由 Telegram 自动识别）: " BOT_NAME
+    read -r -p "③ 文字 API 基础地址（默认 https://api.deepseek.com/）: " T_HOST
+    read -r -p "④ 文字模型（默认 deepseek-v4-flash）: " T_MODEL
+    read -r -s -p "⑤ 文字 API Key（留空保留已有 Key）: " T_KEY
+    printf '\n'
+    read -r -p "⑥ 图片 API 完整 URL（默认智谱 Chat Completions）: " V_URL
+    read -r -p "⑦ 图片模型（默认 glm-4v-flash）: " V_MODEL
+    read -r -s -p "⑧ 图片 API Key（留空保留已有 Key，否则复用文字 Key）: " V_KEY
+    printf '\n'
+    TG_TOKEN="$TG_TOKEN" BOT_NAME="$BOT_NAME" T_HOST="$T_HOST" T_MODEL="$T_MODEL" \
+        T_KEY="$T_KEY" V_URL="$V_URL" V_MODEL="$V_MODEL" V_KEY="$V_KEY" \
+        python3 - "$CONFIG" <<'PY'
+import json
+import os
+import sys
+import tempfile
+
+path = sys.argv[1]
+with open(path, encoding="utf-8") as source:
+    config = json.load(source)
+bot = config.get("botConfig") or {}
+bot["token"] = os.environ["TG_TOKEN"].strip()
+name = os.environ["BOT_NAME"].strip().lstrip("@")
+if name:
+    bot["name"] = name
+bot.setdefault("mode", "longPolling")
+config["botConfig"] = bot
+
+for field, variable, default in (
+    ("openAIApiHost", "T_HOST", "https://api.deepseek.com/"),
+    ("openAIModel", "T_MODEL", "deepseek-v4-flash"),
+    ("visionApiUrl", "V_URL", "https://open.bigmodel.cn/api/paas/v4/chat/completions"),
+    ("visionModel", "V_MODEL", "glm-4v-flash"),
+):
+    config[field] = os.environ[variable].strip() or config.get(field) or default
+
+text_key = os.environ["T_KEY"].strip()
+vision_key = os.environ["V_KEY"].strip()
+text_keys = [text_key] if text_key else config.get("openAIApiKey")
+if not isinstance(text_keys, list) or not text_keys or not str(text_keys[0] or "").strip():
+    sys.exit("文字审核 API Key 不能为空，请重跑脚本填写。")
+config["openAIApiKey"] = text_keys
+vision_keys = config.get("visionApiKey")
+if vision_key:
+    config["visionApiKey"] = [vision_key]
+elif not isinstance(vision_keys, list) or not vision_keys or not str(vision_keys[0] or "").strip():
+    config["visionApiKey"] = text_keys
+
+with tempfile.NamedTemporaryFile(
+    mode="w", encoding="utf-8", dir=os.path.dirname(path), delete=False
+) as target:
+    temp_path = target.name
+    try:
+        json.dump(config, target, ensure_ascii=False, indent=2)
+        target.write("\n")
+        target.close()
+        os.replace(temp_path, path)
+    finally:
+        if os.path.exists(temp_path):
+            os.unlink(temp_path)
+PY
 fi
 
-echo "==> [4/4] 构建并启动(首次构建约 5-10 分钟,请耐心等待)..."
+status=0
+config_status || status=$?
 cd "$REPO_DIR"
-if [ "$INTERACTIVE_DONE" = "1" ] && grep -q '"token": *""' "$CONF_DIR/config.json"; then
-    docker compose up -d --build mysql redis
-    echo ""
-    echo "⚠️  config.json 里 token 还是空的!"
-    echo "   已先启动 MySQL/Redis 并自动建库导表。"
-    echo "   填好配置后执行: cd $REPO_DIR && docker compose up -d --build"
-else
-    docker compose up -d --build
-    # config.json 是 bind mount,容器内的进程只在启动时读取;强制重启 bot 容器确保新配置生效
-    docker compose restart reze-guard-bot >/dev/null 2>&1 || true
+echo "==> [4/4] 启动服务..."
+if [ "$status" != 0 ]; then
+    docker compose stop reze-guard-bot
+    docker compose up -d mysql redis
+    if [ "$status" = 2 ]; then
+        echo "无法读取有效的 JSON 配置，已保留原文件：$CONFIG" >&2
+        exit 1
+    fi
+    if [ "$new_config" = 1 ]; then
+        echo "已生成配置模板：$CONFIG"
+    fi
+    echo "仅启动了 MySQL 和 Redis。填写配置后重跑本脚本。"
+    exit 0
 fi
+
+chmod 600 "$CONFIG"
+# Recreate only the bot so a config replaced by an editor is mounted again.
+docker compose up -d --wait mysql redis
+docker compose up -d --build --force-recreate --no-deps reze-guard-bot
 docker compose ps
-echo ""
-echo "✅ 常用命令:"
-echo "   看日志: cd $REPO_DIR && docker compose logs -f"
-echo "   改配置: nano $CONF_DIR/config.json 后 cd $REPO_DIR && docker compose restart"
+echo "查看 Bot 日志：cd $REPO_DIR && docker compose logs -f reze-guard-bot"
