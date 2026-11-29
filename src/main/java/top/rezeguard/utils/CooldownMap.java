@@ -5,6 +5,7 @@ import org.springframework.stereotype.Component;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 @Component
 public class CooldownMap {
@@ -23,6 +24,19 @@ public class CooldownMap {
             return true;
         }
         return System.currentTimeMillis() - lastAccessTime > cooldownMillis;
+    }
+
+    public boolean tryStartCooldown(String userId, String groupId, long cooldownMillis) {
+        AtomicBoolean started = new AtomicBoolean();
+        cooldownData.compute(new UserIdGroupIdKey(userId, groupId), (key, previous) -> {
+            long now = System.currentTimeMillis();
+            if (previous != null && now - previous < cooldownMillis) {
+                return previous;
+            }
+            started.set(true);
+            return now;
+        });
+        return started.get();
     }
 
     private static class UserIdGroupIdKey {

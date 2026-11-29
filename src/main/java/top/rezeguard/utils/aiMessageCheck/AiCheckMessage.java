@@ -104,7 +104,7 @@ public class AiCheckMessage {
             if (botRecord.getNormalcount() != null && botRecord.getNormalcount() >= 5) {
                 return;
             }
-            if (!aiRateLimiter.tryAcquire(userId, groupId)) {
+            if (!aiRateLimiter.tryAcquire(AiRateLimiter.Channel.TEXT, userId, groupId)) {
                 log.warn("AI审核限流,跳过本次文本检测: groupId={}, userId={}", groupId, userId);
                 return;
             }
@@ -112,7 +112,7 @@ public class AiCheckMessage {
             try {
                 list = openAiApiService.getOpenAiAnalyzeResult(content);
             } finally {
-                aiRateLimiter.release();
+                aiRateLimiter.release(AiRateLimiter.Channel.TEXT);
             }
             if (!list.isEmpty()) {
                 if (list.get(0).getMessage() == null || !StringUtils.hasText(list.get(0).getMessage().getContent())) {
@@ -165,7 +165,7 @@ public class AiCheckMessage {
     }
 
     /**
-     * 共享的 AI 判定执行:违规→删消息+通知(带申诉按钮)+违规计数+审计;正常→正常计数+1。
+     * 共享的 AI 判定执行:违规→删消息+通知(带申诉按钮)+违规计数+审计;正常文字→文字信任计数+1。
      * 文本链与多模态媒体链共用。
      */
     public void handleAiVerdict(AbsSender sender, String groupId, String userId, String firstName, Integer messageId,
@@ -184,8 +184,9 @@ public class AiCheckMessage {
             timerDelete.deleteMessageImmediatelyAndNotifyAfterDelay(sender, notification, groupId, messageId, Long.valueOf(userId), 90);
             botRecord1.setViolationcount(botRecord.getViolationcount() + 1);
             auditLogService.record(groupId, userId, "AI_" + source.toUpperCase() + "_DELETE", spamReason, modelReply, messageId);
-        } else {
-            botRecord1.setNormalcount(botRecord.getNormalcount() + 1);
+        } else if ("text".equals(source)) {
+            Integer count = botRecord.getNormalcount();
+            botRecord1.setNormalcount(count == null ? 1 : count + 1);
         }
         botRecord1.setLastmessage(content);
         botRecordService.updateRecordByGidAndUid(groupId, userId, botRecord1);

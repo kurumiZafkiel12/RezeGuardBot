@@ -63,9 +63,6 @@ public class AiCheckMedia {
                 if (aiCheckMessage.violationGate(sender, groupId, userId, firstName, messageId, botRecord, "media")) {
                     return;
                 }
-                if (botRecord.getNormalcount() != null && botRecord.getNormalcount() >= 5) {
-                    return;
-                }
                 String fileId = extractMediaFileId(update);
                 if (StringUtils.hasText(fileId)) {
                     GetFile getFile = GetFile.builder()
@@ -75,7 +72,7 @@ public class AiCheckMedia {
                     File file = multimodalAiService.downloadFileWithOkHttp(url);
                     if (file != null) {
                         try {
-                            if (!aiRateLimiter.tryAcquire(userId, groupId)) {
+                            if (!aiRateLimiter.tryAcquire(AiRateLimiter.Channel.MEDIA, userId, groupId)) {
                                 log.warn("AI审核限流,跳过本次媒体检测: groupId={}, userId={}", groupId, userId);
                                 return;
                             }
@@ -90,7 +87,7 @@ public class AiCheckMedia {
                                 aiCheckMessage.handleAiVerdict(sender, groupId, userId, firstName, messageId, botRecord,
                                         content, verdict.getSpamChance(), verdict.getSpamReason(), verdict.getRawReply(), "media");
                             } finally {
-                                aiRateLimiter.release();
+                                aiRateLimiter.release(AiRateLimiter.Channel.MEDIA);
                             }
                         } finally {
                             if (!file.delete()) {
