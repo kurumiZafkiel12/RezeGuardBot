@@ -39,34 +39,41 @@ mkdir -p "$CONF_DIR"
 # bot.sql 由 mysql 容器首次启动自动导入,这里同步最新版
 cp -f "$REPO_DIR/config/bot.sql" "$CONF_DIR/bot.sql"
 
-if [ -f "$CONF_DIR/config.json" ]; then
-    echo "检测到已有 $CONF_DIR/config.json,保留不覆盖(想重新配置就先删掉它)"
-    INTERACTIVE_DONE=1
-elif [ ! -t 0 ]; then
-    # 非交互环境(管道/CI):落一份空配置模板,靠后续手动编辑
-    cp "$REPO_DIR/config/config.json" "$CONF_DIR/config.json"
-    echo "非交互环境:已生成模板 $CONF_DIR/config.json,请手动填写 token 与 key"
-    INTERACTIVE_DONE=0
-else
-    echo "开始交互式配置(输入的内容只写入本机 $CONF_DIR/config.json,权限 600):"
-    TG_TOKEN=""
-    while [ -z "$TG_TOKEN" ]; do
-        read -r -p "① BotFather 下发的 bot token(形如 123456:ABC-xxx): " TG_TOKEN
-        [ -z "$TG_TOKEN" ] && echo "  ⚠️ token 不能为空,请重新输入"
-    done
-    read -r -p "② bot 用户名(不带 @,回车默认 RezeGuardBot): " BOT_NAME
-    BOT_NAME=${BOT_NAME:-RezeGuardBot}
-    DS_KEY=""
-    while [ -z "$DS_KEY" ]; do
-        read -r -p "③ DeepSeek API Key(文字审核,形如 sk-xxx): " DS_KEY
-        [ -z "$DS_KEY" ] && echo "  ⚠️ key 不能为空,请重新输入"
-    done
-    read -r -p "④ 视觉模型 Key(图片审核,回车=复用 DeepSeek key): " V_KEY
-    V_KEY=${V_KEY:-$DS_KEY}
-    read -r -p "⑤ 视觉模型名(回车默认 glm-4v-flash,智谱免费档): " V_MODEL
-    V_MODEL=${V_MODEL:-glm-4v-flash}
+# 触发交互式的两种情况:配置文件不存在,或存在但 token 为空
+NEED_CONFIG=0
+if [ ! -f "$CONF_DIR/config.json" ]; then
+    NEED_CONFIG=1
+elif grep -q '"token": *""' "$CONF_DIR/config.json"; then
+    NEED_CONFIG=1
+    echo "检测到 config.json 存在但 token 为空,重新进入交互式配置..."
+fi
 
-    cat > "$CONF_DIR/config.json" <<EOF
+if [ "$NEED_CONFIG" = "1" ]; then
+    if [ ! -t 0 ]; then
+        # 非交互环境(管道/CI):落一份空配置模板,靠后续手动编辑
+        cp "$REPO_DIR/config/config.json" "$CONF_DIR/config.json"
+        echo "非交互环境:已生成模板 $CONF_DIR/config.json,请手动填写 token 与 key"
+        INTERACTIVE_DONE=0
+    else
+        echo "开始交互式配置(输入的内容只写入本机 $CONF_DIR/config.json,权限 600):"
+        TG_TOKEN=""
+        while [ -z "$TG_TOKEN" ]; do
+            read -r -p "① BotFather 下发的 bot token(形如 123456:ABC-xxx): " TG_TOKEN
+            [ -z "$TG_TOKEN" ] && echo "  ⚠️ token 不能为空,请重新输入"
+        done
+        read -r -p "② bot 用户名(不带 @,回车默认 RezeGuardBot): " BOT_NAME
+        BOT_NAME=${BOT_NAME:-RezeGuardBot}
+        DS_KEY=""
+        while [ -z "$DS_KEY" ]; do
+            read -r -p "③ DeepSeek API Key(文字审核,形如 sk-xxx): " DS_KEY
+            [ -z "$DS_KEY" ] && echo "  ⚠️ key 不能为空,请重新输入"
+        done
+        read -r -p "④ 视觉模型 Key(图片审核,回车=复用 DeepSeek key): " V_KEY
+        V_KEY=${V_KEY:-$DS_KEY}
+        read -r -p "⑤ 视觉模型名(回车默认 glm-4v-flash,智谱免费档): " V_MODEL
+        V_MODEL=${V_MODEL:-glm-4v-flash}
+
+        cat > "$CONF_DIR/config.json" <<EOF
 {
   "botConfig": {
     "mode": "longPolling",
@@ -90,8 +97,13 @@ else
   "googleServiceAccount": {}
 }
 EOF
-    chmod 600 "$CONF_DIR/config.json"
-    echo "✅ 配置已写入 $CONF_DIR/config.json(视觉key: ${V_KEY:+已设置}${V_KEY:-复用DeepSeek})"
+        chmod 600 "$CONF_DIR/config.json"
+        echo "✅ 配置已写入 $CONF_DIR/config.json"
+        INTERACTIVE_DONE=1
+        JUST_CONFIGURED=1
+    fi
+else
+    echo "✅ 已有有效配置 $CONF_DIR/config.json,跳过交互(想重新配置就先删掉它)"
     INTERACTIVE_DONE=1
 fi
 
@@ -100,11 +112,13 @@ cd "$REPO_DIR"
 if [ "$INTERACTIVE_DONE" = "1" ] && grep -q '"token": *""' "$CONF_DIR/config.json"; then
     docker compose up -d --build mysql redis
     echo ""
-    echo -e "\e[33m⚠️  config.json 里 token 还是空的!"
+    echo "⚠️  config.json 里 token 还是空的!"
     echo "   已先启动 MySQL/Redis 并自动建库导表。"
-    echo "   填好配置后执行: cd $REPO_DIR && docker compose up -d --build\e[0m"
+    echo "   填好配置后执行: cd $REPO_DIR && docker compose up -d --build"
 else
     docker compose up -d --build
+    # config.json 是 bind mount,容器内的进程只在启动时读取;强制重启 bot 容器确保新配置生效
+    docker compose restart reze-guard-bot >/dev/null 2>&1 || true
 fi
 docker compose ps
 echo ""
