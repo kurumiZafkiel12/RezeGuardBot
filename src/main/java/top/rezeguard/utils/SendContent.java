@@ -13,8 +13,10 @@ import org.telegram.telegrambots.meta.api.objects.Update;
 import org.telegram.telegrambots.meta.api.objects.replykeyboard.InlineKeyboardMarkup;
 import org.telegram.telegrambots.meta.api.objects.replykeyboard.buttons.InlineKeyboardButton;
 import top.rezeguard.entity.KeywordsFormat;
+import top.rezeguard.entity.BaseInfo;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 @Component
@@ -30,6 +32,21 @@ public class SendContent {
         message.setChatId(chatId);
         message.setText(text);
         return message;
+    }
+
+    public SendMessage permissionSetup(Update update, String text, boolean needsDelete, boolean needsRestrict) {
+        SendMessage message = messageText(update, text);
+        InlineKeyboardButton authorize = InlineKeyboardButton.builder().text("授权机器人")
+                .url(permissionSetupUrl(BaseInfo.getBotName(), needsDelete, needsRestrict)).build();
+        message.setReplyMarkup(new InlineKeyboardMarkup(Collections.singletonList(Collections.singletonList(authorize))));
+        return message;
+    }
+
+    public static String permissionSetupUrl(String username, boolean needsDelete, boolean needsRestrict) {
+        List<String> rights = new ArrayList<>();
+        if (needsDelete) rights.add("delete_messages");
+        if (needsRestrict) rights.add("restrict_members");
+        return "https://t.me/" + username + "?startgroup=start&admin=" + String.join("+", rights);
     }
 
     public EditMessageText editMessageText(Update update, String text){

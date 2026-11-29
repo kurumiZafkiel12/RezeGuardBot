@@ -224,10 +224,12 @@ public class SetGroupSettingView {
             return;
         }
         ChatMember bot = sender.execute(GetChatMember.builder().chatId(groupId).userId(BaseInfo.getBotId()).build());
-        if (!(bot instanceof ChatMemberAdministrator)
-                || !Boolean.TRUE.equals(((ChatMemberAdministrator) bot).getCanDeleteMessages())
-                || !Boolean.TRUE.equals(((ChatMemberAdministrator) bot).getCanRestrictMembers())) {
-            sender.execute(sendContent.messageText(update, "请先给机器人删除消息和限制成员权限。"));
+        ChatMemberAdministrator admin = bot instanceof ChatMemberAdministrator ? (ChatMemberAdministrator) bot : null;
+        boolean needsDelete = admin == null || !Boolean.TRUE.equals(admin.getCanDeleteMessages());
+        boolean needsRestrict = admin == null || !Boolean.TRUE.equals(admin.getCanRestrictMembers());
+        if (needsDelete || needsRestrict) {
+            sender.execute(sendContent.permissionSetup(update, "请选择要开启高防的群组并确认授权，然后再开启高防。",
+                    needsDelete, needsRestrict));
             return;
         }
         GroupInfoWithBLOBs settings = new GroupInfoWithBLOBs();

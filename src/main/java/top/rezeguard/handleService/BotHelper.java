@@ -166,7 +166,8 @@ public class BotHelper {
                 user = getMember(sender, groupId, userId);
             } catch (TelegramApiException e) {
                 if (bot instanceof ChatMemberAdministrator) throw e;
-                sender.execute(sendContent.messageText(update, "请群主先把我设为群管理员，再发送 /start 检查权限。"));
+                sender.execute(sendContent.permissionSetup(update,
+                        "请有授权权限的管理员选择本群，确认后我会重新检查。", true, true));
                 return;
             }
         }
@@ -175,15 +176,20 @@ public class BotHelper {
             return;
         }
         if (!(bot instanceof ChatMemberAdministrator)) {
-            sender.execute(sendContent.messageText(update, "请先把我设为群管理员，再发送 /start 检查权限。"));
+            sender.execute(sendContent.permissionSetup(update,
+                    "需要管理员权限才能管理消息。请选择本群并确认授权。", true, true));
             return;
         }
         ChatMemberAdministrator admin = (ChatMemberAdministrator) bot;
-        List<String> missing = new ArrayList<>();
-        if (!Boolean.TRUE.equals(admin.getCanDeleteMessages())) missing.add("删除消息");
-        if (!Boolean.TRUE.equals(admin.getCanRestrictMembers())) missing.add("限制成员");
-        if (!missing.isEmpty()) {
-            sender.execute(sendContent.messageText(update, "请给我补齐权限：" + String.join("、", missing) + "。"));
+        boolean needsDelete = !Boolean.TRUE.equals(admin.getCanDeleteMessages());
+        boolean needsRestrict = !Boolean.TRUE.equals(admin.getCanRestrictMembers());
+        if (needsDelete || needsRestrict) {
+            List<String> missing = new ArrayList<>();
+            if (needsDelete) missing.add("删除消息");
+            if (needsRestrict) missing.add("限制成员");
+            sender.execute(sendContent.permissionSetup(update,
+                    "还缺少「" + String.join("」「", missing) + "」权限。请选择本群并确认授权。",
+                    needsDelete, needsRestrict));
         } else if (isBound(group, userId) || (anonymousAdmin && group != null
                 && StringUtils.hasText(group.getOwnerandanonymousadmins()))) {
             sendAdminButton(sender, update);
