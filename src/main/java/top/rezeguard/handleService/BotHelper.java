@@ -15,6 +15,7 @@ import org.telegram.telegrambots.meta.api.objects.replykeyboard.buttons.InlineKe
 import top.rezeguard.entity.GroupInfo;
 import org.telegram.telegrambots.meta.api.objects.CallbackQuery;
 import org.telegram.telegrambots.meta.api.objects.Update;
+import org.telegram.telegrambots.meta.api.objects.Message;
 import org.telegram.telegrambots.meta.api.objects.chatmember.ChatMember;
 import org.telegram.telegrambots.meta.bots.AbsSender;
 import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
@@ -118,6 +119,8 @@ public class BotHelper {
 
     @Autowired
     private AntiRaidService antiRaidService;
+
+    @Autowired private ModerationConsole moderationConsole;
 
     @Autowired
     private EmojiCaptchaService emojiCaptchaService;
@@ -314,7 +317,7 @@ public class BotHelper {
         keywordsButtons.add("📝规则设置##autoReply%%⚙️群组设置##groupSetting");
         keywordsButtons.add("🕐打开/关闭定时发送消息##cronOption%%🔮打开/关闭AI##aiOption");
         keywordsButtons.add("🌊防刷屏模式##antiFlood%%💎其他群组设置##otherGroupSetting");
-        keywordsButtons.add("防护概览##protectionOverview%%近期处置##auditHistory");
+        keywordsButtons.add("防护概览##protectionOverview%%群管工作台##mod:desk");
         keywordsButtons.add("返回群组列表##manageGroups:0");
         keywordsButtons.add("关闭##closeMenu");
         String groupName = HtmlUtils.htmlEscape(addRuleCacheMap.getGroupNameForUser(userId));
@@ -368,7 +371,7 @@ public class BotHelper {
                 + "\n\n入群验证：" + flag(group.getIntogroupcheckflag()) + " · 防刷屏：" + flag(group.getAntifloodflag())
                 + "\nAI 文字审核：" + flag(group.getAiflag()) + " · Anti-Raid：" + flag(group.getAntiraidflag())
                 + "\nCAS 公库：" + flag(group.getCascheckflag()) + " · 跨群封禁：" + flag(group.getGlobalbanflag()));
-        view.setKeywordsButtons(List.of("审核状态##auditStatus%%近期处置##auditHistory", "返回群设置##backMainMenu"));
+        view.setKeywordsButtons(List.of("审核状态##auditStatus%%近期处置##auditHistory", "群管工作台##mod:desk%%返回群设置##backMainMenu"));
         sender.execute(sendContent.editResponseMessage(update, view, "def"));
     }
 
@@ -383,12 +386,16 @@ public class BotHelper {
         switch (filter) {
             case "auditHistoryAi":
                 label = "AI 审核";
-                actions = List.of("AI_TEXT_DELETE", "AI_MEDIA_DELETE", "AI_VIOLATION_LIMIT");
+                actions = List.of("AI_TEXT_DELETE", "AI_MEDIA_DELETE", "AI_VIOLATION_LIMIT", "RULE_OBSERVED");
                 break;
             case "auditHistorySpam":
                 label = "反垃圾";
-                actions = List.of("FLOOD_PUNISH", "RAID_JOIN_RESTRICT", "RAID_LIFTED", "RAID_TRIGGERED",
-                        "CAS_JOIN_BLOCK", "GLOBALBAN_JOIN_BLOCK");
+                actions = List.of("FLOOD_PUNISH", "RAID_JOIN_RESTRICT", "RAID_LIFTED", "RAID_TRIGGERED", "RAID_RESTORED",
+                        "CAS_JOIN_BLOCK", "GLOBALBAN_JOIN_BLOCK", "RULE_DELETE", "RULE_FAILED");
+                break;
+            case "auditHistoryReport":
+                label = "举报";
+                actions = List.of("REPORT_SUBMITTED", "REPORT_DECIDED");
                 break;
             case "auditHistoryAppeal":
                 label = "申诉";
@@ -405,11 +412,15 @@ public class BotHelper {
             text.append("\n\n").append(entry.getCreatetime()).append(" · ").append(auditActionLabel(entry.getAction()));
             if (entry.getUserid() != null) text.append("\n成员 ID ").append(entry.getUserid());
             if (entry.getMessageId() != null) text.append(" · 消息 ID ").append(entry.getMessageId());
+            if (entry.getAction() != null && entry.getReason() != null
+                    && List.of("RULE_OBSERVED", "RULE_DELETE", "RULE_FAILED").contains(entry.getAction())) {
+                text.append("\n").append(entry.getReason());
+            }
         }
         KeywordsFormat view = new KeywordsFormat();
         view.setReplyText(text.toString());
         view.setKeywordsButtons(List.of("全部##auditHistory%%AI 审核##auditHistoryAi",
-                "反垃圾##auditHistorySpam%%申诉##auditHistoryAppeal", "返回防护概览##protectionOverview"));
+                "反垃圾##auditHistorySpam%%举报##auditHistoryReport%%申诉##auditHistoryAppeal", "返回防护概览##protectionOverview"));
         sender.execute(sendContent.editResponseMessage(update, view, "def"));
     }
 
@@ -422,9 +433,16 @@ public class BotHelper {
             case "FLOOD_PUNISH": return "防刷屏处置";
             case "RAID_TRIGGERED": return "启动 Anti-Raid";
             case "RAID_JOIN_RESTRICT": return "Anti-Raid 限制新成员";
-            case "RAID_LIFTED": return "解除 Anti-Raid";
+            case "RAID_LIFTED": return "结束 Anti-Raid";
+            case "RAID_RESTORED": return "恢复 Anti-Raid 临时限制";
             case "CAS_JOIN_BLOCK": return "CAS 拦截入群";
             case "GLOBALBAN_JOIN_BLOCK": return "跨群封禁拦截入群";
+            case "REPORT_SUBMITTED": return "提交举报";
+            case "REPORT_DECIDED": return "处理举报";
+            case "RULE_SETTINGS": return "修改文字审核规则";
+            case "RULE_DELETE": return "文字规则删除消息";
+            case "RULE_FAILED": return "文字规则删除失败";
+            case "RULE_OBSERVED": return "观察模式命中";
             case "APPEAL_SUBMITTED": return "提交申诉";
             case "APPEAL_APPROVED": return "申诉通过";
             case "APPEAL_REJECTED": return "申诉驳回";
@@ -461,6 +479,17 @@ public class BotHelper {
             addRuleCacheMap.clearMappingsForUser(user);
             deleteRuleCacheMap.clearMappingsForUser(user);
         }
+    }
+
+    public boolean handleModerationCommand(AbsSender sender, Update update) throws TelegramApiException {
+        Message message = update.getMessage();
+        String input = message.getText().trim();
+        String command = input.split("\\s+", 2)[0].toLowerCase(java.util.Locale.ROOT);
+        if (!List.of("/myreports", "/ruleadd", "/ruledel", "/ruletest").contains(command)) return false;
+        long user = message.getFrom().getId();
+        String group = !"/myreports".equals(command) && canUseSettings(sender, user)
+                ? addRuleCacheMap.getGroupIdForUser(Long.toString(user)) : null;
+        return moderationConsole.command(sender, update, group, user, input);
     }
 
     public void handleCallbackQuery(AbsSender sender, Update update) throws TelegramApiException {
@@ -526,7 +555,7 @@ public class BotHelper {
         }
 
         if (("protectionOverview".equals(callbackData) || "auditStatus".equals(callbackData)
-                || callbackData.startsWith("auditHistory")) && (!privateChat || activeMessage == null)) {
+                || callbackData.startsWith("auditHistory") || callbackData.startsWith("mod:")) && (!privateChat || activeMessage == null)) {
             answer.setText("请从私聊的群设置打开此页。");
             sender.execute(answer);
             return;
@@ -539,6 +568,13 @@ public class BotHelper {
                 sender.execute(answer);
                 return;
             }
+        }
+
+        if (callbackData.startsWith("mod:")) {
+            String group = addRuleCacheMap.getGroupIdForUser(Long.toString(userId));
+            answer.setText(moderationConsole.open(sender, update, group, userId, callbackData));
+            sender.execute(answer);
+            return;
         }
 
         boolean settingsAction = true;
@@ -634,6 +670,7 @@ public class BotHelper {
             case "auditHistoryAi":
             case "auditHistorySpam":
             case "auditHistoryAppeal":
+            case "auditHistoryReport":
                 showAuditHistory(sender, update, userId, callbackData);
                 break;
             case "auditStatus":

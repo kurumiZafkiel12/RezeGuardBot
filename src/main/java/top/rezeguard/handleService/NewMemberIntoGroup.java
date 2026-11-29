@@ -73,6 +73,8 @@ public class NewMemberIntoGroup {
     @Autowired
     private HighDefenseVerification highDefenseVerification;
 
+    @Autowired private AntiRaidService antiRaidService;
+
     public void handleMessage(AbsSender sender, Update update, User outUser) throws TelegramApiException {
 
 
@@ -145,6 +147,15 @@ public class NewMemberIntoGroup {
                 timerDelete.sendTimedMessage(sender, casNotice, 60);
                 return;
             }
+        }
+
+        User member = outUser == null ? update.getChatMember().getNewChatMember().getUser() : outUser;
+        boolean supergroup = outUser == null ? update.getChatMember().getChat().isSuperGroupChat()
+                : update.getMessage().getChat().isSuperGroupChat();
+        if (supergroup && !joinerIsBot && !isAdminJoin && groupInfoWithBLOBs != null
+                && "open".equals(groupInfoWithBLOBs.getAntiraidflag()) && antiRaidService.isRaidActive(chatId.toString())) {
+            if (intoGroupNameCheck(sender, userId, chatId, groupInfoWithBLOBs, firstName, lastName)
+                    || antiRaidService.handleJoinDuringRaid(sender, chatId, member, Long.parseLong(joinedTime))) return;
         }
 
         if (HighDefenseVerification.enabled(groupInfoWithBLOBs) && (outUser == null

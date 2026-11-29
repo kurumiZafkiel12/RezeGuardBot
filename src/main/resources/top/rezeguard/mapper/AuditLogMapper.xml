@@ -27,7 +27,9 @@
     limit #{limit,jdbcType=INTEGER}
   </select>
   <select id="latestByGroup" resultMap="BaseResultMap">
-    select rid, groupId, userId, action, messageId, createTime from auditlog
+    select rid, groupId, userId, action, messageId, createTime,
+      case when action in ('RULE_OBSERVED', 'RULE_DELETE', 'RULE_FAILED') then reason else null end as reason
+    from auditlog
     where groupId = #{groupId,jdbcType=VARCHAR}
     <if test="actions != null and !actions.isEmpty()">
       and action in

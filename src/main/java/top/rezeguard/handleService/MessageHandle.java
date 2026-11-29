@@ -27,6 +27,8 @@ public class MessageHandle {
     @Autowired
     private SendContent sendContent;
 
+    @Autowired private ModerationRules moderationRules;
+
     public boolean processUserMessage(AbsSender sender, Update update, List<KeywordsFormat> keywordsList) throws TelegramApiException {
         Message message = update.getMessage();
         String content = message.hasText() ? message.getText() : message.getCaption();
@@ -52,7 +54,11 @@ public class MessageHandle {
                 //不执行任何操作
             } else if (currentMap.containsKey("DeleteAfterXSeconds")) {
                 if (pattern.matcher(messageText).find() || (StringUtils.hasText(buttonText) && pattern.matcher(buttonText).find())) {
-                    // 用户违规了
+                    String group = message.getChatId().toString();
+                    if (moderationRules.observing(group)) {
+                        moderationRules.observed(group, userId.toString(), message.getMessageId(), "旧关键词删除规则");
+                        return false;
+                    }
                     int deleteAfterXSeconds = Integer.parseInt(currentMap.get("DeleteAfterXSeconds"));
 
                     if (deleteAfterXSeconds == 0) {

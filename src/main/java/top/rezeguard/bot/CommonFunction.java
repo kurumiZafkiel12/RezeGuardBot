@@ -67,6 +67,9 @@ public class CommonFunction {
     @Autowired
     private AntiRaidService antiRaidService;
 
+    @Autowired private ReportInbox reportInbox;
+    @Autowired private ModerationRules moderationRules;
+
     @Autowired
     private EmojiCaptchaService emojiCaptchaService;
 
@@ -320,6 +323,11 @@ public class CommonFunction {
         }
     }
 
+    private boolean checkModerationRules(AbsSender sender, Update update) throws TelegramApiException {
+        if (moderationRules.check(sender, update)) return true;
+        return aiCheckMessage.checkLocalRules(sender, update);
+    }
+
     public void mainFunc(AbsSender sender, Update update) {
         executeModeration(sender, update, () -> {
             try {
@@ -374,7 +382,8 @@ public class CommonFunction {
                             sender.execute(new DeleteMessage(update.getMessage().getChatId().toString(), update.getMessage().getMessageId()));
                             return;
                         }
-                        if (checkTextMessage(sender, update)) {
+                        if (reportInbox.onGroupMessage(sender, update.getMessage(), BaseInfo.getBotName())
+                                || checkTextMessage(sender, update)) {
                             return;
                         } else if (reportToOwner.haddle(sender, update)) {
                             return;
@@ -397,7 +406,7 @@ public class CommonFunction {
                                 return;
                             }
                         }
-                        if (!aiCheckMessage.checkLocalRules(sender, update)) {
+                        if (!checkModerationRules(sender, update)) {
                             aiTextBatch.enqueue(sender, update);
                         }
                         clearOtherInfo.clearBotCommand(sender, update);
@@ -407,7 +416,7 @@ public class CommonFunction {
                     if (pendingVerificationGuard.check(sender, update)) {
                         return;
                     }
-                    if (StringUtils.hasText(update.getMessage().getCaption()) && !aiCheckMessage.checkLocalRules(sender, update)) {
+                    if (StringUtils.hasText(update.getMessage().getCaption()) && !checkModerationRules(sender, update)) {
                         aiTextBatch.enqueue(sender, update);
                     }
                     clearOtherInfo.clearAdviceInfo(sender, update);
@@ -442,11 +451,7 @@ public class CommonFunction {
                         || "kicked".equals(update.getChatMember().getOldChatMember().getStatus())) && "member".equals(update.getChatMember().getNewChatMember().getStatus()) && (update.getChatMember().getChat().isGroupChat() || update.getChatMember().getChat().isSuperGroupChat())) {
                     // Anti-Raid 统计与 raid 模式接管
                     antiRaidService.checkRaid(sender, update);
-                    if (antiRaidService.isRaidActive(update.getChatMember().getChat().getId().toString())) {
-                        antiRaidService.handleJoinDuringRaid(sender, update);
-                    } else {
-                        newMemberIntoGroup.handleMessage(sender, update, null);
-                    }
+                    newMemberIntoGroup.handleMessage(sender, update, null);
                 }
 
                 //检测新入群Bot
@@ -454,10 +459,10 @@ public class CommonFunction {
                     botFirstIntoGroup.handleMessage(sender, update);
                     Long group = update.getMessage().getChatId();
                     if (update.getMessage().getChat().isSuperGroupChat()
-                            && HighDefenseVerification.enabled(groupInfoService.selAllByGroupId(group.toString()))
-                            && !antiRaidService.isRaidActive(group.toString())) {
+                            && HighDefenseVerification.enabled(groupInfoService.selAllByGroupId(group.toString()))) {
                         for (User newMember : update.getMessage().getNewChatMembers()) {
                             if (!Boolean.TRUE.equals(newMember.getIsBot())) {
+                                antiRaidService.checkRaid(sender, group, newMember, update.getMessage().getDate());
                                 newMemberIntoGroup.handleMessage(sender, update, newMember);
                             }
                         }
@@ -494,6 +499,7 @@ public class CommonFunction {
                     } else if (payload != null) {
                         sender.execute(sendContent.messageText(update, "这个链接无法打开。发送 /start 返回主菜单。"));
                     } else {
+                        if (botHelper.handleModerationCommand(sender, update)) return;
                         String userId = update.getMessage().getFrom().getId().toString();
                         boolean addingRule = "allow".equals(addRuleCacheMap.getKeywordsFlagForUser(userId));
                         boolean deletingRule = "candelete".equals(deleteRuleCacheMap.getDeleteKeywordFlagMap(userId));

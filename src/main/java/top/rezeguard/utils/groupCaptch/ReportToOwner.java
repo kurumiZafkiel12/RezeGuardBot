@@ -31,7 +31,7 @@ public class ReportToOwner {
         String chatId = update.getMessage().getChatId().toString();
         Integer messageId = update.getMessage().getMessageId();
         GroupInfoWithBLOBs groupInfoWithBLOBs = groupInfoService.selAllByGroupId(chatId);
-        if ("@admin".equals(update.getMessage().getText()) && "open".equals(groupInfoWithBLOBs.getReportflag())) {
+        if ("@admin".equals(update.getMessage().getText()) && groupInfoWithBLOBs != null && "open".equals(groupInfoWithBLOBs.getReportflag())) {
             Map<String, String> map = checkUser.getChatOwner(sender, update);
             String text = String.format("用户 <b><a href=\"tg://user?id=%d\">%s</a></b> 在 <b>%s</b> 召唤群主 <b><a href=\"tg://user?id=%d\">%s</a></b> 请立即查看消息！", update.getMessage().getFrom().getId(), StrUtil.concat(true, update.getMessage().getFrom().getFirstName(), update.getMessage().getFrom().getLastName()), update.getMessage().getChat().getTitle(), Long.valueOf(map.get("ownerId")), map.get("ownerName"));
             SendMessage notification = new SendMessage();

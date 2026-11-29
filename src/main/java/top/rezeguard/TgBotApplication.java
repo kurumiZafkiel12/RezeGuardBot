@@ -16,6 +16,9 @@ import top.rezeguard.bot.TgLongPollingBot;
 import top.rezeguard.bot.TgWebhookBot;
 import top.rezeguard.entity.BaseInfo;
 import top.rezeguard.handleService.HighDefenseVerification;
+import top.rezeguard.handleService.AntiRaidService;
+import top.rezeguard.handleService.ModerationRules;
+import top.rezeguard.handleService.ReportInbox;
 import top.rezeguard.entity.InitWebhook;
 import javax.annotation.PostConstruct;
 import java.util.Arrays;
@@ -38,6 +41,10 @@ public class TgBotApplication implements CommandLineRunner {
     @Autowired
     private HighDefenseVerification highDefenseVerification;
 
+    @Autowired private AntiRaidService antiRaidService;
+    @Autowired private ReportInbox reportInbox;
+    @Autowired private ModerationRules moderationRules;
+
     private final List<String> allowed_Update = Arrays.asList("update_id", "message", "edited_message", "channel_post", "edited_channel_post", "inline_query", "chosen_inline_result", "callback_query", "shipping_query", "pre_checkout_query", "poll", "poll_answer", "my_chat_member", "chat_member", "chat_join_request");
 
     public static void main(String[] args) {
@@ -53,6 +60,9 @@ public class TgBotApplication implements CommandLineRunner {
     @Override
     public void run(String... args) throws Exception {
         highDefenseVerification.initialize();
+        antiRaidService.initialize();
+        reportInbox.initialize();
+        moderationRules.initialize();
         if ("longPolling".equals(BaseInfo.getBotMode())) {
             tgLongPollingBot.setBotToken(BaseInfo.getBotToken());
             BaseInfo.setTelegramBotIdentity(tgLongPollingBot.execute(new GetMe()));
@@ -61,6 +71,7 @@ public class TgBotApplication implements CommandLineRunner {
             TelegramBotsApi botsApi = new TelegramBotsApi(DefaultBotSession.class);
             botsApi.registerBot(tgLongPollingBot);
             highDefenseVerification.startRetries(tgLongPollingBot);
+            antiRaidService.startRecovery(tgLongPollingBot);
             log.info("longPolling模式已启动");
         } else if ("webhook".equals(BaseInfo.getBotMode())) {
             tgWebhookBot.setBotToken(BaseInfo.getBotToken());
@@ -70,6 +81,7 @@ public class TgBotApplication implements CommandLineRunner {
             TelegramBotsApi telegramBotsApi = new TelegramBotsApi(DefaultBotSession.class);
             telegramBotsApi.registerBot(tgWebhookBot, setWebhook);
             highDefenseVerification.startRetries(tgWebhookBot);
+            antiRaidService.startRecovery(tgWebhookBot);
             if (InitWebhook.diySetWebhook(BaseInfo.getBotToken(),BaseInfo.getBotPath(),allowed_Update)){
                 log.info("webhook模式已启动");
             }

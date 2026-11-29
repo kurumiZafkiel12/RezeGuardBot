@@ -36,10 +36,19 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class BotHelperGroupAccessTest {
     @Mock private AuditLogService auditLogs;
+    @Mock private ModerationConsole moderationConsole;
     @Mock private AddRuleCacheMap sessions;
     @Mock private SendContent content;
     @Mock private AbsSender sender;
     @InjectMocks private BotHelper bot;
+
+    @Test
+    void moderationWorkspaceDoesNotRunGroupCallbacks() throws Exception {
+        Update update = auditCallback(-1001L, "supergroup");
+        update.getCallbackQuery().setData("mod:deleteYes:7");
+        bot.handleCallbackQuery(sender, update);
+        verifyNoInteractions(moderationConsole);
+    }
 
     @Test
     void auditHistoryIsUnavailableFromGroupChat() throws Exception {

@@ -1,237 +1,288 @@
 package top.rezeguard.handleService;
 
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.scheduling.TaskScheduler;
 import org.springframework.stereotype.Service;
-import org.springframework.util.StringUtils;
-import org.telegram.telegrambots.meta.api.methods.AnswerCallbackQuery;
-import org.telegram.telegrambots.meta.api.methods.ParseMode;
 import org.telegram.telegrambots.meta.api.methods.groupadministration.CreateChatInviteLink;
+import org.telegram.telegrambots.meta.api.methods.groupadministration.GetChatMember;
+import org.telegram.telegrambots.meta.api.methods.groupadministration.RestrictChatMember;
+import org.telegram.telegrambots.meta.api.methods.groupadministration.RevokeChatInviteLink;
 import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
-import org.telegram.telegrambots.meta.api.methods.updatingmessages.EditMessageText;
 import org.telegram.telegrambots.meta.api.objects.CallbackQuery;
+import org.telegram.telegrambots.meta.api.objects.ChatPermissions;
 import org.telegram.telegrambots.meta.api.objects.Update;
+import org.telegram.telegrambots.meta.api.objects.User;
+import org.telegram.telegrambots.meta.api.objects.ChatMemberUpdated;
 import org.telegram.telegrambots.meta.api.objects.chatmember.ChatMember;
 import org.telegram.telegrambots.meta.api.objects.replykeyboard.InlineKeyboardMarkup;
 import org.telegram.telegrambots.meta.api.objects.replykeyboard.buttons.InlineKeyboardButton;
 import org.telegram.telegrambots.meta.bots.AbsSender;
 import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
-import top.rezeguard.entity.GroupInfoWithBLOBs;
+import org.telegram.telegrambots.meta.api.methods.AnswerCallbackQuery;
+import top.rezeguard.entity.BaseInfo;
+import top.rezeguard.entity.GroupInfo;
 import top.rezeguard.sqlService.AuditLogService;
+import top.rezeguard.sqlService.BotRecordService;
 import top.rezeguard.sqlService.GroupInfoService;
-import top.rezeguard.utils.AdminList;
-import top.rezeguard.utils.TimerDelete;
-import top.rezeguard.utils.groupCaptch.RestrictOrUnrestrictUser;
 
-import java.time.Duration;
 import java.time.Instant;
-import java.util.ArrayDeque;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.Deque;
-import java.util.Iterator;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.List;
+import java.util.Objects;
+import java.util.stream.IntStream;
 
-/**
- * Anti-Raid 防轰炸:
- * 滑窗统计入群事件,短时间大量进群判定为 raid → 自动创建"审批制"邀请链接并告警,
- * raid 模式期间新成员直接限制发言等待管理员审批,管理员可一键解除。
- * 配置:groupinfo.antiraidflag(open/close) + antiraidsetting("秒,人数",默认 "60,5")。
- */
 @Slf4j
 @Service
 public class AntiRaidService {
+    private static final int RAID_SECONDS = 1800;
+    private final JdbcTemplate db;
+    private final GroupInfoService groups;
+    private final BotRecordService records;
+    private final AuditLogService audit;
+    private final TaskScheduler scheduler;
+    private final Object[] locks = IntStream.range(0, 64).mapToObj(i -> new Object()).toArray();
 
-    private static final String DEFAULT_SETTING = "60,5";
-    private static final long DEFAULT_WINDOW_SECONDS = 60;
-    private static final int DEFAULT_THRESHOLD = 5;
+    public AntiRaidService(JdbcTemplate db, GroupInfoService groups, BotRecordService records,
+                           AuditLogService audit, TaskScheduler scheduler) {
+        this.db = db;
+        this.groups = groups;
+        this.records = records;
+        this.audit = audit;
+        this.scheduler = scheduler;
+    }
 
-    /**
-     * raid 触发后模式持续时间(分钟)。
-     */
-    private static final int RAID_ACTIVE_MINUTES = 30;
+    public void initialize() {
+        db.execute("CREATE TABLE IF NOT EXISTS raid_incident (group_id BIGINT PRIMARY KEY,"
+                + " ends_at BIGINT NOT NULL, invite_url VARCHAR(255), cleared_at BIGINT NOT NULL DEFAULT 0) ENGINE=InnoDB");
+        db.execute("CREATE TABLE IF NOT EXISTS raid_join (group_id BIGINT NOT NULL, user_id BIGINT NOT NULL,"
+                + " joined_at BIGINT NOT NULL, PRIMARY KEY(group_id,user_id), KEY raid_join_time(joined_at)) ENGINE=InnoDB");
+        db.execute("CREATE TABLE IF NOT EXISTS raid_restriction (group_id BIGINT NOT NULL, user_id BIGINT NOT NULL,"
+                + " until_at INT NOT NULL, retry_at BIGINT NOT NULL DEFAULT 0, PRIMARY KEY(group_id,user_id),"
+                + " KEY raid_restriction_retry(retry_at)) ENGINE=InnoDB");
+    }
 
-    private static final int ALERT_TTL_SECONDS = RAID_ACTIVE_MINUTES * 60;
+    public void startRecovery(AbsSender sender) {
+        scheduler.scheduleWithFixedDelay(() -> recover(sender), 15000);
+    }
 
-    /**
-     * 每群入群时间滑窗:gid -> Deque<Instant>。
-     */
-    private final ConcurrentHashMap<String, Deque<Instant>> joinWindows = new ConcurrentHashMap<>();
-
-    /**
-     * raid 模式生效截止时间:gid -> Instant。
-     */
-    private final ConcurrentHashMap<String, Instant> raidActiveUntil = new ConcurrentHashMap<>();
-
-    @Autowired
-    private GroupInfoService groupInfoService;
-
-    @Autowired
-    private RestrictOrUnrestrictUser restrictOrUnrestrictUser;
-
-    @Autowired
-    private TimerDelete timerDelete;
-
-    @Autowired
-    private AdminList adminList;
-
-    @Autowired
-    private AuditLogService auditLogService;
-
-    /**
-     * chat_member 入群事件入口:统计滑窗并判断是否触发 raid。
-     */
     public void checkRaid(AbsSender sender, Update update) throws TelegramApiException {
-        ChatMember member = update.getChatMember().getNewChatMember();
-        if (member.getUser() == null || Boolean.TRUE.equals(member.getUser().getIsBot())) {
-            return;
+        ChatMemberUpdated change = update.getChatMember();
+        if (change.getChat().isSuperGroupChat()) {
+            checkRaid(sender, change.getChat().getId(), change.getNewChatMember().getUser(), change.getDate());
         }
-        String groupId = update.getChatMember().getChat().getId().toString();
-        GroupInfoWithBLOBs groupInfo = groupInfoService.selAllByGroupId(groupId);
-        if (groupInfo == null || !"open".equals(groupInfo.getAntiraidflag())) {
-            return;
-        }
-        long windowSeconds = DEFAULT_WINDOW_SECONDS;
-        int threshold = DEFAULT_THRESHOLD;
-        String setting = groupInfo.getAntiraidsetting();
-        if (StringUtils.hasText(setting) && setting.contains(",")) {
+    }
+
+    public void checkRaid(AbsSender sender, long group, User user, long eventAt) throws TelegramApiException {
+        if (user == null || Boolean.TRUE.equals(user.getIsBot())) return;
+        synchronized (lock(group)) {
+            GroupInfo settings = groups.selAllByGroupId(Long.toString(group));
+            if (settings == null || !"open".equals(settings.getAntiraidflag())) return;
+            int[] policy = policy(settings.getAntiraidsetting());
+            long now = now();
+            if (eventAt < now - policy[0] || eventAt > now + 10) return;
+            db.update("INSERT INTO raid_join(group_id,user_id,joined_at) VALUES(?,?,?)"
+                    + " ON DUPLICATE KEY UPDATE joined_at=GREATEST(joined_at,?)", group, user.getId(), eventAt, eventAt);
+            if (activeUntil(group) > now) return;
+            Integer count = db.queryForObject("SELECT COUNT(*) FROM raid_join WHERE group_id=? AND joined_at>=?",
+                    Integer.class, group, now - policy[0]);
+            if (count == null || count < policy[1]) return;
+            long end = now + RAID_SECONDS;
+            db.update("INSERT INTO raid_incident(group_id,ends_at) VALUES(?,?) ON DUPLICATE KEY UPDATE"
+                    + " ends_at=?,invite_url=NULL,cleared_at=0", group, end, end);
+            audit.record(Long.toString(group), null, "RAID_TRIGGERED", "短时集中入群，保护已开启", null, null);
             try {
-                windowSeconds = Long.parseLong(setting.split(",")[0].trim());
-                threshold = Integer.parseInt(setting.split(",")[1].trim());
-            } catch (NumberFormatException e) {
-                log.warn("antiraidsetting 配置非法,使用默认值: {}", setting);
+                CreateChatInviteLink link = CreateChatInviteLink.builder().chatId(Long.toString(group))
+                        .name("Reze Anti-Raid").createsJoinRequest(true).expireDate(Math.toIntExact(end)).build();
+                db.update("UPDATE raid_incident SET invite_url=? WHERE group_id=? AND ends_at=?",
+                        sender.execute(link).getInviteLink(), group, end);
+            } catch (TelegramApiException e) {
+                log.warn("Anti-Raid 无法创建审批链接：group={}", group, e);
+            }
+            try {
+                sender.execute(SendMessage.builder().chatId(Long.toString(group))
+                    .text("检测到集中入群，已开启临时保护。管理员可在蕾塞私聊的「Anti-Raid」查看和结束本轮。")
+                    .replyMarkup(new InlineKeyboardMarkup(
+                            List.of(List.of(InlineKeyboardButton.builder()
+                                    .text("打开私聊群设置").url("https://t.me/" + BaseInfo.getBotName() + "?start=_groupId" + group).build()))))
+                    .build());
+            } catch (TelegramApiException e) {
+                log.warn("Anti-Raid 提示发送失败：group={}", group, e);
             }
         }
-        Instant now = Instant.now();
-        Deque<Instant> window = joinWindows.computeIfAbsent(groupId, k -> new ArrayDeque<>());
-        boolean raidTriggered;
-        synchronized (window) {
-            window.addLast(now);
-            Iterator<Instant> it = window.iterator();
-            while (it.hasNext()) {
-                if (Duration.between(it.next(), now).getSeconds() > windowSeconds) {
-                    it.remove();
-                } else {
-                    break;
+    }
+
+    static int[] policy(String value) {
+        if (value != null) {
+            String[] fields = value.split(",", -1);
+            if (fields.length == 2) {
+                try {
+                    int seconds = Integer.parseInt(fields[0].trim());
+                    int count = Integer.parseInt(fields[1].trim());
+                    if (seconds >= 10 && seconds <= 600 && count >= 2 && count <= 100) return new int[]{seconds, count};
+                } catch (NumberFormatException ignored) {
+                    // Use defaults for invalid legacy settings.
                 }
             }
-            raidTriggered = window.size() >= threshold && !isRaidActive(groupId);
         }
-        if (raidTriggered) {
-            triggerRaidMode(sender, groupId, threshold, windowSeconds);
+        return new int[]{60, 5};
+    }
+
+    public boolean isRaidActive(String group) {
+        return activeUntil(Long.parseLong(group)) > now();
+    }
+
+    public long currentEnd(long group) {
+        long end = activeUntil(group);
+        return end > now() ? end : 0;
+    }
+
+    private long activeUntil(long group) {
+        List<Long> times = db.queryForList("SELECT ends_at FROM raid_incident WHERE group_id=? AND cleared_at=0",
+                Long.class, group);
+        return times.isEmpty() ? 0 : times.get(0);
+    }
+
+    public boolean handleJoinDuringRaid(AbsSender sender, long group, User user, long joinedAt) {
+        if (user == null || Boolean.TRUE.equals(user.getIsBot())) return false;
+        synchronized (lock(group)) {
+            long end = activeUntil(group);
+            if (end == 0) return false;
+            GroupInfo settings = groups.selAllByGroupId(Long.toString(group));
+            if (settings == null || !"open".equals(settings.getAntiraidflag())) return false;
+            // Telegram otherwise interprets very short durations as permanent restrictions.
+            if (end - now() < 45) return false;
+            try {
+                ChatMember current = member(sender, group, user.getId());
+                if (HighDefenseVerification.ownsMute(Math.toIntExact(end), current)) {
+                    return db.queryForObject("SELECT COUNT(*) FROM raid_restriction WHERE group_id=? AND user_id=? AND until_at=?",
+                            Integer.class, group, user.getId(), end) > 0;
+                }
+                if (!"member".equals(current.getStatus())) return false;
+                int until = Math.toIntExact(end);
+                db.update("INSERT INTO raid_restriction(group_id,user_id,until_at) VALUES(?,?,?)"
+                        + " ON DUPLICATE KEY UPDATE until_at=?, retry_at=0", group, user.getId(), until, until);
+                // Persist intent first so a restart after Telegram accepts the request can still recover it.
+                if (!apply(sender, group, user.getId(), until, false)) return false;
+                records.addUserRecord(Long.toString(group), user.getId().toString(), Long.toString(joinedAt));
+                audit.record(Long.toString(group), user.getId().toString(), "RAID_JOIN_RESTRICT",
+                        "限制到本轮结束", null, null);
+                return true;
+            } catch (TelegramApiException e) {
+                log.warn("Anti-Raid 限制失败：group={}, user={}", group, user.getId(), e);
+                return false;
+            }
         }
     }
 
-    public boolean isRaidActive(String groupId) {
-        Instant until = raidActiveUntil.get(groupId);
-        if (until == null) {
-            return false;
-        }
-        if (Instant.now().isAfter(until)) {
-            raidActiveUntil.remove(groupId);
-            return false;
-        }
-        return true;
-    }
-
-    /**
-     * raid 模式期间的入群处理:直接永久限制发言等待管理员审批,替代常规验证码流程。
-     */
-    public void handleJoinDuringRaid(AbsSender sender, Update update) throws TelegramApiException {
-        ChatMember member = update.getChatMember().getNewChatMember();
-        Long userId = member.getUser().getId();
-        String firstName = member.getUser().getFirstName();
-        String groupId = update.getChatMember().getChat().getId().toString();
-        restrictOrUnrestrictUser.restrictUser(sender, userId, groupId, 0L);
-        auditLogService.record(groupId, userId.toString(), "RAID_JOIN_RESTRICT", "Anti-Raid模式生效中,新成员已被限制", null, null);
-        String text = String.format("⛔ <b>Anti-Raid 模式生效中</b>\n新成员 <b><a href=\"tg://user?id=%d\">%s</a></b> 已被自动限制发言，请管理员审批。", userId, firstName);
-        SendMessage notification = new SendMessage();
-        notification.setChatId(groupId);
-        notification.setText(text);
-        notification.setParseMode(ParseMode.HTML);
-        timerDelete.sendTimedMessage(sender, notification, 90);
-    }
-
-    /**
-     * 触发 raid:创建审批制邀请链接 + 发告警(带一键解除按钮)。
-     */
-    private void triggerRaidMode(AbsSender sender, String groupId, int threshold, long windowSeconds) throws TelegramApiException {
-        raidActiveUntil.put(groupId, Instant.now().plusSeconds(RAID_ACTIVE_MINUTES * 60));
-        auditLogService.record(groupId, null, "RAID_TRIGGERED",
-                String.format("%d秒内%d人进群,自动进入Anti-Raid模式", windowSeconds, threshold), null, null);
-        log.warn("触发Anti-Raid: groupId={}, {}人/{}秒", groupId, threshold, windowSeconds);
-
-        String inviteUrl = createJoinRequestInviteLink(sender, groupId);
-
-        SendMessage alert = new SendMessage();
-        alert.setChatId(groupId);
-        StringBuilder text = new StringBuilder("🚨 <b>Anti-Raid 已自动触发</b>\n")
-                .append(String.format("检测到 <b>%d 秒内 %d 人</b> 短时间集中进群。\n", windowSeconds, threshold))
-                .append(String.format("未来 <b>%d 分钟</b> 内新成员将被自动限制发言，等待管理员审批。\n", RAID_ACTIVE_MINUTES));
-        if (inviteUrl != null) {
-            text.append("已生成审批制邀请链接,请管理员将其设为群入群链接:");
-        }
-        alert.setText(text.toString());
-        alert.setParseMode(ParseMode.HTML);
-
-        InlineKeyboardButton offButton = InlineKeyboardButton.builder()
-                .text("🔓解除Anti-Raid")
-                .callbackData("raidOff_" + groupId)
-                .build();
-        java.util.List<java.util.List<InlineKeyboardButton>> keyboard = new ArrayList<>();
-        keyboard.add(Collections.singletonList(offButton));
-        if (inviteUrl != null) {
-            keyboard.add(Collections.singletonList(
-                    InlineKeyboardButton.builder().text("📋审批制邀请链接").url(inviteUrl).build()));
-        }
-        alert.setReplyMarkup(new InlineKeyboardMarkup(keyboard));
-        timerDelete.sendTimedMessage(sender, alert, ALERT_TTL_SECONDS);
-    }
-
-    private String createJoinRequestInviteLink(AbsSender sender, String groupId) {
-        try {
-            CreateChatInviteLink createLink = CreateChatInviteLink.builder()
-                    .chatId(groupId)
-                    .name("Anti-Raid 审批制链接")
-                    .createsJoinRequest(true)
-                    .build();
-            return sender.execute(createLink).getInviteLink();
-        } catch (Exception e) {
-            log.error("创建审批制邀请链接失败: groupId={}", groupId, e);
-            return null;
+    public boolean stop(long group, long actor, long expectedEnd) {
+        synchronized (lock(group)) {
+            if (db.update("UPDATE raid_incident SET cleared_at=? WHERE group_id=? AND cleared_at=0 AND ends_at=? AND ends_at>?",
+                    now(), group, expectedEnd, now()) == 0) return false;
+            db.update("DELETE FROM raid_join WHERE group_id=?", group);
+            audit.record(Long.toString(group), Long.toString(actor), "RAID_LIFTED", "管理员结束本轮临时保护", null, null);
+            return true;
         }
     }
 
-    /**
-     * 处理 "raidOff_<gid>" 回调:仅管理员,解除 raid 模式。
-     */
+    public String status(long group) {
+        return db.query("SELECT ends_at, invite_url, cleared_at FROM raid_incident WHERE group_id=?", rs -> {
+            if (!rs.next()) return "当前没有 Anti-Raid 事件。";
+            long end = rs.getLong(1);
+            boolean active = rs.getLong(3) == 0 && end > now();
+            String link = rs.getString(2);
+            return (active ? "保护中，约 " + (end - now() + 59) / 60 + " 分钟后结束。" : "本轮保护已结束。")
+                    + (active && link != null ? "\n审批制链接：" + link : "");
+        }, group);
+    }
+
+    public int tracked(long group) {
+        return Objects.requireNonNull(db.queryForObject("SELECT COUNT(*) FROM raid_restriction WHERE group_id=?",
+                Integer.class, group));
+    }
+
+    private void recover(AbsSender sender) {
+        long now = now();
+        db.update("DELETE FROM raid_join WHERE joined_at < ?", now - 610);
+        db.update("UPDATE raid_incident SET invite_url=NULL WHERE invite_url IS NOT NULL AND ends_at<=?", now);
+        List<Long> stopped = db.queryForList("SELECT group_id FROM raid_incident"
+                + " WHERE cleared_at>0 AND ends_at>? AND invite_url IS NOT NULL ORDER BY cleared_at LIMIT 25", Long.class, now);
+        for (Long group : stopped) {
+            synchronized (lock(group)) {
+                List<String> urls = db.queryForList("SELECT invite_url FROM raid_incident"
+                        + " WHERE group_id=? AND cleared_at>0 AND invite_url IS NOT NULL", String.class, group);
+                if (urls.isEmpty()) continue;
+                try {
+                    sender.execute(RevokeChatInviteLink.builder().chatId(group.toString()).inviteLink(urls.get(0)).build());
+                    db.update("UPDATE raid_incident SET invite_url=NULL WHERE group_id=? AND cleared_at>0", group);
+                } catch (TelegramApiException e) {
+                    // The invitation still has a Telegram-side expiration timestamp.
+                    log.debug("Anti-Raid 审批链接待撤销：group={}", group);
+                }
+            }
+        }
+        db.update("DELETE FROM raid_restriction WHERE until_at <= ?", now);
+        List<long[]> due = db.query("SELECT r.group_id,r.user_id,r.until_at FROM raid_restriction r"
+                        + " JOIN raid_incident i ON i.group_id=r.group_id"
+                        + " WHERE r.retry_at<=? AND (i.cleared_at>0 OR r.until_at<>i.ends_at)"
+                        + " ORDER BY r.retry_at LIMIT 25",
+                (rs, row) -> new long[]{rs.getLong(1),rs.getLong(2),rs.getLong(3)}, now);
+        for (long[] row : due) {
+            long group = row[0], user = row[1];
+            int until = Math.toIntExact(row[2]);
+            synchronized (lock(group)) {
+                try {
+                    if (activeUntil(group) == until) continue;
+                    if (HighDefenseVerification.ownsMute(until, member(sender, group, user))) {
+                        if (!apply(sender, group, user, 0, true)) {
+                            defer(group, user, until);
+                            continue;
+                        }
+                        audit.record(Long.toString(group), Long.toString(user), "RAID_RESTORED",
+                                "Telegram 已确认解除本轮限制", null, null);
+                    }
+                    db.update("DELETE FROM raid_restriction WHERE group_id=? AND user_id=? AND until_at=?", group, user, until);
+                } catch (TelegramApiException e) {
+                    defer(group, user, until);
+                    log.warn("Anti-Raid 恢复待重试：group={}, user={}", group, user, e);
+                }
+            }
+        }
+    }
+
+    private void defer(long group, long user, int until) {
+        db.update("UPDATE raid_restriction SET retry_at=? WHERE group_id=? AND user_id=? AND until_at=?",
+                now() + 15, group, user, until);
+    }
+
     public void handleRaidOff(AbsSender sender, Update update, AnswerCallbackQuery answer) throws TelegramApiException {
-        CallbackQuery callbackQuery = update.getCallbackQuery();
-        String groupId = callbackQuery.getData().substring("raidOff_".length());
-        boolean isAdmin = "GroupAnonymousBot".equals(callbackQuery.getFrom().getUserName());
-        if (!isAdmin) {
-            for (ChatMember admin : adminList.getAdmins(sender, groupId)) {
-                if (admin.getUser().getId().equals(callbackQuery.getFrom().getId())) {
-                    isAdmin = true;
-                    break;
-                }
-            }
-        }
-        if (!isAdmin) {
-            answer.setText("❌你无权执行该操作！");
-            sender.execute(answer);
-            return;
-        }
-        raidActiveUntil.remove(groupId);
-        auditLogService.record(groupId, null, "RAID_LIFTED", "管理员解除Anti-Raid模式", null, null);
-        EditMessageText edit = new EditMessageText();
-        edit.setChatId(groupId);
-        edit.setMessageId(callbackQuery.getMessage().getMessageId());
-        edit.setText("✅ Anti-Raid 模式已解除,新成员恢复正常入群流程。");
-        edit.setParseMode(ParseMode.HTML);
-        edit.setReplyMarkup(new InlineKeyboardMarkup(new ArrayList<>()));
-        sender.execute(edit);
-        answer.setText("已解除Anti-Raid模式");
+        CallbackQuery query = update.getCallbackQuery();
+        answer.setText(query.getMessage() == null ? "入口已过期。" : "请在私聊群设置中结束 Anti-Raid。");
         sender.execute(answer);
+    }
+
+    private ChatMember member(AbsSender sender, long group, long user) throws TelegramApiException {
+        return sender.execute(GetChatMember.builder().chatId(Long.toString(group)).userId(user).build());
+    }
+
+    private boolean apply(AbsSender sender, long group, long user, int until, boolean allow) throws TelegramApiException {
+        ChatPermissions permissions = ChatPermissions.builder()
+                .canSendMessages(allow).canSendAudios(allow).canSendDocuments(allow).canSendPhotos(allow)
+                .canSendVideos(allow).canSendVideoNotes(allow).canSendVoiceNotes(allow).canSendPolls(allow)
+                .canSendOtherMessages(allow).canAddWebPagePreviews(allow).canChangeInfo(allow)
+                .canInviteUsers(allow).canPinMessages(allow).canManageTopics(allow).build();
+        RestrictChatMember op = new RestrictChatMember();
+        op.setChatId(Long.toString(group));
+        op.setUserId(user);
+        op.setPermissions(permissions);
+        if (!allow) op.setUntilDate(until);
+        return Boolean.TRUE.equals(sender.execute(op));
+    }
+
+    private Object lock(long group) {
+        return locks[Math.floorMod(Long.hashCode(group), locks.length)];
+    }
+
+    private static long now() {
+        return Instant.now().getEpochSecond();
     }
 }

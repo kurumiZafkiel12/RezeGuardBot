@@ -19,6 +19,7 @@ import top.rezeguard.entity.BotRecord;
 import top.rezeguard.entity.GroupInfoWithBLOBs;
 import top.rezeguard.entity.KeywordsFormat;
 import top.rezeguard.handleService.AiRateLimiter;
+import top.rezeguard.handleService.ModerationRules;
 import top.rezeguard.handleService.MessageHandle;
 import top.rezeguard.handleService.OpenAiApiService;
 import top.rezeguard.sqlService.AuditLogService;
@@ -69,6 +70,8 @@ public class AiCheckMessage {
     @Autowired
     private AuditStatus status;
 
+    @Autowired private ModerationRules moderationRules;
+
     public boolean checkLocalRules(AbsSender sender, Update update) throws TelegramApiException {
         List<KeywordsFormat> rules = matchList.createBanKeyDeleteOptionList(update);
         return rules != null && messageHandle.processUserMessage(sender, update, rules);
@@ -76,7 +79,7 @@ public class AiCheckMessage {
 
     public void reviewText(AbsSender sender, String groupId, String userId, String firstName,
                            List<Integer> messageIds, String content, BotRecord botRecord) throws TelegramApiException {
-        if (botRecord.getNormalcount() != null && botRecord.getNormalcount() >= 5) {
+        if (botRecord.getNormalcount() != null && botRecord.getNormalcount() >= 5 && !moderationRules.observing(groupId)) {
             status.record(groupId, AuditStatus.Outcome.TRUSTED);
             return;
         }
@@ -122,6 +125,7 @@ public class AiCheckMessage {
         if (botRecord.getViolationcount() == null || botRecord.getViolationcount() < 5) {
             return false;
         }
+        if (moderationRules.observing(groupId)) return false;
         SendMessage notification = buildViolationLimitNotification(groupId, userId, firstName);
         deleteBatch(sender, groupId, messageIds);
         timerDelete.deleteMessageImmediatelyAndNotifyAfterDelay(sender, notification, groupId, null, Long.valueOf(userId), 90);
@@ -145,6 +149,10 @@ public class AiCheckMessage {
     public void handleAiVerdict(AbsSender sender, String groupId, String userId, String firstName,
                                 List<Integer> messageIds, BotRecord botRecord, String content, Integer spamChance,
                                 String spamReason, String modelReply) throws TelegramApiException {
+        if (moderationRules.observing(groupId)) {
+            if (spamChance >= 6) moderationRules.observed(groupId, userId, messageIds.get(0), "AI 文字分数 " + spamChance);
+            return;
+        }
         BotRecord botRecord1 = new BotRecord();
         if (spamChance >= 6) {
             String text = String.format("用户 <b><a href=\"tg://user?id=%s\">%s</a></b> 发送的文字被 AI 判定为违规，判断原因如下：\n<tg-spoiler>%s</tg-spoiler>", userId, HtmlUtils.htmlEscape(firstName), HtmlUtils.htmlEscape(spamReason == null ? "" : spamReason));

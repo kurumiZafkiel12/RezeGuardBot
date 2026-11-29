@@ -1,0 +1,221 @@
+package top.rezeguard.handleService;
+
+import org.springframework.stereotype.Service;
+import org.telegram.telegrambots.meta.api.methods.CopyMessage;
+import org.telegram.telegrambots.meta.api.methods.updatingmessages.EditMessageText;
+import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
+import org.telegram.telegrambots.meta.api.objects.Update;
+import org.telegram.telegrambots.meta.bots.AbsSender;
+import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
+import top.rezeguard.entity.KeywordsFormat;
+import top.rezeguard.utils.SendContent;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.stream.Collectors;
+
+@Service
+public class ModerationConsole {
+    private final AntiRaidService raid;
+    private final ReportInbox reports;
+    private final ModerationRules rules;
+    private final SendContent content;
+
+    public ModerationConsole(AntiRaidService raid, ReportInbox reports, ModerationRules rules, SendContent content) {
+        this.raid = raid;
+        this.reports = reports;
+        this.rules = rules;
+        this.content = content;
+    }
+
+    public String open(AbsSender sender, Update update, String group, long actor, String callback) throws TelegramApiException {
+        String[] parts = callback.split(":", -1);
+        if (parts.length < 2 || parts.length > 3) return "入口无效。";
+        long groupId = Long.parseLong(group);
+        String action = parts[1];
+        String footer = "";
+        long id = 0;
+        if (parts.length == 3) {
+            try {
+                id = Long.parseLong(parts[2]);
+                if (id <= 0) return "入口无效。";
+            } catch (NumberFormatException ignored) {
+                return "入口无效。";
+            }
+        }
+        switch (action) {
+            case "desk":
+                render(sender, update, "群管工作台\n选择要处理的事项。", List.of(
+                        "Anti-Raid##mod:raid%%举报待办##mod:pending", "文字规则与观察##mod:rules",
+                        "返回防护概览##protectionOverview"));
+                return null;
+            case "raidConfirm":
+                if (id == 0) return "本轮保护已结束。";
+                render(sender, update, "结束这轮 Anti-Raid？\n新的入群事件将恢复正常流程，系统会尝试清理这轮的临时限制。",
+                        List.of("确认结束##mod:raidStop:" + id, "返回##mod:raid"));
+                return null;
+            case "raidStop":
+                footer = raid.stop(groupId, actor, id) ? "已结束本轮保护，临时限制将自动恢复。" : "此轮保护已结束或已更换。";
+                // Fall through to the current incident.
+            case "raid":
+                List<String> raidButtons = new ArrayList<>();
+                long end = raid.currentEnd(groupId);
+                if (end > 0) raidButtons.add("结束本轮##mod:raidConfirm:" + end);
+                raidButtons.add("返回工作台##mod:desk");
+                render(sender, update, "Anti-Raid\n" + raid.status(groupId)
+                        + "\n当前追踪的临时限制：" + raid.tracked(groupId) + suffix(footer), raidButtons);
+                return null;
+            case "pending":
+            case "closed":
+                reportList(sender, update, groupId, "closed".equals(action), id);
+                return null;
+            case "delete":
+                ReportInbox.Report report = reports.find(groupId, id);
+                if (report == null) return "找不到该举报。";
+                render(sender, update, "确认删除举报 #" + id + " 的原消息？\n目标消息 ID：" + report.message,
+                        List.of("确认删除##mod:deleteYes:" + id, "返回##mod:case:" + id));
+                return null;
+            case "deleteYes":
+            case "dismiss":
+                footer = reports.decide(sender, groupId, id, actor, "deleteYes".equals(action));
+                reportDetails(sender, update, groupId, id, footer);
+                return null;
+            case "evidence":
+                ReportInbox.Report entry = reports.find(groupId, id);
+                if (entry == null) return "找不到该举报。";
+                try {
+                    sender.execute(CopyMessage.builder().chatId(Long.toString(actor)).fromChatId(group)
+                            .messageId(entry.message).build());
+                    return "原消息已发到当前私聊。";
+                } catch (TelegramApiException e) {
+                    return "原消息已不可用，或 Telegram 禁止复制。";
+                }
+            case "case":
+                reportDetails(sender, update, groupId, id, "");
+                return null;
+            case "observe":
+            case "enforce":
+                rules.setMode(group, actor, "observe".equals(action));
+                ruleSettings(sender, update, group);
+                return null;
+            case "dupOn":
+            case "dupOff":
+                rules.setDuplicates(group, actor, "dupOn".equals(action));
+                ruleSettings(sender, update, group);
+                return null;
+            case "rules":
+                ruleSettings(sender, update, group);
+                return null;
+            case "ruleList":
+                List<ModerationRules.Rule> entries = rules.list(group);
+                String rows = entries.stream().map(rule -> "#" + rule.id + " " + rule.kind + " · " + rule.value)
+                        .collect(Collectors.joining("\n"));
+                render(sender, update, "文字规则\n" + (rows.isEmpty() ? "暂无规则。" : rows),
+                        List.of("返回规则设置##mod:rules"));
+                return null;
+            default:
+                return "入口无效。";
+        }
+    }
+
+    public boolean command(AbsSender sender, Update update, String group, long user, String input)
+            throws TelegramApiException {
+        String[] parts = input.trim().split("\\s+", 3);
+        String result;
+        if ("/myreports".equalsIgnoreCase(parts[0])) {
+            List<String> mine = reports.mine(user);
+            result = mine.isEmpty() ? "你暂无举报记录。" : "我的举报\n" + String.join("\n", mine);
+        } else if (group == null) {
+            result = "请先在私聊管理菜单中打开你有权限管理的群。";
+        } else {
+            try {
+                if ("/ruletest".equalsIgnoreCase(parts[0]) && parts.length >= 2) {
+                    String sample = input.substring(input.indexOf(parts[0]) + parts[0].length()).trim();
+                    String hit = rules.preview(group, sample);
+                    result = hit == null ? "未命中当前群的本地文字规则。" : "样例命中 " + hit;
+                } else if ("/ruleadd".equalsIgnoreCase(parts[0]) && parts.length == 3) {
+                    result = rules.add(group, user, parts[1].toLowerCase(java.util.Locale.ROOT), parts[2])
+                            ? "规则已保存。" : "相同规则已存在。";
+                } else if ("/ruledel".equalsIgnoreCase(parts[0]) && parts.length == 2 && parts[1].matches("[0-9]{1,18}")) {
+                    result = rules.remove(group, user, Long.parseLong(parts[1])) ? "规则已删除。" : "当前群中没有这条规则。";
+                } else {
+                    result = "用法：/ruleadd 类型 内容，、/ruledel 规则编号，或 /ruletest 测试文字。";
+                }
+            } catch (IllegalArgumentException e) {
+                result = e.getMessage();
+            }
+        }
+        sender.execute(SendMessage.builder().chatId(Long.toString(user)).text(result)
+                .disableWebPagePreview(true).build());
+        return true;
+    }
+
+    private void reportList(AbsSender sender, Update update, long group, boolean closed, long before) throws TelegramApiException {
+        List<ReportInbox.Report> entries = reports.list(group, closed, before == 0 ? Long.MAX_VALUE : before);
+        List<String> buttons = new ArrayList<>();
+        List<ReportInbox.Report> visible = entries.subList(0, Math.min(8, entries.size()));
+        for (ReportInbox.Report report : visible) {
+            buttons.add("#" + report.id + " · " + ReportInbox.label(report.state) + "##mod:case:" + report.id);
+        }
+        if (entries.size() > 8) {
+            buttons.add("下一页##mod:" + (closed ? "closed" : "pending") + ":" + visible.get(7).id);
+        }
+        buttons.add("待办##mod:pending%%已处理##mod:closed");
+        buttons.add("返回工作台##mod:desk");
+        render(sender, update, (closed ? "已处理举报" : "举报待办") + (visible.isEmpty() ? "\n暂无记录。" : "\n请选择一条举报。"), buttons);
+    }
+
+    private void reportDetails(AbsSender sender, Update update, long group, long id, String feedback)
+            throws TelegramApiException {
+        ReportInbox.Report report = reports.find(group, id);
+        if (report == null) {
+            reportList(sender, update, group, false, 0);
+            return;
+        }
+        List<String> reasons = reports.reasons(id).stream().filter(reason -> !reason.isBlank()).collect(Collectors.toList());
+        String text = "举报 #" + id + " · " + ReportInbox.label(report.state) + "\n目标消息 ID：" + report.message
+                + "\n提交人数：" + reports.count(id)
+                + (report.actor == null ? "" : "\n最后处理人 ID：" + report.actor)
+                + (reasons.isEmpty() ? "" : "\n举报说明（最多 5 条）\n" + String.join("\n", reasons))
+                + suffix(feedback);
+        List<String> buttons = new ArrayList<>();
+        buttons.add("查看原消息##mod:evidence:" + id);
+        if ("pending".equals(report.state)) {
+            buttons.add("删除消息##mod:delete:" + id + "%%驳回##mod:dismiss:" + id);
+        } else if ("deleting".equals(report.state)) {
+            buttons.add("重试删除##mod:delete:" + id);
+        }
+        buttons.add("返回待办##mod:pending%%已处理##mod:closed");
+        render(sender, update, text, buttons);
+    }
+
+    private void ruleSettings(AbsSender sender, Update update, String group) throws TelegramApiException {
+        ModerationRules.Policy policy = rules.policy(group);
+        render(sender, update, "文字规则与观察\n当前：" + (policy.observe ? "观察模式" : "执行模式")
+                + "\n重复引流检测：" + (policy.duplicates ? "开启" : "关闭")
+                + "\n\n观察模式仅记录文字规则和 AI 命中。入群验证、防刷屏和人工处置独立。"
+                + "\n\n在此私聊输入 /ruleadd 类型 内容，、/ruledel 编号，或 /ruletest 测试文字。"
+                + "\n类型：phrase 短语、domain 拦截域名、account 拦截账号、allowdomain 域名例外、allowaccount 账号例外。",
+                List.of("只观察##mod:observe%%执行删除##mod:enforce",
+                        (policy.duplicates ? "关闭重复检测##mod:dupOff" : "开启重复检测##mod:dupOn"),
+                        "规则列表##mod:ruleList", "返回工作台##mod:desk"));
+    }
+
+    private void render(AbsSender sender, Update update, String text, List<String> buttons) throws TelegramApiException {
+        KeywordsFormat view = new KeywordsFormat();
+        view.setReplyText(text);
+        view.setKeywordsButtons(buttons);
+        EditMessageText edit = content.editResponseMessage(update, view, "def");
+        edit.setDisableWebPagePreview(true);
+        try {
+            sender.execute(edit);
+        } catch (org.telegram.telegrambots.meta.exceptions.TelegramApiRequestException e) {
+            if (!Integer.valueOf(400).equals(e.getErrorCode()) || e.getApiResponse() == null
+                    || !e.getApiResponse().contains("message is not modified")) throw e;
+        }
+    }
+
+    private String suffix(String feedback) {
+        return feedback.isEmpty() ? "" : "\n\n" + feedback;
+    }
+}

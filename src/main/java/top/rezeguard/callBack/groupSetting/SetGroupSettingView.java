@@ -7,6 +7,7 @@ import org.telegram.telegrambots.meta.api.objects.chatmember.ChatMember;
 import org.telegram.telegrambots.meta.api.objects.chatmember.ChatMemberAdministrator;
 import top.rezeguard.entity.BaseInfo;
 import top.rezeguard.handleService.HighDefenseVerification;
+import top.rezeguard.handleService.AntiRaidService;
 import org.springframework.stereotype.Component;
 import org.springframework.web.util.HtmlUtils;
 import org.telegram.telegrambots.meta.api.objects.Update;
@@ -35,6 +36,8 @@ public class SetGroupSettingView {
 
     @Autowired
     private HighDefenseVerification verification;
+
+    @Autowired private AntiRaidService antiRaid;
 
     public void hadleCallBack(AbsSender sender, Update update) throws TelegramApiException {
         String userId = update.getCallbackQuery().getFrom().getId().toString();
@@ -223,7 +226,7 @@ public class SetGroupSettingView {
                 "Anti-Raid防轰炸状态：<b>" + groupInfoWithBLOBs.getAntiraidflag() + "</b>(参数:" + groupInfoWithBLOBs.getAntiraidsetting() + ")\n" +
                 "跨群联动封禁状态：<b>" + groupInfoWithBLOBs.getGlobalbanflag() + "</b>\n" +
                 "CAS公库检查状态：<b>" + groupInfoWithBLOBs.getCascheckflag() + "</b>\n" +
-                "⚡️Anti-Raid:短时间大量进群自动切换审批制并限制新成员;联动封禁:本群永禁写入全库且入群前置检查;CAS:入群时查询公共广告号名单!⚡️");
+                "⚡️Anti-Raid:短时间大量进群时生成临时审批链接并限制新成员;联动封禁:本群永禁写入全库且入群前置检查;CAS:入群时查询公共广告号名单!⚡️");
         keywordsFormat.setKeywordsButtons(keywordsButtons);
         sender.execute(sendContent.editResponseMessage(update, keywordsFormat, "html"));
     }
@@ -238,7 +241,14 @@ public class SetGroupSettingView {
             text = groupInfoService.updateSelectiveByChatId(toUpdate, addRuleCacheMap.getGroupIdForUser(userId)) ? "✅Anti-Raid防轰炸已打开" : "❌操作失败";
         } else {
             toUpdate.setAntiraidflag("close");
-            text = groupInfoService.updateSelectiveByChatId(toUpdate, addRuleCacheMap.getGroupIdForUser(userId)) ? "❗️Anti-Raid防轰炸已关闭" : "❌操作失败";
+            String groupId = addRuleCacheMap.getGroupIdForUser(userId);
+            if (groupInfoService.updateSelectiveByChatId(toUpdate, groupId)) {
+                long group = Long.parseLong(groupId);
+                antiRaid.stop(group, Long.parseLong(userId), antiRaid.currentEnd(group));
+                text = "Anti-Raid 已关闭，已记录的临时限制进入恢复流程。";
+            } else {
+                text = "关闭失败，请重试。";
+            }
         }
         sender.execute(sendContent.editResponseMessage(update, buildProtectionView(addRuleCacheMap.getGroupIdForUser(userId), text), "html"));
     }
