@@ -1,0 +1,634 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="top.rezeguard.mapper.GroupInfoMapper">
+  <resultMap id="BaseResultMap" type="top.rezeguard.entity.GroupInfo">
+    <id column="id" jdbcType="INTEGER" property="id" />
+    <result column="groupId" jdbcType="VARCHAR" property="groupid" />
+    <result column="ownerAndAnonymousAdmins" jdbcType="VARCHAR" property="ownerandanonymousadmins" />
+    <result column="groupName" jdbcType="VARCHAR" property="groupname" />
+    <result column="antiFloodSetting" jdbcType="VARCHAR" property="antifloodsetting" />
+    <result column="captchaMode" jdbcType="VARCHAR" property="captchamode" />
+    <result column="keyWordsFlag" jdbcType="VARCHAR" property="keywordsflag" />
+    <result column="deleteKeywordFlag" jdbcType="VARCHAR" property="deletekeywordflag" />
+    <result column="settingTimeStamp" jdbcType="VARCHAR" property="settingtimestamp" />
+    <result column="intoGroupCheckFlag" jdbcType="VARCHAR" property="intogroupcheckflag" />
+    <result column="intoGroupWelcomeFlag" jdbcType="VARCHAR" property="intogroupwelcomeflag" />
+    <result column="intoGroupUserNameCheckFlag" jdbcType="VARCHAR" property="intogroupusernamecheckflag" />
+    <result column="aiFlag" jdbcType="VARCHAR" property="aiflag" />
+    <result column="crontabFlag" jdbcType="VARCHAR" property="crontabflag" />
+    <result column="nightModeFlag" jdbcType="VARCHAR" property="nightmodeflag" />
+    <result column="canSendMediaFlag" jdbcType="VARCHAR" property="cansendmediaflag" />
+    <result column="clearInfoFlag" jdbcType="VARCHAR" property="clearinfoflag" />
+    <result column="reportFlag" jdbcType="VARCHAR" property="reportflag" />
+    <result column="antiFloodFlag" jdbcType="VARCHAR" property="antifloodflag" />
+    <result column="channelSpamFlag" jdbcType="VARCHAR" property="channelspamflag" />
+    <result column="antiRaidFlag" jdbcType="VARCHAR" property="antiraidflag" />
+    <result column="antiRaidSetting" jdbcType="VARCHAR" property="antiraidsetting" />
+    <result column="globalBanFlag" jdbcType="VARCHAR" property="globalbanflag" />
+    <result column="casCheckFlag" jdbcType="VARCHAR" property="cascheckflag" />
+  </resultMap>
+  <resultMap extends="BaseResultMap" id="ResultMapWithBLOBs" type="top.rezeguard.entity.GroupInfoWithBLOBs">
+    <result column="keyWords" jdbcType="LONGVARCHAR" property="keywords" />
+    <result column="backup" jdbcType="LONGVARCHAR" property="backup" />
+  </resultMap>
+  <sql id="Example_Where_Clause">
+    <where>
+      <foreach collection="oredCriteria" item="criteria" separator="or">
+        <if test="criteria.valid">
+          <trim prefix="(" prefixOverrides="and" suffix=")">
+            <foreach collection="criteria.criteria" item="criterion">
+              <choose>
+                <when test="criterion.noValue">
+                  and ${criterion.condition}
+                </when>
+                <when test="criterion.singleValue">
+                  and ${criterion.condition} #{criterion.value}
+                </when>
+                <when test="criterion.betweenValue">
+                  and ${criterion.condition} #{criterion.value} and #{criterion.secondValue}
+                </when>
+                <when test="criterion.listValue">
+                  and ${criterion.condition}
+                  <foreach close=")" collection="criterion.value" item="listItem" open="(" separator=",">
+                    #{listItem}
+                  </foreach>
+                </when>
+              </choose>
+            </foreach>
+          </trim>
+        </if>
+      </foreach>
+    </where>
+  </sql>
+  <sql id="Update_By_Example_Where_Clause">
+    <where>
+      <foreach collection="example.oredCriteria" item="criteria" separator="or">
+        <if test="criteria.valid">
+          <trim prefix="(" prefixOverrides="and" suffix=")">
+            <foreach collection="criteria.criteria" item="criterion">
+              <choose>
+                <when test="criterion.noValue">
+                  and ${criterion.condition}
+                </when>
+                <when test="criterion.singleValue">
+                  and ${criterion.condition} #{criterion.value}
+                </when>
+                <when test="criterion.betweenValue">
+                  and ${criterion.condition} #{criterion.value} and #{criterion.secondValue}
+                </when>
+                <when test="criterion.listValue">
+                  and ${criterion.condition}
+                  <foreach close=")" collection="criterion.value" item="listItem" open="(" separator=",">
+                    #{listItem}
+                  </foreach>
+                </when>
+              </choose>
+            </foreach>
+          </trim>
+        </if>
+      </foreach>
+    </where>
+  </sql>
+  <sql id="Base_Column_List">
+    id, groupId, ownerAndAnonymousAdmins, groupName, antiFloodSetting, captchaMode, keyWordsFlag, 
+    deleteKeywordFlag, settingTimeStamp, intoGroupCheckFlag, intoGroupWelcomeFlag, intoGroupUserNameCheckFlag, 
+    aiFlag, crontabFlag, nightModeFlag, canSendMediaFlag, clearInfoFlag, reportFlag, 
+    antiFloodFlag, channelSpamFlag,
+    antiRaidFlag, antiRaidSetting, globalBanFlag, casCheckFlag
+  </sql>
+  <sql id="Blob_Column_List">
+    keyWords, `backup`
+  </sql>
+  <select id="selectByExampleWithBLOBs" parameterType="top.rezeguard.entity.GroupInfoExample" resultMap="ResultMapWithBLOBs">
+    select
+    <if test="distinct">
+      distinct
+    </if>
+    <include refid="Base_Column_List" />
+    ,
+    <include refid="Blob_Column_List" />
+    from groupinfo
+    <if test="_parameter != null">
+      <include refid="Example_Where_Clause" />
+    </if>
+    <if test="orderByClause != null">
+      order by ${orderByClause}
+    </if>
+    <if test="limit != null">
+      <if test="offset != null">
+        limit ${offset}, ${limit}
+      </if>
+      <if test="offset == null">
+        limit ${limit}
+      </if>
+    </if>
+  </select>
+  <select id="selectByExample" parameterType="top.rezeguard.entity.GroupInfoExample" resultMap="BaseResultMap">
+    select
+    <if test="distinct">
+      distinct
+    </if>
+    <include refid="Base_Column_List" />
+    from groupinfo
+    <if test="_parameter != null">
+      <include refid="Example_Where_Clause" />
+    </if>
+    <if test="orderByClause != null">
+      order by ${orderByClause}
+    </if>
+    <if test="limit != null">
+      <if test="offset != null">
+        limit ${offset}, ${limit}
+      </if>
+      <if test="offset == null">
+        limit ${limit}
+      </if>
+    </if>
+  </select>
+  <select id="selectByPrimaryKey" parameterType="java.lang.Integer" resultMap="ResultMapWithBLOBs">
+    select 
+    <include refid="Base_Column_List" />
+    ,
+    <include refid="Blob_Column_List" />
+    from groupinfo
+    where id = #{id,jdbcType=INTEGER}
+  </select>
+  <delete id="deleteByPrimaryKey" parameterType="java.lang.Integer">
+    delete from groupinfo
+    where id = #{id,jdbcType=INTEGER}
+  </delete>
+  <delete id="deleteByExample" parameterType="top.rezeguard.entity.GroupInfoExample">
+    delete from groupinfo
+    <if test="_parameter != null">
+      <include refid="Example_Where_Clause" />
+    </if>
+  </delete>
+  <insert id="insert" keyColumn="id" keyProperty="id" parameterType="top.rezeguard.entity.GroupInfoWithBLOBs" useGeneratedKeys="true">
+    insert into groupinfo (groupId, ownerAndAnonymousAdmins, 
+      groupName, antiFloodSetting, captchaMode, 
+      keyWordsFlag, deleteKeywordFlag, settingTimeStamp, 
+      intoGroupCheckFlag, intoGroupWelcomeFlag, 
+      intoGroupUserNameCheckFlag, aiFlag, crontabFlag, 
+      nightModeFlag, canSendMediaFlag, clearInfoFlag, 
+      reportFlag, antiFloodFlag, channelSpamFlag,
+      antiRaidFlag, antiRaidSetting, globalBanFlag, casCheckFlag,
+      keyWords, `backup`)
+    values (#{groupid,jdbcType=VARCHAR}, #{ownerandanonymousadmins,jdbcType=VARCHAR}, 
+      #{groupname,jdbcType=VARCHAR}, #{antifloodsetting,jdbcType=VARCHAR}, #{captchamode,jdbcType=VARCHAR}, 
+      #{keywordsflag,jdbcType=VARCHAR}, #{deletekeywordflag,jdbcType=VARCHAR}, #{settingtimestamp,jdbcType=VARCHAR}, 
+      #{intogroupcheckflag,jdbcType=VARCHAR}, #{intogroupwelcomeflag,jdbcType=VARCHAR}, 
+      #{intogroupusernamecheckflag,jdbcType=VARCHAR}, #{aiflag,jdbcType=VARCHAR}, #{crontabflag,jdbcType=VARCHAR}, 
+      #{nightmodeflag,jdbcType=VARCHAR}, #{cansendmediaflag,jdbcType=VARCHAR}, #{clearinfoflag,jdbcType=VARCHAR}, 
+      #{reportflag,jdbcType=VARCHAR}, #{antifloodflag,jdbcType=VARCHAR}, #{channelspamflag,jdbcType=VARCHAR},
+      #{antiraidflag,jdbcType=VARCHAR}, #{antiraidsetting,jdbcType=VARCHAR}, #{globalbanflag,jdbcType=VARCHAR}, #{cascheckflag,jdbcType=VARCHAR},
+      #{keywords,jdbcType=LONGVARCHAR}, #{backup,jdbcType=LONGVARCHAR})
+  </insert>
+  <insert id="insertSelective" keyColumn="id" keyProperty="id" parameterType="top.rezeguard.entity.GroupInfoWithBLOBs" useGeneratedKeys="true">
+    insert into groupinfo
+    <trim prefix="(" suffix=")" suffixOverrides=",">
+      <if test="groupid != null">
+        groupId,
+      </if>
+      <if test="ownerandanonymousadmins != null">
+        ownerAndAnonymousAdmins,
+      </if>
+      <if test="groupname != null">
+        groupName,
+      </if>
+      <if test="antifloodsetting != null">
+        antiFloodSetting,
+      </if>
+      <if test="captchamode != null">
+        captchaMode,
+      </if>
+      <if test="keywordsflag != null">
+        keyWordsFlag,
+      </if>
+      <if test="deletekeywordflag != null">
+        deleteKeywordFlag,
+      </if>
+      <if test="settingtimestamp != null">
+        settingTimeStamp,
+      </if>
+      <if test="intogroupcheckflag != null">
+        intoGroupCheckFlag,
+      </if>
+      <if test="intogroupwelcomeflag != null">
+        intoGroupWelcomeFlag,
+      </if>
+      <if test="intogroupusernamecheckflag != null">
+        intoGroupUserNameCheckFlag,
+      </if>
+      <if test="aiflag != null">
+        aiFlag,
+      </if>
+      <if test="crontabflag != null">
+        crontabFlag,
+      </if>
+      <if test="nightmodeflag != null">
+        nightModeFlag,
+      </if>
+      <if test="cansendmediaflag != null">
+        canSendMediaFlag,
+      </if>
+      <if test="clearinfoflag != null">
+        clearInfoFlag,
+      </if>
+      <if test="reportflag != null">
+        reportFlag,
+      </if>
+      <if test="antifloodflag != null">
+        antiFloodFlag,
+      </if>
+      <if test="channelspamflag != null">
+        channelSpamFlag,
+      </if>
+      <if test="antiraidflag != null">
+        antiRaidFlag,
+      </if>
+      <if test="antiraidsetting != null">
+        antiRaidSetting,
+      </if>
+      <if test="globalbanflag != null">
+        globalBanFlag,
+      </if>
+      <if test="cascheckflag != null">
+        casCheckFlag,
+      </if>
+      <if test="keywords != null">
+        keyWords,
+      </if>
+      <if test="backup != null">
+        `backup`,
+      </if>
+    </trim>
+    <trim prefix="values (" suffix=")" suffixOverrides=",">
+      <if test="groupid != null">
+        #{groupid,jdbcType=VARCHAR},
+      </if>
+      <if test="ownerandanonymousadmins != null">
+        #{ownerandanonymousadmins,jdbcType=VARCHAR},
+      </if>
+      <if test="groupname != null">
+        #{groupname,jdbcType=VARCHAR},
+      </if>
+      <if test="antifloodsetting != null">
+        #{antifloodsetting,jdbcType=VARCHAR},
+      </if>
+      <if test="captchamode != null">
+        #{captchamode,jdbcType=VARCHAR},
+      </if>
+      <if test="keywordsflag != null">
+        #{keywordsflag,jdbcType=VARCHAR},
+      </if>
+      <if test="deletekeywordflag != null">
+        #{deletekeywordflag,jdbcType=VARCHAR},
+      </if>
+      <if test="settingtimestamp != null">
+        #{settingtimestamp,jdbcType=VARCHAR},
+      </if>
+      <if test="intogroupcheckflag != null">
+        #{intogroupcheckflag,jdbcType=VARCHAR},
+      </if>
+      <if test="intogroupwelcomeflag != null">
+        #{intogroupwelcomeflag,jdbcType=VARCHAR},
+      </if>
+      <if test="intogroupusernamecheckflag != null">
+        #{intogroupusernamecheckflag,jdbcType=VARCHAR},
+      </if>
+      <if test="aiflag != null">
+        #{aiflag,jdbcType=VARCHAR},
+      </if>
+      <if test="crontabflag != null">
+        #{crontabflag,jdbcType=VARCHAR},
+      </if>
+      <if test="nightmodeflag != null">
+        #{nightmodeflag,jdbcType=VARCHAR},
+      </if>
+      <if test="cansendmediaflag != null">
+        #{cansendmediaflag,jdbcType=VARCHAR},
+      </if>
+      <if test="clearinfoflag != null">
+        #{clearinfoflag,jdbcType=VARCHAR},
+      </if>
+      <if test="reportflag != null">
+        #{reportflag,jdbcType=VARCHAR},
+      </if>
+      <if test="antifloodflag != null">
+        #{antifloodflag,jdbcType=VARCHAR},
+      </if>
+      <if test="channelspamflag != null">
+        #{channelspamflag,jdbcType=VARCHAR},
+      </if>
+      <if test="antiraidflag != null">
+        #{antiraidflag,jdbcType=VARCHAR},
+      </if>
+      <if test="antiraidsetting != null">
+        #{antiraidsetting,jdbcType=VARCHAR},
+      </if>
+      <if test="globalbanflag != null">
+        #{globalbanflag,jdbcType=VARCHAR},
+      </if>
+      <if test="cascheckflag != null">
+        #{cascheckflag,jdbcType=VARCHAR},
+      </if>
+      <if test="keywords != null">
+        #{keywords,jdbcType=LONGVARCHAR},
+      </if>
+      <if test="backup != null">
+        #{backup,jdbcType=LONGVARCHAR},
+      </if>
+    </trim>
+  </insert>
+  <select id="countByExample" parameterType="top.rezeguard.entity.GroupInfoExample" resultType="java.lang.Long">
+    select count(*) from groupinfo
+    <if test="_parameter != null">
+      <include refid="Example_Where_Clause" />
+    </if>
+  </select>
+  <update id="updateByExampleSelective" parameterType="map">
+    update groupinfo
+    <set>
+      <if test="record.id != null">
+        id = #{record.id,jdbcType=INTEGER},
+      </if>
+      <if test="record.groupid != null">
+        groupId = #{record.groupid,jdbcType=VARCHAR},
+      </if>
+      <if test="record.ownerandanonymousadmins != null">
+        ownerAndAnonymousAdmins = #{record.ownerandanonymousadmins,jdbcType=VARCHAR},
+      </if>
+      <if test="record.groupname != null">
+        groupName = #{record.groupname,jdbcType=VARCHAR},
+      </if>
+      <if test="record.antifloodsetting != null">
+        antiFloodSetting = #{record.antifloodsetting,jdbcType=VARCHAR},
+      </if>
+      <if test="record.captchamode != null">
+        captchaMode = #{record.captchamode,jdbcType=VARCHAR},
+      </if>
+      <if test="record.keywordsflag != null">
+        keyWordsFlag = #{record.keywordsflag,jdbcType=VARCHAR},
+      </if>
+      <if test="record.deletekeywordflag != null">
+        deleteKeywordFlag = #{record.deletekeywordflag,jdbcType=VARCHAR},
+      </if>
+      <if test="record.settingtimestamp != null">
+        settingTimeStamp = #{record.settingtimestamp,jdbcType=VARCHAR},
+      </if>
+      <if test="record.intogroupcheckflag != null">
+        intoGroupCheckFlag = #{record.intogroupcheckflag,jdbcType=VARCHAR},
+      </if>
+      <if test="record.intogroupwelcomeflag != null">
+        intoGroupWelcomeFlag = #{record.intogroupwelcomeflag,jdbcType=VARCHAR},
+      </if>
+      <if test="record.intogroupusernamecheckflag != null">
+        intoGroupUserNameCheckFlag = #{record.intogroupusernamecheckflag,jdbcType=VARCHAR},
+      </if>
+      <if test="record.aiflag != null">
+        aiFlag = #{record.aiflag,jdbcType=VARCHAR},
+      </if>
+      <if test="record.crontabflag != null">
+        crontabFlag = #{record.crontabflag,jdbcType=VARCHAR},
+      </if>
+      <if test="record.nightmodeflag != null">
+        nightModeFlag = #{record.nightmodeflag,jdbcType=VARCHAR},
+      </if>
+      <if test="record.cansendmediaflag != null">
+        canSendMediaFlag = #{record.cansendmediaflag,jdbcType=VARCHAR},
+      </if>
+      <if test="record.clearinfoflag != null">
+        clearInfoFlag = #{record.clearinfoflag,jdbcType=VARCHAR},
+      </if>
+      <if test="record.reportflag != null">
+        reportFlag = #{record.reportflag,jdbcType=VARCHAR},
+      </if>
+      <if test="record.antifloodflag != null">
+        antiFloodFlag = #{record.antifloodflag,jdbcType=VARCHAR},
+      </if>
+      <if test="record.channelspamflag != null">
+        channelSpamFlag = #{record.channelspamflag,jdbcType=VARCHAR},
+      </if>
+      <if test="record.antiraidflag != null">
+        antiRaidFlag = #{record.antiraidflag,jdbcType=VARCHAR},
+      </if>
+      <if test="record.antiraidsetting != null">
+        antiRaidSetting = #{record.antiraidsetting,jdbcType=VARCHAR},
+      </if>
+      <if test="record.globalbanflag != null">
+        globalBanFlag = #{record.globalbanflag,jdbcType=VARCHAR},
+      </if>
+      <if test="record.cascheckflag != null">
+        casCheckFlag = #{record.cascheckflag,jdbcType=VARCHAR},
+      </if>
+      <if test="record.keywords != null">
+        keyWords = #{record.keywords,jdbcType=LONGVARCHAR},
+      </if>
+      <if test="record.backup != null">
+        `backup` = #{record.backup,jdbcType=LONGVARCHAR},
+      </if>
+    </set>
+    <if test="_parameter != null">
+      <include refid="Update_By_Example_Where_Clause" />
+    </if>
+  </update>
+  <update id="updateByExampleWithBLOBs" parameterType="map">
+    update groupinfo
+    set id = #{record.id,jdbcType=INTEGER},
+      groupId = #{record.groupid,jdbcType=VARCHAR},
+      ownerAndAnonymousAdmins = #{record.ownerandanonymousadmins,jdbcType=VARCHAR},
+      groupName = #{record.groupname,jdbcType=VARCHAR},
+      antiFloodSetting = #{record.antifloodsetting,jdbcType=VARCHAR},
+      captchaMode = #{record.captchamode,jdbcType=VARCHAR},
+      keyWordsFlag = #{record.keywordsflag,jdbcType=VARCHAR},
+      deleteKeywordFlag = #{record.deletekeywordflag,jdbcType=VARCHAR},
+      settingTimeStamp = #{record.settingtimestamp,jdbcType=VARCHAR},
+      intoGroupCheckFlag = #{record.intogroupcheckflag,jdbcType=VARCHAR},
+      intoGroupWelcomeFlag = #{record.intogroupwelcomeflag,jdbcType=VARCHAR},
+      intoGroupUserNameCheckFlag = #{record.intogroupusernamecheckflag,jdbcType=VARCHAR},
+      aiFlag = #{record.aiflag,jdbcType=VARCHAR},
+      crontabFlag = #{record.crontabflag,jdbcType=VARCHAR},
+      nightModeFlag = #{record.nightmodeflag,jdbcType=VARCHAR},
+      canSendMediaFlag = #{record.cansendmediaflag,jdbcType=VARCHAR},
+      clearInfoFlag = #{record.clearinfoflag,jdbcType=VARCHAR},
+      reportFlag = #{record.reportflag,jdbcType=VARCHAR},
+      antiFloodFlag = #{record.antifloodflag,jdbcType=VARCHAR},
+      channelSpamFlag = #{record.channelspamflag,jdbcType=VARCHAR},
+      antiRaidFlag = #{record.antiraidflag,jdbcType=VARCHAR},
+      antiRaidSetting = #{record.antiraidsetting,jdbcType=VARCHAR},
+      globalBanFlag = #{record.globalbanflag,jdbcType=VARCHAR},
+      casCheckFlag = #{record.cascheckflag,jdbcType=VARCHAR},
+      keyWords = #{record.keywords,jdbcType=LONGVARCHAR},
+      `backup` = #{record.backup,jdbcType=LONGVARCHAR}
+    <if test="_parameter != null">
+      <include refid="Update_By_Example_Where_Clause" />
+    </if>
+  </update>
+  <update id="updateByExample" parameterType="map">
+    update groupinfo
+    set id = #{record.id,jdbcType=INTEGER},
+      groupId = #{record.groupid,jdbcType=VARCHAR},
+      ownerAndAnonymousAdmins = #{record.ownerandanonymousadmins,jdbcType=VARCHAR},
+      groupName = #{record.groupname,jdbcType=VARCHAR},
+      antiFloodSetting = #{record.antifloodsetting,jdbcType=VARCHAR},
+      captchaMode = #{record.captchamode,jdbcType=VARCHAR},
+      keyWordsFlag = #{record.keywordsflag,jdbcType=VARCHAR},
+      deleteKeywordFlag = #{record.deletekeywordflag,jdbcType=VARCHAR},
+      settingTimeStamp = #{record.settingtimestamp,jdbcType=VARCHAR},
+      intoGroupCheckFlag = #{record.intogroupcheckflag,jdbcType=VARCHAR},
+      intoGroupWelcomeFlag = #{record.intogroupwelcomeflag,jdbcType=VARCHAR},
+      intoGroupUserNameCheckFlag = #{record.intogroupusernamecheckflag,jdbcType=VARCHAR},
+      aiFlag = #{record.aiflag,jdbcType=VARCHAR},
+      crontabFlag = #{record.crontabflag,jdbcType=VARCHAR},
+      nightModeFlag = #{record.nightmodeflag,jdbcType=VARCHAR},
+      canSendMediaFlag = #{record.cansendmediaflag,jdbcType=VARCHAR},
+      clearInfoFlag = #{record.clearinfoflag,jdbcType=VARCHAR},
+      reportFlag = #{record.reportflag,jdbcType=VARCHAR},
+      antiFloodFlag = #{record.antifloodflag,jdbcType=VARCHAR},
+      channelSpamFlag = #{record.channelspamflag,jdbcType=VARCHAR},
+      antiRaidFlag = #{record.antiraidflag,jdbcType=VARCHAR},
+      antiRaidSetting = #{record.antiraidsetting,jdbcType=VARCHAR},
+      globalBanFlag = #{record.globalbanflag,jdbcType=VARCHAR},
+      casCheckFlag = #{record.cascheckflag,jdbcType=VARCHAR}
+    <if test="_parameter != null">
+      <include refid="Update_By_Example_Where_Clause" />
+    </if>
+  </update>
+  <update id="updateByPrimaryKeySelective" parameterType="top.rezeguard.entity.GroupInfoWithBLOBs">
+    update groupinfo
+    <set>
+      <if test="groupid != null">
+        groupId = #{groupid,jdbcType=VARCHAR},
+      </if>
+      <if test="ownerandanonymousadmins != null">
+        ownerAndAnonymousAdmins = #{ownerandanonymousadmins,jdbcType=VARCHAR},
+      </if>
+      <if test="groupname != null">
+        groupName = #{groupname,jdbcType=VARCHAR},
+      </if>
+      <if test="antifloodsetting != null">
+        antiFloodSetting = #{antifloodsetting,jdbcType=VARCHAR},
+      </if>
+      <if test="captchamode != null">
+        captchaMode = #{captchamode,jdbcType=VARCHAR},
+      </if>
+      <if test="keywordsflag != null">
+        keyWordsFlag = #{keywordsflag,jdbcType=VARCHAR},
+      </if>
+      <if test="deletekeywordflag != null">
+        deleteKeywordFlag = #{deletekeywordflag,jdbcType=VARCHAR},
+      </if>
+      <if test="settingtimestamp != null">
+        settingTimeStamp = #{settingtimestamp,jdbcType=VARCHAR},
+      </if>
+      <if test="intogroupcheckflag != null">
+        intoGroupCheckFlag = #{intogroupcheckflag,jdbcType=VARCHAR},
+      </if>
+      <if test="intogroupwelcomeflag != null">
+        intoGroupWelcomeFlag = #{intogroupwelcomeflag,jdbcType=VARCHAR},
+      </if>
+      <if test="intogroupusernamecheckflag != null">
+        intoGroupUserNameCheckFlag = #{intogroupusernamecheckflag,jdbcType=VARCHAR},
+      </if>
+      <if test="aiflag != null">
+        aiFlag = #{aiflag,jdbcType=VARCHAR},
+      </if>
+      <if test="crontabflag != null">
+        crontabFlag = #{crontabflag,jdbcType=VARCHAR},
+      </if>
+      <if test="nightmodeflag != null">
+        nightModeFlag = #{nightmodeflag,jdbcType=VARCHAR},
+      </if>
+      <if test="cansendmediaflag != null">
+        canSendMediaFlag = #{cansendmediaflag,jdbcType=VARCHAR},
+      </if>
+      <if test="clearinfoflag != null">
+        clearInfoFlag = #{clearinfoflag,jdbcType=VARCHAR},
+      </if>
+      <if test="reportflag != null">
+        reportFlag = #{reportflag,jdbcType=VARCHAR},
+      </if>
+      <if test="antifloodflag != null">
+        antiFloodFlag = #{antifloodflag,jdbcType=VARCHAR},
+      </if>
+      <if test="channelspamflag != null">
+        channelSpamFlag = #{channelspamflag,jdbcType=VARCHAR},
+      </if>
+      <if test="antiraidflag != null">
+        antiRaidFlag = #{antiraidflag,jdbcType=VARCHAR},
+      </if>
+      <if test="antiraidsetting != null">
+        antiRaidSetting = #{antiraidsetting,jdbcType=VARCHAR},
+      </if>
+      <if test="globalbanflag != null">
+        globalBanFlag = #{globalbanflag,jdbcType=VARCHAR},
+      </if>
+      <if test="cascheckflag != null">
+        casCheckFlag = #{cascheckflag,jdbcType=VARCHAR},
+      </if>
+      <if test="keywords != null">
+        keyWords = #{keywords,jdbcType=LONGVARCHAR},
+      </if>
+      <if test="backup != null">
+        `backup` = #{backup,jdbcType=LONGVARCHAR},
+      </if>
+    </set>
+    where id = #{id,jdbcType=INTEGER}
+  </update>
+  <update id="updateByPrimaryKeyWithBLOBs" parameterType="top.rezeguard.entity.GroupInfoWithBLOBs">
+    update groupinfo
+    set groupId = #{groupid,jdbcType=VARCHAR},
+      ownerAndAnonymousAdmins = #{ownerandanonymousadmins,jdbcType=VARCHAR},
+      groupName = #{groupname,jdbcType=VARCHAR},
+      antiFloodSetting = #{antifloodsetting,jdbcType=VARCHAR},
+      captchaMode = #{captchamode,jdbcType=VARCHAR},
+      keyWordsFlag = #{keywordsflag,jdbcType=VARCHAR},
+      deleteKeywordFlag = #{deletekeywordflag,jdbcType=VARCHAR},
+      settingTimeStamp = #{settingtimestamp,jdbcType=VARCHAR},
+      intoGroupCheckFlag = #{intogroupcheckflag,jdbcType=VARCHAR},
+      intoGroupWelcomeFlag = #{intogroupwelcomeflag,jdbcType=VARCHAR},
+      intoGroupUserNameCheckFlag = #{intogroupusernamecheckflag,jdbcType=VARCHAR},
+      aiFlag = #{aiflag,jdbcType=VARCHAR},
+      crontabFlag = #{crontabflag,jdbcType=VARCHAR},
+      nightModeFlag = #{nightmodeflag,jdbcType=VARCHAR},
+      canSendMediaFlag = #{cansendmediaflag,jdbcType=VARCHAR},
+      clearInfoFlag = #{clearinfoflag,jdbcType=VARCHAR},
+      reportFlag = #{reportflag,jdbcType=VARCHAR},
+      antiFloodFlag = #{antifloodflag,jdbcType=VARCHAR},
+      channelSpamFlag = #{channelspamflag,jdbcType=VARCHAR},
+      antiRaidFlag = #{antiraidflag,jdbcType=VARCHAR},
+      antiRaidSetting = #{antiraidsetting,jdbcType=VARCHAR},
+      globalBanFlag = #{globalbanflag,jdbcType=VARCHAR},
+      casCheckFlag = #{cascheckflag,jdbcType=VARCHAR},
+      keyWords = #{keywords,jdbcType=LONGVARCHAR},
+      `backup` = #{backup,jdbcType=LONGVARCHAR}
+    where id = #{id,jdbcType=INTEGER}
+  </update>
+  <update id="updateByPrimaryKey" parameterType="top.rezeguard.entity.GroupInfo">
+    update groupinfo
+    set groupId = #{groupid,jdbcType=VARCHAR},
+      ownerAndAnonymousAdmins = #{ownerandanonymousadmins,jdbcType=VARCHAR},
+      groupName = #{groupname,jdbcType=VARCHAR},
+      antiFloodSetting = #{antifloodsetting,jdbcType=VARCHAR},
+      captchaMode = #{captchamode,jdbcType=VARCHAR},
+      keyWordsFlag = #{keywordsflag,jdbcType=VARCHAR},
+      deleteKeywordFlag = #{deletekeywordflag,jdbcType=VARCHAR},
+      settingTimeStamp = #{settingtimestamp,jdbcType=VARCHAR},
+      intoGroupCheckFlag = #{intogroupcheckflag,jdbcType=VARCHAR},
+      intoGroupWelcomeFlag = #{intogroupwelcomeflag,jdbcType=VARCHAR},
+      intoGroupUserNameCheckFlag = #{intogroupusernamecheckflag,jdbcType=VARCHAR},
+      aiFlag = #{aiflag,jdbcType=VARCHAR},
+      crontabFlag = #{crontabflag,jdbcType=VARCHAR},
+      nightModeFlag = #{nightmodeflag,jdbcType=VARCHAR},
+      canSendMediaFlag = #{cansendmediaflag,jdbcType=VARCHAR},
+      clearInfoFlag = #{clearinfoflag,jdbcType=VARCHAR},
+      reportFlag = #{reportflag,jdbcType=VARCHAR},
+      antiFloodFlag = #{antifloodflag,jdbcType=VARCHAR},
+      channelSpamFlag = #{channelspamflag,jdbcType=VARCHAR},
+      antiRaidFlag = #{antiraidflag,jdbcType=VARCHAR},
+      antiRaidSetting = #{antiraidsetting,jdbcType=VARCHAR},
+      globalBanFlag = #{globalbanflag,jdbcType=VARCHAR},
+      casCheckFlag = #{cascheckflag,jdbcType=VARCHAR}
+    where id = #{id,jdbcType=INTEGER}
+  </update>
+</mapper>

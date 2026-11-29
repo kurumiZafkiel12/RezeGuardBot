@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="top.rezeguard.mapper.GlobalBanMapper">
+  <resultMap id="BaseResultMap" type="top.rezeguard.entity.GlobalBan">
+    <id column="rid" jdbcType="BIGINT" property="rid" />
+    <result column="userId" jdbcType="VARCHAR" property="userid" />
+    <result column="reason" jdbcType="VARCHAR" property="reason" />
+    <result column="sourceGroupId" jdbcType="VARCHAR" property="sourcegroupid" />
+    <result column="createTime" jdbcType="VARCHAR" property="createtime" />
+  </resultMap>
+  <insert id="insert" parameterType="top.rezeguard.entity.GlobalBan" useGeneratedKeys="true" keyProperty="rid">
+    insert into globalban (userId, reason, sourceGroupId, createTime)
+    values (#{userid,jdbcType=VARCHAR}, #{reason,jdbcType=VARCHAR}, #{sourcegroupid,jdbcType=VARCHAR}, #{createtime,jdbcType=VARCHAR})
+  </insert>
+  <select id="selByUserId" resultMap="BaseResultMap">
+    select * from globalban
+    where userId = #{userId,jdbcType=VARCHAR}
+    order by rid desc
+    limit 1
+  </select>
+  <select id="countByUserId" resultType="java.lang.Integer">
+    select count(*) from globalban
+    where userId = #{userId,jdbcType=VARCHAR}
+  </select>
+</mapper>

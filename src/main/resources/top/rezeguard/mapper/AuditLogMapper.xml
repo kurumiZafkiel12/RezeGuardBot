@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="top.rezeguard.mapper.AuditLogMapper">
+  <resultMap id="BaseResultMap" type="top.rezeguard.entity.AuditLog">
+    <id column="rid" jdbcType="BIGINT" property="rid" />
+    <result column="groupId" jdbcType="VARCHAR" property="groupid" />
+    <result column="userId" jdbcType="VARCHAR" property="userid" />
+    <result column="action" jdbcType="VARCHAR" property="action" />
+    <result column="reason" jdbcType="VARCHAR" property="reason" />
+    <result column="modelReply" jdbcType="VARCHAR" property="modelReply" />
+    <result column="messageId" jdbcType="VARCHAR" property="messageId" />
+    <result column="createTime" jdbcType="VARCHAR" property="createtime" />
+  </resultMap>
+  <insert id="insert" parameterType="top.rezeguard.entity.AuditLog" useGeneratedKeys="true" keyProperty="rid">
+    insert into auditlog (groupId, userId, action, reason, modelReply, messageId, createTime)
+    values (#{groupid,jdbcType=VARCHAR}, #{userid,jdbcType=VARCHAR}, #{action,jdbcType=VARCHAR},
+            #{reason,jdbcType=VARCHAR}, #{modelReply,jdbcType=VARCHAR}, #{messageId,jdbcType=VARCHAR},
+            #{createtime,jdbcType=VARCHAR})
+  </insert>
+  <delete id="deleteOlderThan">
+    delete from auditlog where createTime &lt; #{threshold,jdbcType=VARCHAR}
+  </delete>
+  <select id="selByGidAndUid" resultMap="BaseResultMap">
+    select * from auditlog
+    where groupId = #{groupId,jdbcType=VARCHAR} and userId = #{userId,jdbcType=VARCHAR}
+    order by rid desc
+    limit #{limit,jdbcType=INTEGER}
+  </select>
+</mapper>
