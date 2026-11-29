@@ -231,8 +231,7 @@ public class RestrictOrUnrestrictUser {
         restrictChatMember.setPermissions(permissions);
 
         try {
-            sender.execute(restrictChatMember); // Execute the Telegram API method
-            return true;
+            return Boolean.TRUE.equals(sender.execute(restrictChatMember));
         } catch (Exception e) {
             log.error("解禁用户失败，{}",e.getMessage(),e);
             return false;

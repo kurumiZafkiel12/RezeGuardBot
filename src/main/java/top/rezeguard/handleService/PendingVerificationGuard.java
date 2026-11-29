@@ -54,27 +54,28 @@ public class PendingVerificationGuard {
                 || HighDefenseVerification.enabled(groupInfoWithBLOBs)) {
             return false;
         }
-        // 存在未完成的验证会话即视为未验证(验证通过/超时会清理会话)
-        Integer attempt = captchaManagerCacheMap.getAttemptForUser(userId, groupId);
-        if (attempt == null) {
-            return false;
+        synchronized (captchaManagerCacheMap.lock(userId, groupId)) {
+            // 存在未完成的验证会话即视为未验证(验证通过/超时会清理会话)
+            Integer attempt = captchaManagerCacheMap.getAttemptForUser(userId, groupId);
+            if (attempt == null) {
+                return false;
+            }
+            try {
+                sender.execute(new DeleteMessage(groupId, messageId));
+            } catch (TelegramApiException e) {
+                log.debug("删除未验证用户消息失败: groupId={}, messageId={}", groupId, messageId);
+            }
+            if ("emoji".equals(groupInfoWithBLOBs.getCaptchamode())) {
+                // 渐进式模式:此刻才升级为永久禁言
+                restrictOrUnrestrictUser.restrictUser(sender, Long.valueOf(userId), groupId, 0L);
+            }
+            String text = String.format("⛔ 用户 <b><a href=\"tg://user?id=%s\">%s</a></b> 尚未完成入群验证，消息已被删除。请点击群内验证按钮或私聊 Bot 完成验证！", userId, firstName);
+            SendMessage notice = new SendMessage();
+            notice.setChatId(groupId);
+            notice.setText(text);
+            notice.setParseMode(ParseMode.HTML);
+            timerDelete.sendTimedMessage(sender, notice, 15);
+            return true;
         }
-        try {
-            sender.execute(new DeleteMessage(groupId, messageId));
-        } catch (TelegramApiException e) {
-            log.debug("删除未验证用户消息失败: groupId={}, messageId={}", groupId, messageId);
-        }
-        if ("emoji".equals(groupInfoWithBLOBs.getCaptchamode())) {
-            // 渐进式模式:此刻才升级为永久禁言
-            restrictOrUnrestrictUser.restrictUser(sender, Long.valueOf(userId), groupId, 0L);
-            captchaManagerCacheMap.clearMappingsForUser(userId, groupId);
-        }
-        String text = String.format("⛔ 用户 <b><a href=\"tg://user?id=%s\">%s</a></b> 尚未完成入群验证，消息已被删除。请点击群内验证按钮或私聊 Bot 完成验证！", userId, firstName);
-        SendMessage notice = new SendMessage();
-        notice.setChatId(groupId);
-        notice.setText(text);
-        notice.setParseMode(ParseMode.HTML);
-        timerDelete.sendTimedMessage(sender, notice, 15);
-        return true;
     }
 }

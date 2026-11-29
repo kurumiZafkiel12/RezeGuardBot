@@ -221,36 +221,38 @@ public class NewMemberIntoGroup {
         }
 
         if (groupInfoWithBLOBs != null && "open".equals(groupInfoWithBLOBs.getIntogroupcheckflag())) {
-            String url = String.format("https://t.me/%s?start=_intoGroupInfo%sand%s", BaseInfo.getBotName(), chatId.toString(), userId.toString());
-            // emoji 模式启用渐进式验证——入群不立即禁言,未验证发言会被删除并升级禁言,超时才禁言
-            boolean progressiveCaptcha = "emoji".equals(groupInfoWithBLOBs.getCaptchamode());
-            if (!progressiveCaptcha) {
-                restrictOrUnrestrictUser.restrictUser(sender, userId, chatId.toString(), 0L);
-            }
-            KeywordsFormat keywordsFormat = new KeywordsFormat();
-            List<String> keywordsButtons = new ArrayList<>();
-            keywordsButtons.add("👥管理员解禁##adminUnrestrict" + userId);
-            keywordsButtons.add("❗️点击验证$$" + url);
-            keywordsFormat.setKeywordsButtons(keywordsButtons);
-            String text;
-            if (progressiveCaptcha) {
-                text = String.format("欢迎 <b><a href=\"tg://user?id=%d\">%s</a></b> 加入<b> %s </b>, 现在你需要在<b>90秒内</b>点击下面的验证按钮完成验证!验证前发言会被删除,超时将永久限制发言！", userId, firstName, groupTitle);
-            } else {
-                text = String.format("欢迎 <b><a href=\"tg://user?id=%d\">%s</a></b> 加入<b> %s </b>, 现在你需要在<b>90秒内</b>点击下面的验证按钮完成验证，超时将永久限制发言！", userId, firstName, groupTitle);
-            }
-            keywordsFormat.setReplyText(text);
-            Message message1 = sender.execute((SendMessage) sendContent.createResponseMessage(update, keywordsFormat, "html"));
-            Integer messageId = message1.getMessageId();
-            captchaManagerCacheMap.updateUserMapping(userId.toString(), chatId.toString(), 0, messageId);
-            String text1 = String.format("用户 <b><a href=\"tg://user?id=%d\">%s</a></b> 在 <b>90秒内</b> 未进行验证，永久限制发言！", userId, firstName);
-            SendMessage notification = new SendMessage();
-            notification.setChatId(chatId);
-            notification.setText(text1);
-            notification.setParseMode(ParseMode.HTML);
-            if (progressiveCaptcha) {
-                timerDelete.deleteMessageNotifyAndRestrictAfterDelay(sender, notification, chatId.toString(), messageId, 90, userId, 20);
-            } else {
-                timerDelete.deleteMessageAndNotifyAfterDelay(sender, notification, chatId.toString(), messageId, 90, userId, 20);
+            synchronized (captchaManagerCacheMap.lock(userId.toString(), chatId.toString())) {
+                String url = String.format("https://t.me/%s?start=_intoGroupInfo%sand%s", BaseInfo.getBotName(), chatId.toString(), userId.toString());
+                // emoji 模式启用渐进式验证——入群不立即禁言,未验证发言会被删除并升级禁言,超时才禁言
+                boolean progressiveCaptcha = "emoji".equals(groupInfoWithBLOBs.getCaptchamode());
+                if (!progressiveCaptcha) {
+                    restrictOrUnrestrictUser.restrictUser(sender, userId, chatId.toString(), 0L);
+                }
+                KeywordsFormat keywordsFormat = new KeywordsFormat();
+                List<String> keywordsButtons = new ArrayList<>();
+                keywordsButtons.add("👥管理员解禁##adminUnrestrict" + userId);
+                keywordsButtons.add("❗️点击验证$$" + url);
+                keywordsFormat.setKeywordsButtons(keywordsButtons);
+                String text;
+                if (progressiveCaptcha) {
+                    text = String.format("欢迎 <b><a href=\"tg://user?id=%d\">%s</a></b> 加入<b> %s </b>, 现在你需要在<b>90秒内</b>点击下面的验证按钮完成验证!验证前发言会被删除,超时将永久限制发言！", userId, firstName, groupTitle);
+                } else {
+                    text = String.format("欢迎 <b><a href=\"tg://user?id=%d\">%s</a></b> 加入<b> %s </b>, 现在你需要在<b>90秒内</b>点击下面的验证按钮完成验证，超时将永久限制发言！", userId, firstName, groupTitle);
+                }
+                keywordsFormat.setReplyText(text);
+                Message message1 = sender.execute((SendMessage) sendContent.createResponseMessage(update, keywordsFormat, "html"));
+                Integer messageId = message1.getMessageId();
+                captchaManagerCacheMap.updateUserMapping(userId.toString(), chatId.toString(), 0, messageId);
+                String text1 = String.format("用户 <b><a href=\"tg://user?id=%d\">%s</a></b> 在 <b>90秒内</b> 未进行验证，永久限制发言！", userId, firstName);
+                SendMessage notification = new SendMessage();
+                notification.setChatId(chatId);
+                notification.setText(text1);
+                notification.setParseMode(ParseMode.HTML);
+                if (progressiveCaptcha) {
+                    timerDelete.deleteMessageNotifyAndRestrictAfterDelay(sender, notification, chatId.toString(), messageId, 90, userId, 20);
+                } else {
+                    timerDelete.deleteMessageAndNotifyAfterDelay(sender, notification, chatId.toString(), messageId, 90, userId, 20);
+                }
             }
         }
     }

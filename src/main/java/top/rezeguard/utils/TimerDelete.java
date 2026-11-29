@@ -134,17 +134,18 @@ public class TimerDelete {
 
     public void deleteMessageAndNotifyAfterDelay(AbsSender sender, SendMessage sendMessage, String chatId, Integer messageId, int delayInSeconds, Long userId, int notifyDelay) {
         Runnable task = () -> {
-            try {
-                if (messageId != null) {
-                    sender.execute(new DeleteMessage(chatId, messageId));
-                }
-                captchaManager.clearMappingsForUser(userId.toString());
+            synchronized (captchaManagerCacheMap.lock(userId.toString(), chatId)) {
+                if (messageId == null || !messageId.equals(captchaManagerCacheMap.getMessageIdForUser(userId.toString(), chatId))) return;
+                captchaManager.clearMappingsForUser(userId.toString(), chatId);
                 captchaManagerCacheMap.clearMappingsForUser(userId.toString(), chatId);
-                // 在此发送提示消息
-                Message message = sender.execute(sendMessage);
-                deleteMessageByMessageIdDelay(sender, chatId, message.getMessageId(), notifyDelay);
-            } catch (TelegramApiException e) {
-                // 如果您仍希望不论是否出现异常都发送提示，那么将发送提示的逻辑移至catch块外部
+                deleteByMessageIdImmediately(sender, chatId, messageId);
+                try {
+                    // 在此发送提示消息
+                    Message message = sender.execute(sendMessage);
+                    deleteMessageByMessageIdDelay(sender, chatId, message.getMessageId(), notifyDelay);
+                } catch (TelegramApiException e) {
+                    // 如果您仍希望不论是否出现异常都发送提示，那么将发送提示的逻辑移至catch块外部
+                }
             }
         };
         taskScheduler.schedule(task, Instant.now().plusSeconds(delayInSeconds));
@@ -156,34 +157,35 @@ public class TimerDelete {
      */
     public void deleteMessageNotifyAndRestrictAfterDelay(AbsSender sender, SendMessage sendMessage, String chatId, Integer messageId, int delayInSeconds, Long userId, int notifyDelay) {
         Runnable task = () -> {
-            try {
-                if (messageId != null) {
-                    sender.execute(new DeleteMessage(chatId, messageId));
-                }
-                captchaManager.clearMappingsForUser(userId.toString());
+            synchronized (captchaManagerCacheMap.lock(userId.toString(), chatId)) {
+                if (messageId == null || !messageId.equals(captchaManagerCacheMap.getMessageIdForUser(userId.toString(), chatId))) return;
+                captchaManager.clearMappingsForUser(userId.toString(), chatId);
                 captchaManagerCacheMap.clearMappingsForUser(userId.toString(), chatId);
+                deleteByMessageIdImmediately(sender, chatId, messageId);
                 try {
-                    RestrictChatMember restrictChatMember = new RestrictChatMember();
-                    restrictChatMember.setChatId(chatId);
-                    restrictChatMember.setUserId(userId);
-                    ChatPermissions permissions = new ChatPermissions();
-                    permissions.setCanSendMessages(false);
-                    permissions.setCanSendOtherMessages(false);
-                    permissions.setCanSendPolls(false);
-                    permissions.setCanAddWebPagePreviews(false);
-                    permissions.setCanInviteUsers(false);
-                    permissions.setCanPinMessages(false);
-                    permissions.setCanChangeInfo(false);
-                    restrictChatMember.setPermissions(permissions);
-                    restrictChatMember.setUntilDate((int) Instant.now().getEpochSecond());
-                    sender.execute(restrictChatMember);
+                    try {
+                        RestrictChatMember restrictChatMember = new RestrictChatMember();
+                        restrictChatMember.setChatId(chatId);
+                        restrictChatMember.setUserId(userId);
+                        ChatPermissions permissions = new ChatPermissions();
+                        permissions.setCanSendMessages(false);
+                        permissions.setCanSendOtherMessages(false);
+                        permissions.setCanSendPolls(false);
+                        permissions.setCanAddWebPagePreviews(false);
+                        permissions.setCanInviteUsers(false);
+                        permissions.setCanPinMessages(false);
+                        permissions.setCanChangeInfo(false);
+                        restrictChatMember.setPermissions(permissions);
+                        restrictChatMember.setUntilDate((int) Instant.now().getEpochSecond());
+                        sender.execute(restrictChatMember);
+                    } catch (TelegramApiException e) {
+                        // 禁言失败不阻断提示消息
+                    }
+                    Message message = sender.execute(sendMessage);
+                    deleteMessageByMessageIdDelay(sender, chatId, message.getMessageId(), notifyDelay);
                 } catch (TelegramApiException e) {
-                    // 禁言失败不阻断提示消息
+                    // 静默,与原超时链保持一致
                 }
-                Message message = sender.execute(sendMessage);
-                deleteMessageByMessageIdDelay(sender, chatId, message.getMessageId(), notifyDelay);
-            } catch (TelegramApiException e) {
-                // 静默,与原超时链保持一致
             }
         };
         taskScheduler.schedule(task, Instant.now().plusSeconds(delayInSeconds));
@@ -195,8 +197,6 @@ public class TimerDelete {
             if (messageId != null) {
                 sender.execute(new DeleteMessage(chatId, messageId));
             }
-            captchaManager.clearMappingsForUser(userId.toString());
-            captchaManagerCacheMap.clearMappingsForUser(userId.toString(), chatId);
             // 在此发送提示消息
             Message message;
             if (sendRealType instanceof SendMessage) {

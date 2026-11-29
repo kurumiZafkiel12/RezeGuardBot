@@ -143,40 +143,54 @@ public class EmojiCaptchaService implements CaptchaService {
             return;
         }
 
-        List<String> grid = activeSessions.get(sessionKey);
-        String correctAnswer = captchaManager.getAnswerForUser(userId);
-        if (grid == null || correctAnswer == null || groupId == null || index < 0 || index >= grid.size()) {
-            answer.setText("验证会话已过期,请重新点击群里的验证按钮");
-            sender.execute(answer);
-            return;
-        }
+        synchronized (captchaManagerCacheMap.lock(userId, groupId)) {
+            List<String> grid = activeSessions.get(sessionKey);
+            String correctAnswer = captchaManager.getAnswerForUser(userId);
+            if (grid == null || correctAnswer == null || groupId == null || index < 0 || index >= grid.size()) {
+                answer.setText("验证会话已过期,请重新点击群里的验证按钮");
+                sender.execute(answer);
+                return;
+            }
 
-        Integer attempt = captchaManagerCacheMap.getAttemptForUser(userId, groupId);
-        Integer messageId = captchaManagerCacheMap.getMessageIdForUser(userId, groupId);
-        if (correctAnswer.equals(grid.get(index))) {
-            activeSessions.remove(sessionKey);
-            auditLogService.record(groupId, userId, "CAPTCHA_EMOJI_PASS", "emoji验证通过", null, null);
-            passVerification(sender, callbackQuery, userId, groupId, messageId, answer);
-        } else {
-            auditLogService.record(groupId, userId, "CAPTCHA_EMOJI_FAIL", "emoji验证点错,第" + (attempt == null ? 1 : attempt + 1) + "次", null, null);
-            if (attempt != null && attempt >= 1) {
-                // 渐进式模式下此时才升级为永久禁言
-                restrictOrUnrestrictUser.restrictUser(sender, Long.valueOf(userId), groupId, 0L);
-                timerDelete.deleteByMessageIdImmediately(sender, groupId, messageId);
+            Integer attempt = captchaManagerCacheMap.getAttemptForUser(userId, groupId);
+            Integer messageId = captchaManagerCacheMap.getMessageIdForUser(userId, groupId);
+            if (messageId == null) {
+                answer.setText("验证会话已过期。");
+                sender.execute(answer);
+                return;
+            }
+            if (correctAnswer.equals(grid.get(index))) {
+                if (!restrictOrUnrestrictUser.unrestrictUser(sender, Long.valueOf(userId), groupId)) {
+                    answer.setText("暂时无法解除限制，请重试或联系管理员。");
+                    sender.execute(answer);
+                    return;
+                }
                 activeSessions.remove(sessionKey);
-                captchaManager.clearMappingsForUser(userId);
                 captchaManagerCacheMap.clearMappingsForUser(userId, groupId);
-                SendMessage notice = new SendMessage();
-                notice.setChatId(groupId);
-                notice.setText(String.format("🚫 用户 <b><a href=\"tg://user?id=%s\">%s</a></b> 两次验证未通过，已永久限制发言！", userId, callbackQuery.getFrom().getFirstName()));
-                notice.setParseMode(ParseMode.HTML);
-                timerDelete.sendTimedMessage(sender, notice, 20);
-                answer.setText("未通过验证，你的机会已经用尽！");
-                sender.execute(answer);
+                captchaManager.clearMappingsForUser(userId, groupId);
+                auditLogService.record(groupId, userId, "CAPTCHA_EMOJI_PASS", "emoji验证通过", null, null);
+                passVerification(sender, callbackQuery, userId, groupId, messageId, answer);
             } else {
-                captchaManagerCacheMap.updateUserMapping(userId, groupId, (attempt == null ? 0 : attempt) + 1, messageId);
-                answer.setText("❌点错了,再试一次,只有两次机会!");
-                sender.execute(answer);
+                auditLogService.record(groupId, userId, "CAPTCHA_EMOJI_FAIL", "emoji验证点错,第" + (attempt == null ? 1 : attempt + 1) + "次", null, null);
+                if (attempt != null && attempt >= 1) {
+                    // 渐进式模式下此时才升级为永久禁言
+                    restrictOrUnrestrictUser.restrictUser(sender, Long.valueOf(userId), groupId, 0L);
+                    timerDelete.deleteByMessageIdImmediately(sender, groupId, messageId);
+                    activeSessions.remove(sessionKey);
+                    captchaManager.clearMappingsForUser(userId, groupId);
+                    captchaManagerCacheMap.clearMappingsForUser(userId, groupId);
+                    SendMessage notice = new SendMessage();
+                    notice.setChatId(groupId);
+                    notice.setText(String.format("🚫 用户 <b><a href=\"tg://user?id=%s\">%s</a></b> 两次验证未通过，已永久限制发言！", userId, callbackQuery.getFrom().getFirstName()));
+                    notice.setParseMode(ParseMode.HTML);
+                    timerDelete.sendTimedMessage(sender, notice, 20);
+                    answer.setText("未通过验证，你的机会已经用尽！");
+                    sender.execute(answer);
+                } else {
+                    captchaManagerCacheMap.updateUserMapping(userId, groupId, (attempt == null ? 0 : attempt) + 1, messageId);
+                    answer.setText("❌点错了,再试一次,只有两次机会!");
+                    sender.execute(answer);
+                }
             }
         }
     }
@@ -184,10 +198,7 @@ public class EmojiCaptchaService implements CaptchaService {
     private void passVerification(AbsSender sender, CallbackQuery callbackQuery, String userId, String groupId,
                                   Integer messageId, AnswerCallbackQuery answer) throws TelegramApiException {
         GroupInfoWithBLOBs groupInfoWithBLOBs = groupInfoService.selAllByGroupId(groupId);
-        restrictOrUnrestrictUser.unrestrictUser(sender, Long.valueOf(userId), groupId);
         botRecordService.addUserRecord(groupId, userId, String.valueOf(System.currentTimeMillis()));
-        captchaManager.clearMappingsForUser(userId);
-        captchaManagerCacheMap.clearMappingsForUser(userId, groupId);
         if (callbackQuery.getMessage() != null) {
             EditMessageText edit = new EditMessageText();
             edit.setChatId(callbackQuery.getMessage().getChatId().toString());

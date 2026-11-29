@@ -77,78 +77,85 @@ public class FollowChannelVerification implements CaptchaService {
         String firstName = update.getCallbackQuery().getFrom().getFirstName();
         if (captchaManager.getGroupIdForUser(userId) != null) {
             String groupId = captchaManager.getGroupIdForUser(userId);
-            Integer messageId = captchaManagerCacheMap.getMessageIdForUser(userId, groupId);
-            Integer attempt = captchaManagerCacheMap.getAttemptForUser(userId, groupId);
-            GroupInfoWithBLOBs groupInfoWithBLOBs = groupInfoService.selAllByGroupId(groupId);
+            synchronized (captchaManagerCacheMap.lock(userId, groupId)) {
+                Integer messageId = captchaManagerCacheMap.getMessageIdForUser(userId, groupId);
+                if (messageId == null) return;
+                Integer attempt = captchaManagerCacheMap.getAttemptForUser(userId, groupId);
+                GroupInfoWithBLOBs groupInfoWithBLOBs = groupInfoService.selAllByGroupId(groupId);
 
-            GetChatMember getChatMember = new GetChatMember();
-            getChatMember.setChatId(checkUser.getLinkedChatInfo(sender, groupId).get("LinkedChatId"));
-            getChatMember.setUserId(userId1);
-            ChatMember chatMember = sender.execute(getChatMember);
-            if ("member".equals(chatMember.getStatus())) {
-                SendMessage message = sendContent.messageText(update, "验证通过，现在你可以在群里自由发言了");
-                sender.execute(message);
-                restrictOrUnrestrictUser.unrestrictUser(sender, userId1, groupId);
-                botRecordService.addUserRecord(groupId, userId, String.valueOf(System.currentTimeMillis() / 1000));
-                if (groupInfoWithBLOBs != null && "open".equals(groupInfoWithBLOBs.getIntogroupwelcomeflag())) {
-                    if (groupMessageIdCacheMap.getMapSize() > 0) {
-                        groupMessageIdCacheMap.deleteAllMessage(sender, groupId);
+                GetChatMember getChatMember = new GetChatMember();
+                getChatMember.setChatId(checkUser.getLinkedChatInfo(sender, groupId).get("LinkedChatId"));
+                getChatMember.setUserId(userId1);
+                ChatMember chatMember = sender.execute(getChatMember);
+                if ("member".equals(chatMember.getStatus())) {
+                    if (!restrictOrUnrestrictUser.unrestrictUser(sender, userId1, groupId)) {
+                        sender.execute(sendContent.messageText(update, "答案已确认，但暂时无法解除限制。请重试或联系管理员。"));
+                        return;
                     }
-                    if (StringUtils.hasText(groupInfoWithBLOBs.getKeywords()) && groupInfoWithBLOBs.getKeywords().contains("&&welcome=")) {
-                        List<KeywordsFormat> keywordsFormatList = Arrays.stream(groupInfoWithBLOBs.getKeywords().split("\\n{2,}"))
-                                .map(String::trim)
-                                .map(KeywordsFormat::new)
-                                .collect(Collectors.toList());
-                        for (KeywordsFormat keywordFormat : keywordsFormatList) {
-                            Map<String, String> currentMap = keywordFormat.getRuleMap();
-                            if (currentMap.containsKey("DelWelcome")) {
-                                KeywordsFormat newKeyFormat = new KeywordsFormat();
-                                newKeyFormat.setKeywordsButtons(keywordFormat.getKeywordsButtons());
-                                String text = keywordFormat.getReplyText()
-                                        .replaceAll("@userId", String.format("<b><a href=\"tg://user?id=%d\">%s</a></b>", userId1, firstName))
-                                        .replaceAll("@groupName", String.format("<b>%s</b>", groupInfoWithBLOBs.getGroupname()));
-                                newKeyFormat.setReplyText(text);
-                                if (keywordFormat.getVideoUrl() != null) {
-                                    newKeyFormat.setVideoUrl(keywordFormat.getVideoUrl());
-                                } else if (keywordFormat.getPhotoUrl() != null) {
-                                    newKeyFormat.setPhotoUrl(keywordFormat.getPhotoUrl());
-                                }
-                                Object response = sendContent.createGroupMessage(groupId, newKeyFormat, "html");
-                                Integer msgId;
-                                if (keywordFormat.getPhotoUrl() != null) {
-                                    SendPhoto sendPhoto = (SendPhoto) response;
-                                    msgId = timerDelete.deleteMessageImmediatelyAndNotifyAfterDelay(sender, sendPhoto, groupId, messageId, userId1, Integer.parseInt(currentMap.get("DelWelcome")));
-                                } else if (keywordFormat.getVideoUrl() != null) {
-                                    SendVideo sendVideo = (SendVideo) response;
-                                    msgId = timerDelete.deleteMessageImmediatelyAndNotifyAfterDelay(sender, sendVideo, groupId, messageId, userId1, Integer.parseInt(currentMap.get("DelWelcome")));
-                                } else {
-                                    SendMessage sendMessage = (SendMessage) response;
-                                    sendMessage.setDisableWebPagePreview(true);
-                                    msgId = timerDelete.deleteMessageImmediatelyAndNotifyAfterDelay(sender, sendMessage, groupId, messageId, userId1, Integer.parseInt(currentMap.get("DelWelcome")));
-                                }
-                                groupMessageIdCacheMap.setGroupMessageId(groupId, msgId);
-                            }
+                    captchaManagerCacheMap.clearMappingsForUser(userId, groupId);
+                    captchaManager.clearMappingsForUser(userId, groupId);
+                    sender.execute(sendContent.messageText(update, "验证通过，现在你可以在群里自由发言了"));
+                    botRecordService.addUserRecord(groupId, userId, String.valueOf(System.currentTimeMillis() / 1000));
+                    if (groupInfoWithBLOBs != null && "open".equals(groupInfoWithBLOBs.getIntogroupwelcomeflag())) {
+                        if (groupMessageIdCacheMap.getMapSize() > 0) {
+                            groupMessageIdCacheMap.deleteAllMessage(sender, groupId);
                         }
-                        return;
+                        if (StringUtils.hasText(groupInfoWithBLOBs.getKeywords()) && groupInfoWithBLOBs.getKeywords().contains("&&welcome=")) {
+                            List<KeywordsFormat> keywordsFormatList = Arrays.stream(groupInfoWithBLOBs.getKeywords().split("\\n{2,}"))
+                                    .map(String::trim)
+                                    .map(KeywordsFormat::new)
+                                    .collect(Collectors.toList());
+                            for (KeywordsFormat keywordFormat : keywordsFormatList) {
+                                Map<String, String> currentMap = keywordFormat.getRuleMap();
+                                if (currentMap.containsKey("DelWelcome")) {
+                                    KeywordsFormat newKeyFormat = new KeywordsFormat();
+                                    newKeyFormat.setKeywordsButtons(keywordFormat.getKeywordsButtons());
+                                    String text = keywordFormat.getReplyText()
+                                            .replaceAll("@userId", String.format("<b><a href=\"tg://user?id=%d\">%s</a></b>", userId1, firstName))
+                                            .replaceAll("@groupName", String.format("<b>%s</b>", groupInfoWithBLOBs.getGroupname()));
+                                    newKeyFormat.setReplyText(text);
+                                    if (keywordFormat.getVideoUrl() != null) {
+                                        newKeyFormat.setVideoUrl(keywordFormat.getVideoUrl());
+                                    } else if (keywordFormat.getPhotoUrl() != null) {
+                                        newKeyFormat.setPhotoUrl(keywordFormat.getPhotoUrl());
+                                    }
+                                    Object response = sendContent.createGroupMessage(groupId, newKeyFormat, "html");
+                                    Integer msgId;
+                                    if (keywordFormat.getPhotoUrl() != null) {
+                                        SendPhoto sendPhoto = (SendPhoto) response;
+                                        msgId = timerDelete.deleteMessageImmediatelyAndNotifyAfterDelay(sender, sendPhoto, groupId, messageId, userId1, Integer.parseInt(currentMap.get("DelWelcome")));
+                                    } else if (keywordFormat.getVideoUrl() != null) {
+                                        SendVideo sendVideo = (SendVideo) response;
+                                        msgId = timerDelete.deleteMessageImmediatelyAndNotifyAfterDelay(sender, sendVideo, groupId, messageId, userId1, Integer.parseInt(currentMap.get("DelWelcome")));
+                                    } else {
+                                        SendMessage sendMessage = (SendMessage) response;
+                                        sendMessage.setDisableWebPagePreview(true);
+                                        msgId = timerDelete.deleteMessageImmediatelyAndNotifyAfterDelay(sender, sendMessage, groupId, messageId, userId1, Integer.parseInt(currentMap.get("DelWelcome")));
+                                    }
+                                    groupMessageIdCacheMap.setGroupMessageId(groupId, msgId);
+                                }
+                            }
+                            return;
+                        }
                     }
-                }
-                String text = String.format("用户 <b><a href=\"tg://user?id=%d\">%s</a></b> 验证通过，解除群组限制！", userId1, firstName);
-                SendMessage notification = new SendMessage();
-                notification.setChatId(groupId);
-                notification.setText(text);
-                notification.setParseMode(ParseMode.HTML);
-                timerDelete.deleteMessageImmediatelyAndNotifyAfterDelay(sender, notification, groupId, messageId, userId1, 10);
-            } else {
-                if (attempt != null) {
-                    captchaManagerCacheMap.updateUserMapping(userId, groupId, attempt + 1, messageId);
-                    if (attempt >= 1) {
-                        sender.execute(sendContent.messageText(update, "未通过验证，你的机会已经用尽！"));
-                        timerDelete.deleteByMessageIdImmediately(sender, groupId, messageId);
-                        captchaManager.clearMappingsForUser(userId);
-                        captchaManagerCacheMap.clearMappingsForUser(userId, groupId);
-                        return;
+                    String text = String.format("用户 <b><a href=\"tg://user?id=%d\">%s</a></b> 验证通过，解除群组限制！", userId1, firstName);
+                    SendMessage notification = new SendMessage();
+                    notification.setChatId(groupId);
+                    notification.setText(text);
+                    notification.setParseMode(ParseMode.HTML);
+                    timerDelete.deleteMessageImmediatelyAndNotifyAfterDelay(sender, notification, groupId, messageId, userId1, 10);
+                } else {
+                    if (attempt != null) {
+                        captchaManagerCacheMap.updateUserMapping(userId, groupId, attempt + 1, messageId);
+                        if (attempt >= 1) {
+                            sender.execute(sendContent.messageText(update, "未通过验证，你的机会已经用尽！"));
+                            timerDelete.deleteByMessageIdImmediately(sender, groupId, messageId);
+                            captchaManager.clearMappingsForUser(userId, groupId);
+                            captchaManagerCacheMap.clearMappingsForUser(userId, groupId);
+                            return;
+                        }
+                        sender.execute(sendContent.messageText(update, "尚未关注频道，请关注频道后再点击完成验证，请再试一次，你只有两次机会，次数用尽/超时都将会永久禁言"));
                     }
-                    sender.execute(sendContent.messageText(update, "尚未关注频道，请关注频道后再点击完成验证，请再试一次，你只有两次机会，次数用尽/超时都将会永久禁言"));
                 }
             }
         }

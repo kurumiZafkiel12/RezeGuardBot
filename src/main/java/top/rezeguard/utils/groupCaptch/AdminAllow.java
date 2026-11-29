@@ -25,13 +25,18 @@ public class AdminAllow {
     private CaptchaManagerCacheMap captchaManagerCacheMap;
 
     public void allow(AbsSender sender, Long userId, String chatId, Integer messageId, AnswerCallbackQuery answer, boolean haveAnswer) throws TelegramApiException {
-        restrictOrUnrestrictUser.unrestrictUser(sender, userId, chatId);
-        answer.setText("用户已被手动解禁");
-        timerDelete.deleteByMessageIdImmediately(sender, chatId, messageId);
-        if (haveAnswer) {
-            captchaManager.clearMappingsForUser(userId.toString());
+        String user = userId.toString();
+        synchronized (captchaManagerCacheMap.lock(user, chatId)) {
+            if (!restrictOrUnrestrictUser.unrestrictUser(sender, userId, chatId)) {
+                answer.setText("暂时无法解除限制，请重试。");
+                sender.execute(answer);
+                return;
+            }
+            captchaManager.clearMappingsForUser(user, chatId);
+            captchaManagerCacheMap.clearMappingsForUser(user, chatId);
+            answer.setText("用户已被手动解禁");
+            timerDelete.deleteByMessageIdImmediately(sender, chatId, messageId);
         }
-        captchaManagerCacheMap.clearMappingsForUser(userId.toString(), chatId);
         sender.execute(answer);
     }
 

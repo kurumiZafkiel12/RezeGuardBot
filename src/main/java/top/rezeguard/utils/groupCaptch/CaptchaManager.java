@@ -43,6 +43,12 @@ public class CaptchaManager {
     }
 
 
+    public void clearMappingsForUser(String userId, String groupId) {
+        String key = userId + "|" + groupId;
+        userActiveKey.remove(userId, key);
+        userToGroupForAnswer.remove(key);
+    }
+
     public void clearMappingsForUser(String userId) {
         String key = userActiveKey.remove(userId);
         if (key != null) {

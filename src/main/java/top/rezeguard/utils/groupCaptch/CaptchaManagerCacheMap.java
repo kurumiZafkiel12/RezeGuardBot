@@ -9,6 +9,12 @@ import java.util.concurrent.ConcurrentHashMap;
 @Component
 public class CaptchaManagerCacheMap {
 
+    private final Object[] locks = java.util.stream.IntStream.range(0, 64).mapToObj(i -> new Object()).toArray();
+
+    public Object lock(String userId, String groupId) {
+        return locks[Math.floorMod(createKey(userId, groupId).hashCode(), locks.length)];
+    }
+
     private final Map<String, UserGroupInfo> userToGroupInfoMap = new ConcurrentHashMap<>();
 
     // 内部类来存储群组的attempt和messageId信息
