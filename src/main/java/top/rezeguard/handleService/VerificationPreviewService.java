@@ -32,6 +32,8 @@ public class VerificationPreviewService {
     private final SecureRandom random = new SecureRandom();
     private final Map<Long, Integer> expectedIndex = new ConcurrentHashMap<>();
     private final SendContent sendContent;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private top.rezeguard.utils.CheckUser checkUser;
 
     public VerificationPreviewService(SendContent sendContent) {
         this.sendContent = sendContent;
@@ -156,12 +158,33 @@ public class VerificationPreviewService {
 
     private void renderJoinChannelPreview(AbsSender sender, Update update, String groupName, String groupId)
             throws TelegramApiException {
+        String channelUrl = null;
+        String channelTitle = null;
+        if (checkUser != null && groupId != null) {
+            try {
+                Map<String, String> linked = checkUser.getLinkedChatInfo(sender, groupId);
+                if (linked != null) {
+                    channelUrl = linked.get("LinkedChatString");
+                    channelTitle = linked.get("LinkedChatTitle");
+                }
+            } catch (TelegramApiException ignored) {
+                // Group has no accessible linked channel yet.
+            }
+        }
         KeywordsFormat page = new KeywordsFormat();
-        page.setReplyText(ManagementMenu.header("预览 · 关注关联频道", groupName, groupId)
-                + "新成员入群后会看到如下引导：\n「请先订阅本群关联频道，再点击下方【完成验证】按钮解除禁言。」\n（此为预览，实际使用需先在群里关联频道并给 Bot 频道管理员权限）");
-        page.setKeywordsButtons(List.of(
-                "🔄 模拟点击完成验证##previewVerifyAns:channel",
-                "返回预览列表##previewVerifyMenu"));
+        List<String> buttons = new ArrayList<>();
+        if (channelUrl != null && channelUrl.startsWith("https://")) {
+            String label = channelTitle == null ? "本群关联频道" : "「" + ManagementMenu.escape(channelTitle) + "」";
+            page.setReplyText(ManagementMenu.header("预览 · 关注关联频道", groupName, groupId)
+                    + "新成员入群后会看到如下引导：\n「请先点击下方按钮订阅" + label + "，再点击【完成验证】解除禁言。」\n（此为预览，点击测试不会影响群权限）");
+            buttons.add("👉订阅频道$$" + channelUrl + "%%🔄 模拟点击完成验证##previewVerifyAns:channel");
+        } else {
+            page.setReplyText(ManagementMenu.header("预览 · 关注关联频道", groupName, groupId)
+                    + "新成员入群后会看到「👉订阅频道」一键跳转按钮和「🔄完成验证」按钮。\n⚠️ 当前群尚未关联公开频道（或机器人暂无权获取频道链接）；在群设置中关联频道并把 Bot 设为频道管理员后，此处会自动生成真实跳转按钮。");
+            buttons.add("🔄 模拟点击完成验证##previewVerifyAns:channel");
+        }
+        buttons.add("返回预览列表##previewVerifyMenu");
+        page.setKeywordsButtons(buttons);
         sender.execute(sendContent.editResponseMessage(update, page, "html"));
     }
 

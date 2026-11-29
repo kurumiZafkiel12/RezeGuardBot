@@ -145,8 +145,22 @@ class ModerationSuiteExpansionTest {
         preview.showModePreview(sender, privateCallback(9L, 10, "previewVerifyMode:emoji"), "emoji", "测试2", "-1001");
         // Compute mode preview
         preview.showModePreview(sender, privateCallback(9L, 10, "previewVerifyMode:compute"), "compute", "测试2", "-1001");
-        // Join channel preview + answer
+        // Join channel preview with real linked channel URL button + no &middot; entity
+        Field cuField = VerificationPreviewService.class.getDeclaredField("checkUser");
+        cuField.setAccessible(true);
+        cuField.set(preview, checkUser);
+        when(checkUser.getLinkedChatInfo(sender, "-1001")).thenReturn(java.util.Map.of(
+                "LinkedChatId", "-100999",
+                "LinkedChatString", "https://t.me/test_channel",
+                "LinkedChatTitle", "测试频道"));
+        clearInvocations(sender);
         preview.showModePreview(sender, privateCallback(9L, 10, "previewVerifyMode:joinChannel"), "joinChannel", "测试2", "-1001");
+        ArgumentCaptor<EditMessageText> channelEdit = ArgumentCaptor.forClass(EditMessageText.class);
+        verify(sender).execute(channelEdit.capture());
+        assertFalse(channelEdit.getValue().getText().contains("&middot;"));
+        assertTrue(channelEdit.getValue().getText().contains("预览 · 关注关联频道"));
+        assertEquals("https://t.me/test_channel",
+                channelEdit.getValue().getReplyMarkup().getKeyboard().get(0).get(0).getUrl());
 
         AnswerCallbackQuery answer = new AnswerCallbackQuery();
         preview.handlePreviewAnswer(sender, privateCallback(9L, 10, "previewVerifyAns:channel"), answer, "previewVerifyAns:channel");

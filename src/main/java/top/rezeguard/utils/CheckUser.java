@@ -97,11 +97,22 @@ public class CheckUser {
         Map<String,String> map = new ConcurrentHashMap<>();
         GetChat getChat = GetChat.builder().chatId(chatId).build();
         Chat checkChat = sender.execute(getChat);
-        checkChat.getUserName();
-        map.put("LinkedChatId",checkChat.getLinkedChatId().toString());
+        if (checkChat == null || checkChat.getLinkedChatId() == null) {
+            return map;
+        }
+        map.put("LinkedChatId", checkChat.getLinkedChatId().toString());
         GetChat getChat1 = GetChat.builder().chatId(checkChat.getLinkedChatId()).build();
         Chat checkChat1 = sender.execute(getChat1);
-        map.put("LinkedChatString","https://t.me/"+checkChat1.getUserName());
+        if (checkChat1 != null) {
+            if (checkChat1.getUserName() != null && !checkChat1.getUserName().isEmpty()) {
+                map.put("LinkedChatString", "https://t.me/" + checkChat1.getUserName());
+            } else if (checkChat1.getInviteLink() != null && !checkChat1.getInviteLink().isEmpty()) {
+                map.put("LinkedChatString", checkChat1.getInviteLink());
+            }
+            if (checkChat1.getTitle() != null && !checkChat1.getTitle().isEmpty()) {
+                map.put("LinkedChatTitle", checkChat1.getTitle());
+            }
+        }
         return map;
     }
 

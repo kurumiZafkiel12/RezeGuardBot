@@ -1,7 +1,5 @@
 package top.rezeguard.utils;
 
-import org.springframework.web.util.HtmlUtils;
-
 /** Shared presentation only; permission checks stay at the callback boundary. */
 public final class ManagementMenu {
     private ManagementMenu() { }
@@ -15,7 +13,12 @@ public final class ManagementMenu {
         return "open".equals(value) ? "已开启" : "已关闭";
     }
 
+    /** Escapes only characters defined by Telegram HTML parse mode so Unicode like '·' stays literal. */
     public static String escape(String value) {
-        return HtmlUtils.htmlEscape(value == null ? "" : value);
+        if (value == null) return "";
+        return value.replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+                .replace("\"", "&quot;");
     }
 }
