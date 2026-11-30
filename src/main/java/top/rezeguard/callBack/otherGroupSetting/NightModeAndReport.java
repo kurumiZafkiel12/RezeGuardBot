@@ -97,9 +97,9 @@ public class NightModeAndReport {
         GroupInfoWithBLOBs current = groupInfoService.selAllByGroupId(groupId);
         List<String> keywordsButtons = new ArrayList<>();
         KeywordsFormat keywordsFormat = new KeywordsFormat();
-        keywordsButtons.add("🌙夜间值守设置##nightSetting%%🔔打开/关闭通知Admin##reportToAdmin");
-        keywordsButtons.add("🧹清理无用指令/通知##clearCommand%%🚫反频道马甲模式##spamChannelBot");
-        keywordsButtons.add("返回群设置##backMainMenu");
+        keywordsButtons.add("🌙 夜间值守设置##nightSetting%%🔔 打开/关闭通知Admin##reportToAdmin");
+        keywordsButtons.add("🧹 清理无用指令/通知##clearCommand%%🚫 反频道马甲模式##spamChannelBot");
+        keywordsButtons.add("◀️ 返回群设置##backMainMenu");
         keywordsFormat.setReplyText(top.rezeguard.utils.ManagementMenu.header("其他群组设置",
                 addRuleCacheMap.getGroupNameForUser(userId), groupId)
                 + "通知 Admin：" + top.rezeguard.utils.ManagementMenu.flag(current.getReportflag())

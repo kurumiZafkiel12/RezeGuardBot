@@ -86,7 +86,7 @@ class PrivateManagementFlowTest {
         inject(handler, "schedulerService", mock(top.rezeguard.scheduledTasks.SchedulerService.class));
         inject(handler, "handleOption", mock(top.rezeguard.scheduledTasks.HandleOption.class));
         inject(bot, "commonCallBack", handler);
-        clearInvocations(sender);
+        clearInvocations(sender, groups);
         bot.handleCallbackQuery(sender, callback(7, "manageGroups:0"));
         bot.handleCallbackQuery(sender, callback(7, "openBoundGroup:-1002"));
         verify(sender, never()).execute(any(EditMessageText.class));

@@ -155,11 +155,11 @@ public class BotHelper {
             buttons.add("继续验证 · " + highDefenseVerification.groupName(group).replace("%", "％")
                     .replace("#", "＃").replace("$", "＄") + "$$" + HighDefenseVerification.entryUrl(group, user));
         }
-        buttons.add("管理群组##manageGroups:0");
+        buttons.add("⚙️ 管理群组##manageGroups:0");
         if (BaseInfo.canJoinGroups()) {
-            buttons.add("添加到群组并设为管理员$$" + SendContent.permissionSetupUrl(BaseInfo.getBotName(), true, true));
+            buttons.add("➕ 添加到群组并设为管理员$$" + SendContent.permissionSetupUrl(BaseInfo.getBotName(), true, true));
         }
-        buttons.add("关闭##close");
+        buttons.add("✖️ 关闭##close");
         KeywordsFormat home = new KeywordsFormat();
         home.setKeywordsButtons(buttons);
         home.setReplyText(BaseInfo.canJoinGroups()
@@ -296,6 +296,9 @@ public class BotHelper {
         // across groups would let an already queued legacy callback target B.
         try {
             addRuleCacheMap.setSettingsMessage(userId, renderGroupSettings(sender, update, user, true));
+            GroupInfoWithBLOBs refreshTs = new GroupInfoWithBLOBs();
+            refreshTs.setSettingtimestamp(String.valueOf(System.currentTimeMillis()));
+            groupInfoService.updateSelectiveByChatId(refreshTs, groupId);
         } catch (TelegramApiException e) {
             addRuleCacheMap.clearMappingsForUser(user);
             deleteRuleCacheMap.clearMappingsForUser(user);
@@ -377,12 +380,12 @@ public class BotHelper {
 
         List<String> keywordsButtons = new ArrayList<>();
         KeywordsFormat keywordsFormat = new KeywordsFormat();
-        keywordsButtons.add("📝规则设置##autoReply%%⚙️群组设置##groupSetting");
-        keywordsButtons.add("🕐打开/关闭定时发送消息##cronOption");
-        keywordsButtons.add("🌊防刷屏模式##antiFlood%%💎其他群组设置##otherGroupSetting");
-        keywordsButtons.add("防护概览##protectionOverview%%群管工作台##mod:desk");
-        keywordsButtons.add("返回群组列表##manageGroups:0");
-        keywordsButtons.add("关闭##closeMenu");
+        keywordsButtons.add("📝 规则设置##autoReply%%⚙️ 群组设置##groupSetting");
+        keywordsButtons.add("🕐 打开/关闭定时发送消息##cronOption");
+        keywordsButtons.add("🌊 防刷屏模式##antiFlood%%💎 其他群组设置##otherGroupSetting");
+        keywordsButtons.add("🛡️ 防护概览##protectionOverview%%🧰 群管工作台##mod:desk");
+        keywordsButtons.add("◀️ 返回群组列表##manageGroups:0");
+        keywordsButtons.add("✖️ 关闭##closeMenu");
         keywordsFormat.setReplyText(top.rezeguard.utils.ManagementMenu.header("群设置",
                 addRuleCacheMap.getGroupNameForUser(userId), addRuleCacheMap.getGroupIdForUser(userId))
                 + "定时消息：" + top.rezeguard.utils.ManagementMenu.flag(addRuleCacheMap.getCrontabFlagForUser(userId)));
@@ -409,7 +412,7 @@ public class BotHelper {
         KeywordsFormat view = new KeywordsFormat();
         view.setReplyText("审核状态\nBot 删除消息权限：" + deletion
                 + "\n\n本次运行累计（本地规则与删除请求）\n" + auditStatus.describe(groupId));
-        view.setKeywordsButtons(Collections.singletonList("返回防护概览##protectionOverview"));
+        view.setKeywordsButtons(Collections.singletonList("◀️ 返回防护概览##protectionOverview"));
         sender.execute(sendContent.editResponseMessage(update, view, "def"));
     }
 
@@ -431,7 +434,7 @@ public class BotHelper {
                 + "\n\n入群验证：" + flag(group.getIntogroupcheckflag()) + " · 防刷屏：" + flag(group.getAntifloodflag())
                 + "\nAnti-Raid：" + flag(group.getAntiraidflag()) + " · CAS 公库：" + flag(group.getCascheckflag())
                 + "\n跨群封禁：" + flag(group.getGlobalbanflag()));
-        view.setKeywordsButtons(List.of("审核状态##auditStatus%%近期处置##auditHistory", "群管工作台##mod:desk%%返回群设置##backMainMenu"));
+        view.setKeywordsButtons(List.of("📊 审核状态##auditStatus%%📜 近期处置##auditHistory", "🧰 群管工作台##mod:desk%%◀️ 返回群设置##backMainMenu"));
         sender.execute(sendContent.editResponseMessage(update, view, "def"));
     }
 

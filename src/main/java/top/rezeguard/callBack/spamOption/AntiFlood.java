@@ -60,8 +60,8 @@ public class AntiFlood {
         page.setReplyText(ManagementMenu.header("防刷屏设置", addRuleCacheMap.getGroupNameForUser(user), addRuleCacheMap.getGroupIdForUser(user))
                 + "状态：" + ManagementMenu.flag(current.getAntifloodflag())
                 + "\n当前阈值（秒,条）：" + ManagementMenu.escape(current.getAntifloodsetting()) + "\n" + feedback);
-        page.setKeywordsButtons(List.of("开启##openAntiFloodFlag%%关闭##closeAntiFloodFlag",
-                "消息条数##setFloodInfoCount%%时间窗口##setFloodTime", "返回群设置##backMainMenu"));
+        page.setKeywordsButtons(List.of("🟢 开启##openAntiFloodFlag%%🔴 关闭##closeAntiFloodFlag",
+                "🔢 消息条数##setFloodInfoCount%%⏱️ 时间窗口##setFloodTime", "◀️ 返回群设置##backMainMenu"));
         sender.execute(sendContent.editResponseMessage(update, page, "html"));
     }
 }

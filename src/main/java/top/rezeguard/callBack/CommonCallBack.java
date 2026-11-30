@@ -63,11 +63,11 @@ public class CommonCallBack {
         }
         List<String> keywordsButtons = new ArrayList<>();
         KeywordsFormat keywordsFormat = new KeywordsFormat();
-        keywordsButtons.add("📝规则设置##autoReply%%⚙️群组设置##groupSetting");
-        keywordsButtons.add("🕐打开/关闭定时发送消息##cronOption");
-        keywordsButtons.add("🌊防刷屏模式##antiFlood%%💎其他群组设置##otherGroupSetting");
-        keywordsButtons.add("👨🏻‍💻仓库地址$$https://github.com/kurumiZafkiel12/RezeGuardBot%%👥官方群组$$https://t.me/rezeguardbot");
-        keywordsButtons.add("返回##backMainMenu");
+        keywordsButtons.add("📝 规则设置##autoReply%%⚙️ 群组设置##groupSetting");
+        keywordsButtons.add("🕐 打开/关闭定时发送消息##cronOption");
+        keywordsButtons.add("🌊 防刷屏模式##antiFlood%%💎 其他群组设置##otherGroupSetting");
+        keywordsButtons.add("👨🏻‍💻 仓库地址$$https://github.com/kurumiZafkiel12/RezeGuardBot%%👥 官方群组$$https://t.me/rezeguardbot");
+        keywordsButtons.add("◀️ 返回群设置##backMainMenu");
         groupInfoWithBLOBs = groupInfoService.selAllByGroupId(addRuleCacheMap.getGroupIdForUser(userId));
         crontabFlag = "open".equals(groupInfoWithBLOBs.getCrontabflag()) ? "open" : "close";
         keywordsFormat.setReplyText(top.rezeguard.utils.ManagementMenu.header("定时消息",

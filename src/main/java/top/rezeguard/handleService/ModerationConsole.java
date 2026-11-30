@@ -57,10 +57,10 @@ public class ModerationConsole {
         switch (action) {
             case "desk":
                 render(sender, update, "群管工作台\n选择要处理的事项。\n提示：私聊可直接发送 /exportcfg 导出配置，/copycfg 源群ID 复制配置，或 /adadd /adlist 维护共享去广告库。", List.of(
-                        "Anti-Raid##mod:raid%%举报待办##mod:pending",
-                        "文字规则与观察##mod:rules%%内容锁与新人保护##mod:locks",
-                        "🛡️ 超强去广告##mod:antiad%%警告规则设置##mod:warns",
-                        "返回防护概览##protectionOverview"));
+                        "🚨 Anti-Raid##mod:raid%%📮 举报待办##mod:pending",
+                        "📝 文字规则与观察##mod:rules%%🔒 内容锁与新人保护##mod:locks",
+                        "🛡️ 超强去广告##mod:antiad%%⚠️ 警告规则设置##mod:warns",
+                        "◀️ 返回防护概览##protectionOverview"));
                 return null;
             case "ad":
                 if (superAntiAd == null) return "超强去广告服务未就绪。";

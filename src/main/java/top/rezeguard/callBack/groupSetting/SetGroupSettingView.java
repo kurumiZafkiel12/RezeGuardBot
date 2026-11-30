@@ -102,10 +102,10 @@ public class SetGroupSettingView {
                 + "\n关注关联频道需要先给 Bot 频道管理员权限。"
                 + (feedback.isEmpty() ? "" : "\n\n" + feedback));
         page.setKeywordsButtons(List.of(
-                "高防 · 私聊键盘##changeToHighDefense%%渐进 · 表情验证##changeToEmoji",
-                "算术验证##changeToCompute%%关注关联频道##changeToJoinChannel",
-                "👁 预览各验证方式##previewVerifyMenu",
-                (enabled ? "关闭验证" : "开启验证") + "##changeGroupCheckFlag%%返回##groupSetting"));
+                "🛡️ 高防 · 私聊键盘##changeToHighDefense%%😀 渐进 · 表情验证##changeToEmoji",
+                "🧮 算术验证##changeToCompute%%📢 关注关联频道##changeToJoinChannel",
+                "👁️ 预览各验证方式##previewVerifyMenu",
+                (enabled ? "🔴 关闭验证" : "🟢 开启验证") + "##changeGroupCheckFlag%%◀️ 返回##groupSetting"));
         sender.execute(sendContent.editResponseMessage(update, page, "html"));
     }
 

@@ -98,9 +98,9 @@ public class NightSetting {
         GroupInfoWithBLOBs current = groupInfoService.selAllByGroupId(groupId);
         List<String> keywordsButtons = new ArrayList<>();
         KeywordsFormat keywordsFormat = new KeywordsFormat();
-        keywordsButtons.add("✳️临时开启夜间值守模式##openCanSendMediaFlag%%❎临时关闭夜间值守模式##closeCanSendMediaFlag");
-        keywordsButtons.add("👑打开/关闭夜间值守任务##changeNightModeFlag");
-        keywordsButtons.add("返回##otherGroupSetting");
+        keywordsButtons.add("✳️ 临时开启夜间值守模式##openCanSendMediaFlag%%❎ 临时关闭夜间值守模式##closeCanSendMediaFlag");
+        keywordsButtons.add("👑 打开/关闭夜间值守任务##changeNightModeFlag");
+        keywordsButtons.add("◀️ 返回##otherGroupSetting");
         keywordsFormat.setReplyText(top.rezeguard.utils.ManagementMenu.header("夜间值守设置",
                 addRuleCacheMap.getGroupNameForUser(userId), groupId)
                 + "夜间值守模式：" + top.rezeguard.utils.ManagementMenu.flag(current.getCansendmediaflag())
