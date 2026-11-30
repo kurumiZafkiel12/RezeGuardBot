@@ -221,7 +221,14 @@ public class NewMemberIntoGroup {
         }
 
         if (groupInfoWithBLOBs != null && "open".equals(groupInfoWithBLOBs.getIntogroupcheckflag())) {
+            if (joinerIsBot || isAdminJoin) {
+                botRecordService.addUserRecord(chatId.toString(), userId.toString(), joinedTime);
+                return;
+            }
             synchronized (captchaManagerCacheMap.lock(userId.toString(), chatId.toString())) {
+                if (captchaManagerCacheMap.getMessageIdForUser(userId.toString(), chatId.toString()) != null) {
+                    return;
+                }
                 String url = String.format("https://t.me/%s?start=_intoGroupInfo%sand%s", BaseInfo.getBotName(), chatId.toString(), userId.toString());
                 // emoji 模式启用渐进式验证——入群不立即禁言,未验证发言会被删除并升级禁言,超时才禁言
                 boolean progressiveCaptcha = "emoji".equals(groupInfoWithBLOBs.getCaptchamode());

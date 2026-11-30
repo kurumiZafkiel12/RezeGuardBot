@@ -245,6 +245,66 @@ class GapHardeningTest {
         verify(timerDelete).sendTimedMessage(eq(sender), any(), eq(60));
     }
 
+    @Test
+    void newMemberVerificationSkipsBotsAndDeduplicatesActiveSessions() throws Exception {
+        NewMemberIntoGroup handler = new NewMemberIntoGroup();
+        top.rezeguard.sqlService.BotRecordService records = mock(top.rezeguard.sqlService.BotRecordService.class);
+        top.rezeguard.utils.AdminList admins = mock(top.rezeguard.utils.AdminList.class);
+        top.rezeguard.utils.groupCaptch.CaptchaManagerCacheMap cache = new top.rezeguard.utils.groupCaptch.CaptchaManagerCacheMap();
+        inject(handler, "groupInfoService", groups);
+        inject(handler, "botRecordService", records);
+        inject(handler, "adminList", admins);
+        inject(handler, "captchaManagerCacheMap", cache);
+
+        GroupInfoWithBLOBs group = new GroupInfoWithBLOBs();
+        group.setGroupid("-1001");
+        group.setIntogroupcheckflag("open");
+        group.setCaptchamode("emoji");
+        when(groups.selAllByGroupId("-1001")).thenReturn(group);
+        when(admins.getAdmins(sender, "-1001")).thenReturn(List.of());
+
+        // 1. Joining bot must never receive captcha
+        Update botJoin = new Update();
+        Message joinMsg = new Message();
+        joinMsg.setChat(new Chat(-1001L, "supergroup"));
+        joinMsg.setDate(1700000000);
+        botJoin.setMessage(joinMsg);
+        User otherBot = new User(9158841820L, "Roxy", true);
+        handler.handleMessage(sender, botJoin, otherBot);
+        verifyNoInteractions(sender);
+
+        // 2. Human with an already active captcha messageId must not get a duplicate prompt
+        cache.updateUserMapping("42", "-1001", 0, 555);
+        User human = new User(42L, "Human", false);
+        handler.handleMessage(sender, botJoin, human);
+        verifyNoInteractions(sender);
+    }
+
+    @Test
+    void adminAllowCleansUpWhenTargetIsAlreadyAdminOrUnrestricted() throws Exception {
+        top.rezeguard.utils.groupCaptch.AdminAllow allow = new top.rezeguard.utils.groupCaptch.AdminAllow();
+        top.rezeguard.utils.groupCaptch.RestrictOrUnrestrictUser restrict = mock(top.rezeguard.utils.groupCaptch.RestrictOrUnrestrictUser.class);
+        top.rezeguard.utils.TimerDelete timer = mock(top.rezeguard.utils.TimerDelete.class);
+        top.rezeguard.utils.groupCaptch.CaptchaManager cm = mock(top.rezeguard.utils.groupCaptch.CaptchaManager.class);
+        top.rezeguard.utils.groupCaptch.CaptchaManagerCacheMap cache = new top.rezeguard.utils.groupCaptch.CaptchaManagerCacheMap();
+        inject(allow, "restrictOrUnrestrictUser", restrict);
+        inject(allow, "timerDelete", timer);
+        inject(allow, "captchaManager", cm);
+        inject(allow, "captchaManagerCacheMap", cache);
+
+        cache.updateUserMapping("9158841820", "-1001", 0, 88);
+        when(restrict.unrestrictUser(sender, 9158841820L, "-1001")).thenReturn(false);
+        when(sender.execute(any(org.telegram.telegrambots.meta.api.methods.groupadministration.GetChatMember.class)))
+                .thenReturn(new org.telegram.telegrambots.meta.api.objects.chatmember.ChatMemberAdministrator());
+
+        AnswerCallbackQuery answer = new AnswerCallbackQuery();
+        allow.allow(sender, 9158841820L, "-1001", 88, answer, true);
+
+        assertNull(cache.getMessageIdForUser("9158841820", "-1001"));
+        verify(timer).deleteByMessageIdImmediately(sender, "-1001", 88);
+        assertTrue(answer.getText().contains("已清理验证消息"));
+    }
+
     private Update privateCallback(long userId, int msgId, String data) {
         Message message = new Message();
         message.setChat(new Chat(userId, "private"));

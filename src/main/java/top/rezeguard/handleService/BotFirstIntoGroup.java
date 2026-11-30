@@ -41,8 +41,6 @@ public class BotFirstIntoGroup {
                             leaveChat.setChatId(chatId);
                             sender.execute(leaveChat);
                         }
-                    } else {
-                        newMemberIntoGroup.handleMessage(sender, update, user);
                     }
                 }
             }

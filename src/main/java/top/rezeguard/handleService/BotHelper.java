@@ -818,7 +818,14 @@ public class BotHelper {
 
             for (ChatMember admin : adminList.getAdmins(sender, callbackQuery.getMessage().getChatId().toString())) {
                 if ("GroupAnonymousBot".equals(callbackQuery.getFrom().getUserName()) || admin.getUser().getId().equals(callbackQuery.getFrom().getId())) {
-                    adminAllow.allow(sender, Long.valueOf(callbackData.substring(15)), callbackQuery.getMessage().getChatId().toString(), captchaManagerCacheMap.getMessageIdForUser(callbackData.substring(15), callbackQuery.getMessage().getChatId().toString()), answer, true);
+                    String targetUid = callbackData.substring(15);
+                    String chatId = callbackQuery.getMessage().getChatId().toString();
+                    Integer trackedMsgId = captchaManagerCacheMap.getMessageIdForUser(targetUid, chatId);
+                    Integer msgToDelete = trackedMsgId != null ? trackedMsgId : callbackQuery.getMessage().getMessageId();
+                    adminAllow.allow(sender, Long.valueOf(targetUid), chatId, msgToDelete, answer, true);
+                    if (trackedMsgId != null && !trackedMsgId.equals(callbackQuery.getMessage().getMessageId())) {
+                        timerDelete.deleteByMessageIdImmediately(sender, chatId, callbackQuery.getMessage().getMessageId());
+                    }
                     return;
                 }
             }
