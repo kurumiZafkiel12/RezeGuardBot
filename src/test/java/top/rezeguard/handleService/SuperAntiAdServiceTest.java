@@ -164,6 +164,26 @@ class SuperAntiAdServiceTest {
         assertNotNull(service.inspectMessage(second, policy, "-1001", second.getFrom(), false));
     }
 
+    @Test
+    void existingMemberForwardIsNotMisclassifiedAsNewAccountAd() {
+        SuperAntiAdService service = newService();
+        SuperAntiAdService.AntiAdPolicy policy = new SuperAntiAdService.AntiAdPolicy(
+                true, true, true, true, true, true, false, "delete");
+
+        // 1. Existing member with no join record -> must NOT be deleted when forwarding
+        when(botRecordService.selBotRecordByGidAndUid("-1001", "42")).thenReturn(null);
+        Message fwd = baseMessage(501, "分享一条正常动态");
+        fwd.setForwardDate(1700000000);
+        assertNull(service.inspectMessage(fwd, policy, "-1001", fwd.getFrom(), false));
+
+        // 2. Brand-new member (joined 30s ago in Unix seconds) with normalCount=0 -> caught
+        top.rezeguard.entity.BotRecord newcomer = new top.rezeguard.entity.BotRecord();
+        newcomer.setJointimestamp(String.valueOf((System.currentTimeMillis() / 1000L) - 30));
+        newcomer.setNormalcount(0);
+        when(botRecordService.selBotRecordByGidAndUid("-1001", "42")).thenReturn(newcomer);
+        assertNotNull(service.inspectMessage(fwd, policy, "-1001", fwd.getFrom(), false));
+    }
+
     private Message baseMessage(int msgId, String text) {
         Message msg = new Message();
         msg.setChat(new Chat(-1001L, "supergroup"));

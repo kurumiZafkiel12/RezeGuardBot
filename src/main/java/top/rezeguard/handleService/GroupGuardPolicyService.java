@@ -220,7 +220,8 @@ public class GroupGuardPolicyService {
             return false;
         }
         try {
-            long joinMillis = Long.parseLong(record.getJointimestamp().trim());
+            long rawTs = Long.parseLong(record.getJointimestamp().trim());
+            long joinMillis = rawTs < 100_000_000_000L ? rawTs * 1000L : rawTs;
             long elapsedMillis = System.currentTimeMillis() - joinMillis;
             return elapsedMillis >= 0 && elapsedMillis < minutes * 60_000L;
         } catch (NumberFormatException e) {

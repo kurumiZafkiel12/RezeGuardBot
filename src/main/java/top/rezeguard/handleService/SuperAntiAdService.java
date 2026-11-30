@@ -36,6 +36,7 @@ public class SuperAntiAdService {
     private static final int CUSTOM_EMOJI_SPAM_THRESHOLD = 5;
     private static final long MUTE_SECONDS = 3600L;
     private static final long REPEAT_WINDOW_MILLIS = 90_000L;
+    private static final long NEW_ACCOUNT_WINDOW_MILLIS = 10 * 60_000L;
     private static final List<String> DEFAULT_SHARED_PHRASES = List.of(
             "带你赚u", "进我主页", "看我主页", "点我主页", "主页有惊喜", "主页联系方式",
             "日赚", "兼职日结", "刷单", "跑分", "代收代付", "搬砖套利", "带单回血",
@@ -51,6 +52,8 @@ public class SuperAntiAdService {
 
     private final java.util.concurrent.ConcurrentHashMap<String, LastMessage> recentByUser =
             new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Set<String> seenNormalUsers =
+            java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     private final JdbcTemplate db;
     private final AuditLogService audit;
@@ -224,7 +227,12 @@ public class SuperAntiAdService {
         }
 
         Hit hit = inspectMessage(msg, policy, groupId, from, isChannelMask);
-        if (hit == null) return false;
+        if (hit == null) {
+            if (!isChannelMask && from != null) {
+                markNormalSpeech(groupId, from.getId());
+            }
+            return false;
+        }
 
         try {
             sender.execute(new DeleteMessage(groupId, msg.getMessageId()));
@@ -377,15 +385,46 @@ public class SuperAntiAdService {
         return prev != null && compact.equals(prev.compactText) && (now - prev.timestampMillis) <= REPEAT_WINDOW_MILLIS;
     }
 
+    private void markNormalSpeech(String groupId, long userId) {
+        String key = groupId + ":" + userId;
+        if (!seenNormalUsers.add(key)) return;
+        try {
+            BotRecord record = botRecordService.selBotRecordByGidAndUid(groupId, Long.toString(userId));
+            if (record != null && (record.getNormalcount() == null || record.getNormalcount() <= 0)) {
+                BotRecord patch = new BotRecord();
+                patch.setNormalcount(1);
+                botRecordService.updateRecordByGidAndUid(groupId, Long.toString(userId), patch);
+            }
+        } catch (Exception ignored) {
+            // Non-critical normal-speech bookkeeping.
+        }
+    }
+
     private boolean isFirstMessageAd(String groupId, long userId, Message msg) {
         if (!GroupGuardPolicyService.containsLink(msg) && !GroupGuardPolicyService.isForwarded(msg)
                 && !hasUrlKeyboard(msg.getReplyMarkup())) {
             return false;
         }
+        if (seenNormalUsers.contains(groupId + ":" + userId)) {
+            return false;
+        }
         BotRecord record = botRecordService.selBotRecordByGidAndUid(groupId, Long.toString(userId));
-        if (record == null) return true;
+        if (record == null || !StringUtils.hasText(record.getJointimestamp())) {
+            // Existing members without a recent join record must not be misclassified as brand-new accounts.
+            return false;
+        }
         int normalCount = record.getNormalcount() == null ? 0 : record.getNormalcount();
-        return normalCount <= 0;
+        if (normalCount > 0) {
+            return false;
+        }
+        try {
+            long rawTs = Long.parseLong(record.getJointimestamp().trim());
+            long joinMillis = rawTs < 100_000_000_000L ? rawTs * 1000L : rawTs;
+            long elapsed = System.currentTimeMillis() - joinMillis;
+            return elapsed >= 0 && elapsed <= NEW_ACCOUNT_WINDOW_MILLIS;
+        } catch (NumberFormatException e) {
+            return false;
+        }
     }
 
     static boolean hasUrlKeyboard(InlineKeyboardMarkup markup) {
