@@ -40,7 +40,7 @@ public class AntiFloodService {
     private static final long MUTE_SECONDS_LEVEL_2 = 600L;
     private static final long MUTE_SECONDS_LEVEL_3 = 3600L;
 
-    private final ConcurrentHashMap<String, List<MessageInfo>> userGroupMessages = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, FloodWindow> userGroupMessages = new ConcurrentHashMap<>();
 
     @Autowired
     private GroupInfoService groupInfoService;
@@ -65,6 +65,17 @@ public class AntiFloodService {
 
     @Autowired(required = false)
     private GroupGuardPolicyService guardPolicy;
+
+    @Autowired private ModerationDryRun dryRun;
+
+    private static class FloodWindow {
+        final boolean simulating;
+        final List<MessageInfo> messages = new ArrayList<>();
+
+        FloodWindow(boolean simulating) {
+            this.simulating = simulating;
+        }
+    }
 
     public static class MessageInfo {
         public final int messageId;
@@ -92,12 +103,12 @@ public class AntiFloodService {
             String[] parts = setting.split(",", -1);
             int floodSecond = Integer.parseInt(parts[0]);
             int floodInfoCount = Integer.parseInt(parts[1]);
+            boolean simulating = dryRun != null && dryRun.enabled(groupId);
             String key = groupId + "_" + userId;
             List<MessageInfo> snapshot = new ArrayList<>();
-            userGroupMessages.compute(key, (k, messages) -> {
-                if (messages == null) {
-                    messages = new ArrayList<>();
-                }
+            userGroupMessages.compute(key, (k, window) -> {
+                if (window == null || window.simulating != simulating) window = new FloodWindow(simulating);
+                List<MessageInfo> messages = window.messages;
                 messages.add(new MessageInfo(messageId, messageTimestamp));
                 // 保留最近x秒内的消息
                 messages.removeIf(info -> Duration.between(info.timestamp, messageTimestamp).getSeconds() > floodSecond);
@@ -106,9 +117,16 @@ public class AntiFloodService {
                     snapshot.addAll(messages);
                     messages.clear();  // 清空消息列表，避免连续触发
                 }
-                return messages;
+                return window;
             });
             if (!snapshot.isEmpty()) {
+                if (simulating || (dryRun != null && dryRun.enabled(groupId))) {
+                    BotRecord record = botRecordService.selBotRecordByGidAndUid(groupId, userId.toString());
+                    int next = nextFloodCount(record);
+                    String action = "删除 " + snapshot.size() + " 条消息，" + punishmentLabel(next);
+                    dryRun.record(groupId, userId, messageId, "防刷屏 · 按当前正式累计，第 " + next + " 次触发", action);
+                    return;
+                }
                 punishFlood(sender, groupId, userId, firstName, floodSecond, floodInfoCount, snapshot);
             }
         }
@@ -135,25 +153,21 @@ public class AntiFloodService {
                 return;
             }
         }
-        int previous = record.getFloodcount() == null ? 0 : record.getFloodcount();
-        int current = previous + 1;
+        int current = nextFloodCount(record);
         BotRecord update = new BotRecord();
         update.setFloodcount(current);
         update.setLastmessage("flood-trigger");
         botRecordService.updateRecordByGidAndUid(groupId, userId.toString(), update);
 
-        String punishment;
-        if (current == 1) {
-            punishment = "警告(仅删除刷屏消息)";
-        } else if (current == 2) {
+        String punishment = punishmentLabel(current);
+        if (current == 1) punishment += "(仅删除刷屏消息)";
+        if (current > 3) punishment += "(如需解禁请联系管理员使用 /unmute)";
+        if (current == 2) {
             restrictOrUnrestrictUser.restrictUser(sender, userId, groupId, MUTE_SECONDS_LEVEL_2);
-            punishment = "禁言 10 分钟";
         } else if (current == 3) {
             restrictOrUnrestrictUser.restrictUser(sender, userId, groupId, MUTE_SECONDS_LEVEL_3);
-            punishment = "禁言 1 小时";
-        } else {
+        } else if (current > 3) {
             restrictOrUnrestrictUser.restrictUser(sender, userId, groupId, 0L);
-            punishment = "永久禁言(如需解禁请联系管理员使用 /unmute)";
             // 跨群联动封禁写入(群开了 globalbanflag 才写入)
             try {
                 GroupInfoWithBLOBs floodGroupInfo = groupInfoService.selAllByGroupId(groupId);
@@ -175,5 +189,18 @@ public class AntiFloodService {
         notification.setText(text);
         notification.setParseMode(ParseMode.HTML);
         timerDelete.sendTimedMessage(sender, notification, 20);
+    }
+
+    private static int nextFloodCount(BotRecord record) {
+        return record == null || record.getFloodcount() == null ? 1 : record.getFloodcount() + 1;
+    }
+
+    private static String punishmentLabel(int count) {
+        switch (count) {
+            case 1: return "警告";
+            case 2: return "禁言 10 分钟";
+            case 3: return "禁言 1 小时";
+            default: return "永久禁言";
+        }
     }
 }

@@ -74,6 +74,7 @@ public class NewMemberIntoGroup {
     private HighDefenseVerification highDefenseVerification;
 
     @Autowired private AntiRaidService antiRaidService;
+    @Autowired private ModerationDryRun dryRun;
 
     public void handleMessage(AbsSender sender, Update update, User outUser) throws TelegramApiException {
 
@@ -121,10 +122,11 @@ public class NewMemberIntoGroup {
         } catch (Exception ignored) {
         }
         if (groupInfoWithBLOBs != null && !joinerIsBot && !isAdminJoin) {
-            if ("open".equals(groupInfoWithBLOBs.getGlobalbanflag())) {
-                GlobalBan globalBan = globalBanService.getGlobalBan(userId.toString());
-                if (globalBan != null) {
-                    banOrUnBan.banUserById(sender, userId, chatId.toString(), 0L);
+            GlobalBan globalBan = "open".equals(groupInfoWithBLOBs.getGlobalbanflag())
+                    ? globalBanService.getGlobalBan(userId.toString()) : null;
+            if (globalBan != null) {
+                if ((dryRun == null || !dryRun.preview(chatId.toString(), userId, null, "跨群联动封禁名单", "永久封禁"))
+                        && banOrUnBan.banUserById(sender, userId, chatId.toString(), 0L)) {
                     auditLogService.record(chatId.toString(), userId.toString(), "GLOBALBAN_JOIN_BLOCK",
                             "命中联动封禁:" + globalBan.getReason() + "(来源群:" + globalBan.getSourcegroupid() + ")", null, null);
                     String banText = String.format("🚫 用户 <b><a href=\"tg://user?id=%d\">%s</a></b> 命中跨群联动封禁名单，已自动封禁！", userId, firstName);
@@ -135,9 +137,9 @@ public class NewMemberIntoGroup {
                     timerDelete.sendTimedMessage(sender, banNotice, 60);
                     return;
                 }
-            }
-            if ("open".equals(groupInfoWithBLOBs.getCascheckflag()) && globalBanService.isCasBanned(userId.toString())) {
-                banOrUnBan.banUserById(sender, userId, chatId.toString(), 0L);
+            } else if ("open".equals(groupInfoWithBLOBs.getCascheckflag()) && globalBanService.isCasBanned(userId.toString())
+                    && (dryRun == null || !dryRun.preview(chatId.toString(), userId, null, "CAS 公共反垃圾名单", "永久封禁"))
+                    && banOrUnBan.banUserById(sender, userId, chatId.toString(), 0L)) {
                 auditLogService.record(chatId.toString(), userId.toString(), "CAS_JOIN_BLOCK", "命中CAS公共反垃圾名单,已自动封禁", null, null);
                 String casText = String.format("🚫 用户 <b><a href=\"tg://user?id=%d\">%s</a></b> 命中 CAS 公共反垃圾名单，已自动封禁！", userId, firstName);
                 SendMessage casNotice = new SendMessage();
@@ -265,6 +267,11 @@ public class NewMemberIntoGroup {
     }
 
     public boolean intoGroupNameCheck(AbsSender sender, Long userId, Long chatId, GroupInfoWithBLOBs groupInfoWithBLOBs, String firstName, String lastName) {
+        return intoGroupNameCheck(sender, userId, chatId, groupInfoWithBLOBs, firstName, lastName, null);
+    }
+
+    public boolean intoGroupNameCheck(AbsSender sender, Long userId, Long chatId, GroupInfoWithBLOBs groupInfoWithBLOBs,
+                                      String firstName, String lastName, Integer messageId) {
         if (groupInfoWithBLOBs != null && "open".equals(groupInfoWithBLOBs.getIntogroupusernamecheckflag())) {
             if (StringUtils.hasText(groupInfoWithBLOBs.getKeywords()) && groupInfoWithBLOBs.getKeywords().contains("&&intoGroupBan=")) {
                 List<KeywordsFormat> keywordsFormatList = Arrays.stream(groupInfoWithBLOBs.getKeywords().split("\\n{2,}"))
@@ -277,6 +284,10 @@ public class NewMemberIntoGroup {
                         String regex = keywordFormat.getRegex();
                         Pattern pattern = Pattern.compile(regex);
                         if (pattern.matcher(firstName).find() || pattern.matcher(lastName).find() || pattern.matcher(firstName + lastName).find()) {
+                            String action = messageId == null ? "永久禁言" : "永久禁言并删除消息";
+                            if (dryRun != null && dryRun.preview(chatId.toString(), userId, messageId, "成员名称规则", action)) {
+                                return false;
+                            }
                             restrictOrUnrestrictUser.restrictUser(sender, userId, chatId.toString(), 0L);
                             KeywordsFormat newKeyFormat = new KeywordsFormat();
                             newKeyFormat.setKeywordsButtons(keywordFormat.getKeywordsButtons());

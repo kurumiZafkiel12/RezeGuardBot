@@ -1,6 +1,8 @@
 package top.rezeguard.handleService;
 
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
@@ -37,6 +39,7 @@ public class SuperAntiAdService {
     private static final long MUTE_SECONDS = 3600L;
     private static final long REPEAT_WINDOW_MILLIS = 90_000L;
     private static final long NEW_ACCOUNT_WINDOW_MILLIS = 10 * 60_000L;
+    private static final long SHARED_SIGNATURE_CACHE_NS = java.util.concurrent.TimeUnit.SECONDS.toNanos(30);
     private static final List<String> DEFAULT_SHARED_PHRASES = List.of(
             "带你赚u", "进我主页", "看我主页", "点我主页", "主页有惊喜", "主页联系方式",
             "日赚", "兼职日结", "刷单", "跑分", "代收代付", "搬砖套利", "带单回血",
@@ -54,6 +57,12 @@ public class SuperAntiAdService {
             new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.Set<String> seenNormalUsers =
             java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final Object sharedLock = new Object();
+    private List<SharedSignature> sharedSnapshot;
+    private long sharedLoadedAt;
+
+    @Value("${REZE_SHARED_AD_EDITORS:}")
+    private String sharedEditors = "";
 
     private final JdbcTemplate db;
     private final AuditLogService audit;
@@ -63,6 +72,7 @@ public class SuperAntiAdService {
     private final RestrictOrUnrestrictUser restrictUser;
     private final GroupGuardPolicyService guardPolicy;
     private final AdminModerationCommands adminCommands;
+    @Autowired private ModerationDryRun dryRun;
 
     public SuperAntiAdService(JdbcTemplate db, AuditLogService audit, BotRecordService botRecordService,
                               CheckUser checkUser, TimerDelete timerDelete, RestrictOrUnrestrictUser restrictUser,
@@ -185,6 +195,7 @@ public class SuperAntiAdService {
     }
 
     public boolean addSharedSignature(String kindRaw, String rawValue, int level, long actor) {
+        requireSharedEditor(actor);
         String kind = kindRaw == null ? "" : kindRaw.trim().toLowerCase(Locale.ROOT);
         if (!List.of("phrase", "domain", "account", "profile").contains(kind)) {
             throw new IllegalArgumentException("可用特征类型：phrase、domain、account、profile。");
@@ -194,18 +205,46 @@ public class SuperAntiAdService {
             throw new IllegalArgumentException("特征内容长度需为 2–100 个字符。");
         }
         int safeLevel = (level >= 2) ? 2 : 1;
-        int rows = db.update("INSERT IGNORE INTO shared_ad_signatures(kind, value, level, added_by, created_at) VALUES(?,?,?,?,?)",
-                kind, value, safeLevel, actor, System.currentTimeMillis() / 1000L);
-        return rows > 0;
+        synchronized (sharedLock) {
+            int rows = db.update("INSERT IGNORE INTO shared_ad_signatures(kind, value, level, added_by, created_at) VALUES(?,?,?,?,?)",
+                    kind, value, safeLevel, actor, System.currentTimeMillis() / 1000L);
+            sharedSnapshot = null;
+            return rows > 0;
+        }
     }
 
-    public boolean removeSharedSignature(long id) {
-        return db.update("DELETE FROM shared_ad_signatures WHERE id=?", id) > 0;
+    public boolean removeSharedSignature(long id, long actor) {
+        requireSharedEditor(actor);
+        synchronized (sharedLock) {
+            int rows = db.update("DELETE FROM shared_ad_signatures WHERE id=?", id);
+            sharedSnapshot = null;
+            return rows > 0;
+        }
+    }
+
+    private void requireSharedEditor(long actor) {
+        String id = Long.toString(actor);
+        for (String editor : sharedEditors.split(",")) {
+            if (id.equals(editor.trim())) return;
+        }
+        throw new IllegalArgumentException("只有部署方指定的共享规则维护者可以修改共享库。");
     }
 
     public List<SharedSignature> listSharedSignatures() {
         return db.query("SELECT id, kind, value, level FROM shared_ad_signatures ORDER BY id DESC LIMIT 50",
                 (rs, row) -> new SharedSignature(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getInt(4)));
+    }
+
+    private List<SharedSignature> matchingSignatures() {
+        synchronized (sharedLock) {
+            long now = System.nanoTime();
+            if (sharedSnapshot == null || now - sharedLoadedAt >= SHARED_SIGNATURE_CACHE_NS) {
+                sharedSnapshot = db.query("SELECT id, kind, value, level FROM shared_ad_signatures ORDER BY level DESC, id DESC",
+                        (rs, row) -> new SharedSignature(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getInt(4)));
+                sharedLoadedAt = now;
+            }
+            return sharedSnapshot;
+        }
     }
 
     /**
@@ -234,19 +273,29 @@ public class SuperAntiAdService {
             return false;
         }
 
+        long userId = from == null ? 0L : from.getId();
+        String effectiveAction = hit.highSeverity ? "mute" : policy.punishAction;
+        if (dryRun != null && dryRun.enabled(groupId)) {
+            String action = userId > 0 ? punishActionLabel(effectiveAction) : "删除消息";
+            if (userId > 0 && "warn".equals(effectiveAction) && adminCommands != null) {
+                action = "删除消息并" + adminCommands.previewAutomatedWarning(groupId, userId);
+            }
+            Long target = isChannelMask ? msg.getSenderChat().getId() : from == null ? null : from.getId();
+            dryRun.record(groupId, target, msg.getMessageId(), "超强去广告 · " + hit.reason, action);
+            return true;
+        }
+
         try {
-            sender.execute(new DeleteMessage(groupId, msg.getMessageId()));
+            if (!Boolean.TRUE.equals(sender.execute(new DeleteMessage(groupId, msg.getMessageId())))) return false;
         } catch (TelegramApiException e) {
             log.warn("Anti-ad delete failed: groupId={}, messageId={}", groupId, msg.getMessageId(), e);
             return false;
         }
 
-        long userId = from == null ? 0L : from.getId();
-        String effectiveAction = hit.highSeverity ? "mute" : policy.punishAction;
         String actionNote = "已删除消息";
 
-        if (userId > 0 && "mute".equals(effectiveAction)) {
-            restrictUser.restrictUser(sender, userId, groupId, MUTE_SECONDS);
+        if (userId > 0 && "mute".equals(effectiveAction)
+                && restrictUser.restrictUser(sender, userId, groupId, MUTE_SECONDS)) {
             actionNote = "已删除消息并禁言 1 小时";
             audit.record(groupId, Long.toString(userId), "ANTIAD_MUTE", hit.reason, null, msg.getMessageId());
         } else if (userId > 0 && "warn".equals(effectiveAction) && adminCommands != null) {
@@ -300,7 +349,8 @@ public class SuperAntiAdService {
 
         // 3. External reply & story forwarding
         if (policy.blockExternalAndStory) {
-            if (msg.getExternalReplyInfo() != null) {
+            if (msg.getExternalReplyInfo() != null && msg.getExternalReplyInfo().getChat() != null
+                    && !msg.getChatId().equals(msg.getExternalReplyInfo().getChat().getId())) {
                 return new Hit("包含外部群组/频道引用", false);
             }
             if (msg.getStory() != null) {
@@ -328,7 +378,7 @@ public class SuperAntiAdService {
 
         // 6. Multi-group shared ad signature blacklist (message body + user profile name/username)
         if (policy.useSharedBlacklist) {
-            List<SharedSignature> signatures = listSharedSignatures();
+            List<SharedSignature> signatures = matchingSignatures();
             if (!signatures.isEmpty()) {
                 String profileText = buildProfileText(from);
                 for (SharedSignature sig : signatures) {
@@ -479,7 +529,7 @@ public class SuperAntiAdService {
         }
 
         public static AntiAdPolicy defaults() {
-            return new AntiAdPolicy(false, true, true, true, true, true, true, "delete");
+            return new AntiAdPolicy(false, true, true, true, true, true, false, "delete");
         }
     }
 

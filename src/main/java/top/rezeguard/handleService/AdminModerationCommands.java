@@ -25,11 +25,12 @@ import top.rezeguard.utils.TimerDelete;
 import top.rezeguard.utils.groupCaptch.RestrictOrUnrestrictUser;
 
 import java.util.List;
+import java.util.Objects;
+import java.util.stream.IntStream;
 import java.util.stream.Collectors;
 
 /**
- * Day-to-day group admin commands (accessible to group owner, anonymous admins, and regular admins):
- * /warn, /unwarn, /warns, /purge, /trust, /untrust, /trustlist.
+ * Day-to-day moderation commands. Mutations require the actor's corresponding live Telegram right.
  */
 @Slf4j
 @Service
@@ -37,6 +38,7 @@ public class AdminModerationCommands {
     private static final int MAX_PURGE_SPAN = 100;
     private static final long DEFAULT_MUTE_SECONDS = 3600L;
 
+    private final Object[] warningLocks = IntStream.range(0, 64).mapToObj(i -> new Object()).toArray();
     private final JdbcTemplate db;
     private final AuditLogService audit;
     private final CheckUser checkUser;
@@ -126,7 +128,10 @@ public class AdminModerationCommands {
 
         switch (cmd) {
             case "/warn":
-                handleWarn(sender, update, arg);
+                handleWarn(sender, update, arg, false);
+                return true;
+            case "/warnretry":
+                handleWarn(sender, update, "", true);
                 return true;
             case "/unwarn":
                 handleUnwarn(sender, update);
@@ -166,102 +171,110 @@ public class AdminModerationCommands {
         return BaseInfo.getBotName();
     }
 
-    private void handleWarn(AbsSender sender, Update update, String reason) throws TelegramApiException {
+    private void handleWarn(AbsSender sender, Update update, String reason, boolean retry) throws TelegramApiException {
         Message msg = update.getMessage();
         String groupId = msg.getChatId().toString();
-        if (!checkUser.isGroupAdmin(sender, update)) {
-            replyTimed(sender, msg, "仅群管理员可使用 /warn。", 10);
+        if (!checkUser.hasLivePermission(sender, msg, CheckUser.Permission.RESTRICT_MEMBERS)) {
+            replyTimed(sender, msg, "请以具有限制成员权限的管理员身份执行警告操作。", 10);
             return;
         }
         Message reply = msg.getReplyToMessage();
-        if (reply == null || reply.getFrom() == null) {
-            replyTimed(sender, msg, "请回复需要警告的成员消息，再发送 /warn [原因]。", 15);
+        if (reply == null || reply.getFrom() == null || reply.getSenderChat() != null) {
+            replyTimed(sender, msg, "请回复目标成员的消息，再发送 /warn [原因] 或 /warnretry。", 15);
             return;
         }
         User target = reply.getFrom();
         if (isTargetAdmin(sender, groupId, target.getId())) {
-            replyTimed(sender, msg, "无法警告群主或管理员。", 10);
+            replyTimed(sender, msg, "无法处罚群主或管理员。", 10);
             return;
         }
 
-        WarnSettings settings = getWarnSettings(groupId);
-        long now = System.currentTimeMillis() / 1000L;
-        long expiresAt = now + settings.expireDays * 86400L;
-        String safeReason = StringUtils.hasText(reason) ? reason.substring(0, Math.min(reason.length(), 180)) : "违反群规";
-        long actorId = msg.getFrom().getId();
-
-        db.update("DELETE FROM group_user_warnings WHERE group_id=? AND user_id=? AND expires_at<=?",
-                Long.parseLong(groupId), target.getId(), now);
-        db.update("INSERT INTO group_user_warnings(group_id, user_id, actor_id, reason, created_at, expires_at) VALUES(?,?,?,?,?,?)",
-                Long.parseLong(groupId), target.getId(), actorId, safeReason, now, expiresAt);
-
-        Integer activeCount = db.queryForObject(
-                "SELECT COUNT(*) FROM group_user_warnings WHERE group_id=? AND user_id=? AND expires_at>?",
-                Integer.class, Long.parseLong(groupId), target.getId(), now);
-        int count = activeCount == null ? 1 : activeCount;
-        String targetName = ManagementMenu.escape(target.getFirstName());
-
-        if (count >= settings.warnLimit) {
-            String punishment = applyWarnPunishment(sender, groupId, target.getId(), settings.warnAction);
-            db.update("DELETE FROM group_user_warnings WHERE group_id=? AND user_id=?",
-                    Long.parseLong(groupId), target.getId());
-            audit.record(groupId, Long.toString(target.getId()), "ADMIN_WARN_LIMIT",
-                    "警告达上限(" + count + "/" + settings.warnLimit + ")，执行：" + punishment + "，原因：" + safeReason,
-                    null, reply.getMessageId());
-            replyTimedHtml(sender, msg,
-                    "⚠️ <a href=\"tg://user?id=" + target.getId() + "\">" + targetName + "</a> 警告已达上限（<b>"
-                            + count + "/" + settings.warnLimit + "</b>）\n原因：" + ManagementMenu.escape(safeReason)
-                            + "\n已自动执行：<b>" + punishment + "</b>，警告计数已重置。", 30);
-        } else {
-            audit.record(groupId, Long.toString(target.getId()), "ADMIN_WARN",
-                    "第 " + count + "/" + settings.warnLimit + " 次警告，原因：" + safeReason,
-                    null, reply.getMessageId());
-            replyTimedHtml(sender, msg,
-                    "⚠️ 已警告 <a href=\"tg://user?id=" + target.getId() + "\">" + targetName + "</a>（<b>"
-                            + count + "/" + settings.warnLimit + "</b>）\n原因：" + ManagementMenu.escape(safeReason)
-                            + "\n满 " + settings.warnLimit + " 次将自动" + actionLabel(settings.warnAction) + "。", 30);
-        }
+        String safeReason = retry ? null : warningReason(reason, "违反群规");
+        String summary = processWarning(sender, groupId, target.getId(), msg.getFrom().getId(),
+                safeReason, reply.getMessageId());
+        replyTimedHtml(sender, msg,
+                "⚠️ <a href=\"tg://user?id=" + target.getId() + "\">"
+                        + ManagementMenu.escape(target.getFirstName()) + "</a> " + ManagementMenu.escape(summary), 30);
     }
 
-    private String applyWarnPunishment(AbsSender sender, String groupId, long userId, String action) {
+    private boolean applyWarnPunishment(AbsSender sender, String groupId, long userId, String action) {
         try {
-            if ("ban".equals(action)) {
-                sender.execute(BanChatMember.builder().chatId(groupId).userId(userId).build());
-                return "永久封禁";
-            } else if ("kick".equals(action)) {
-                sender.execute(BanChatMember.builder().chatId(groupId).userId(userId).build());
-                sender.execute(UnbanChatMember.builder().chatId(groupId).userId(userId).onlyIfBanned(true).build());
-                return "移出群组";
-            } else {
-                restrictUser.restrictUser(sender, userId, groupId, DEFAULT_MUTE_SECONDS);
-                return "禁言 1 小时";
+            if ("ban".equals(action) || "kick".equals(action)) {
+                boolean kick = "kick".equals(action);
+                BanChatMember.BanChatMemberBuilder ban = BanChatMember.builder().chatId(groupId).userId(userId);
+                // 解封请求失败时，移出群组所用的临时封禁仍可自动到期。
+                if (kick) ban.untilDate((int) (System.currentTimeMillis() / 1000L + 60));
+                boolean banned = Boolean.TRUE.equals(sender.execute(ban.build()));
+                return banned && (!kick || Boolean.TRUE.equals(sender.execute(UnbanChatMember.builder()
+                        .chatId(groupId).userId(userId).onlyIfBanned(true).build())));
             }
+            return restrictUser.restrictUser(sender, userId, groupId, DEFAULT_MUTE_SECONDS);
         } catch (TelegramApiException e) {
             log.warn("Warn limit punishment failed: groupId={}, userId={}, action={}", groupId, userId, action, e);
-            return actionLabel(action) + "（执行失败，请检查机器人权限）";
+            return false;
         }
     }
 
     public String recordAutomatedWarning(AbsSender sender, String groupId, long userId, String reason, Integer messageId) {
+        return processWarning(sender, groupId, userId, 0L, warningReason(reason, "自动拦截广告"), messageId);
+    }
+
+    String previewAutomatedWarning(String groupId, long userId) {
         WarnSettings settings = getWarnSettings(groupId);
-        long now = System.currentTimeMillis() / 1000L;
-        long expiresAt = now + settings.expireDays * 86400L;
-        String safeReason = StringUtils.hasText(reason) ? reason.substring(0, Math.min(reason.length(), 180)) : "自动拦截广告";
-        db.update("DELETE FROM group_user_warnings WHERE group_id=? AND user_id=? AND expires_at<=?",
-                Long.parseLong(groupId), userId, now);
-        db.update("INSERT INTO group_user_warnings(group_id, user_id, actor_id, reason, created_at, expires_at) VALUES(?,?,?,?,?,?)",
-                Long.parseLong(groupId), userId, 0L, safeReason, now, expiresAt);
-        Integer activeCount = db.queryForObject(
-                "SELECT COUNT(*) FROM group_user_warnings WHERE group_id=? AND user_id=? AND expires_at>?",
-                Integer.class, Long.parseLong(groupId), userId, now);
-        int count = activeCount == null ? 1 : activeCount;
-        if (count >= settings.warnLimit) {
-            String punishment = applyWarnPunishment(sender, groupId, userId, settings.warnAction);
-            db.update("DELETE FROM group_user_warnings WHERE group_id=? AND user_id=?",
-                    Long.parseLong(groupId), userId);
-            return "警告达上限(" + count + "/" + settings.warnLimit + ")，已自动执行：" + punishment;
+        Integer count = activeWarnings(Long.parseLong(groupId), userId, System.currentTimeMillis() / 1000L);
+        int next = count == null ? 1 : count + 1;
+        return "记警告（" + next + "/" + settings.warnLimit + "）"
+                + (next >= settings.warnLimit ? "，达到门槛后" + actionLabel(settings.warnAction) : "");
+    }
+
+    private Integer activeWarnings(long group, long userId, long now) {
+        return db.queryForObject("SELECT COUNT(*) FROM group_user_warnings WHERE group_id=? AND user_id=? AND expires_at>?",
+                Integer.class, group, userId, now);
+    }
+
+    private static String warningReason(String reason, String fallback) {
+        return StringUtils.hasText(reason) ? reason.substring(0, Math.min(reason.length(), 180)) : fallback;
+    }
+
+    private Object warningLock(String groupId, long userId) {
+        return warningLocks[Math.floorMod(Objects.hash(groupId, userId), warningLocks.length)];
+    }
+
+    private String processWarning(AbsSender sender, String groupId, long userId, long actorId,
+                                  String newReason, Integer messageId) {
+        synchronized (warningLock(groupId, userId)) {
+            WarnSettings settings = getWarnSettings(groupId);
+            long group = Long.parseLong(groupId);
+            long now = System.currentTimeMillis() / 1000L;
+            db.update("DELETE FROM group_user_warnings WHERE group_id=? AND user_id=? AND expires_at<=?",
+                    group, userId, now);
+            if (newReason != null) {
+                db.update("INSERT INTO group_user_warnings(group_id, user_id, actor_id, reason, created_at, expires_at) VALUES(?,?,?,?,?,?)",
+                        group, userId, actorId, newReason, now, now + settings.expireDays * 86400L);
+            }
+            Integer count = activeWarnings(group, userId, now);
+            if (count == null) return "暂时无法查询有效警告。";
+            String progress = count + "/" + settings.warnLimit;
+            if (newReason != null && actorId != 0L) {
+                audit.record(groupId, Long.toString(userId), "ADMIN_WARN",
+                        "警告 " + progress + "，操作者 " + actorId + "，原因：" + newReason, null, messageId);
+            }
+            if (count < settings.warnLimit) {
+                return newReason == null ? "有效警告尚未达到处罚门槛（" + progress + "）。"
+                        : "记警告（" + progress + "），原因：" + newReason;
+            }
+
+            String action = actionLabel(settings.warnAction);
+            boolean applied = applyWarnPunishment(sender, groupId, userId, settings.warnAction);
+            if (applied) {
+                db.update("DELETE FROM group_user_warnings WHERE group_id=? AND user_id=?", group, userId);
+            }
+            String summary = applied ? "已执行" + action + "，警告计数已重置。"
+                    : action + "未获 Telegram 确认，已保留警告，可回复该成员的消息发送 /warnretry。";
+            audit.record(groupId, Long.toString(userId), applied ? "ADMIN_WARN_LIMIT" : "WARN_PUNISH_PENDING",
+                    "警告达上限（" + progress + "），" + summary, null, messageId);
+            return summary;
         }
-        return "记警告(" + count + "/" + settings.warnLimit + ")";
     }
 
     public static String actionLabel(String action) {
@@ -273,8 +286,8 @@ public class AdminModerationCommands {
     private void handleUnwarn(AbsSender sender, Update update) throws TelegramApiException {
         Message msg = update.getMessage();
         String groupId = msg.getChatId().toString();
-        if (!checkUser.isGroupAdmin(sender, update)) {
-            replyTimed(sender, msg, "仅群管理员可使用 /unwarn。", 10);
+        if (!checkUser.hasLivePermission(sender, msg, CheckUser.Permission.RESTRICT_MEMBERS)) {
+            replyTimed(sender, msg, "需要限制成员权限才能撤销警告。", 10);
             return;
         }
         Message reply = msg.getReplyToMessage();
@@ -328,8 +341,8 @@ public class AdminModerationCommands {
     private void handlePurge(AbsSender sender, Update update) throws TelegramApiException {
         Message msg = update.getMessage();
         String groupId = msg.getChatId().toString();
-        if (!checkUser.isGroupAdmin(sender, update)) {
-            replyTimed(sender, msg, "仅群管理员可使用 /purge。", 10);
+        if (!checkUser.hasLivePermission(sender, msg, CheckUser.Permission.DELETE_MESSAGES)) {
+            replyTimed(sender, msg, "需要删除消息权限才能批量清屏。", 10);
             return;
         }
         Message reply = msg.getReplyToMessage();
@@ -368,8 +381,8 @@ public class AdminModerationCommands {
     private void handleTrust(AbsSender sender, Update update, String arg, boolean add) throws TelegramApiException {
         Message msg = update.getMessage();
         String groupId = msg.getChatId().toString();
-        if (!checkUser.isGroupAdmin(sender, update)) {
-            replyTimed(sender, msg, "仅群管理员可管理信任白名单。", 10);
+        if (!checkUser.hasLivePermission(sender, msg, CheckUser.Permission.RESTRICT_MEMBERS)) {
+            replyTimed(sender, msg, "需要限制成员权限才能管理信任白名单。", 10);
             return;
         }
         Long targetId = null;

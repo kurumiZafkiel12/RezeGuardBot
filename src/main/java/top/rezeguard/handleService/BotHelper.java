@@ -116,18 +116,18 @@ public class BotHelper {
     private SetGroupSettingView setGroupSettingView;
 
     @Autowired
-    private AdminList adminList;
-
-    @Autowired
     private CaptchaManagerCacheMap captchaManagerCacheMap;
 
     @Autowired
     private AppealService appealService;
 
+    @Autowired private PunishmentReviewMenu punishmentReviewMenu;
+
     @Autowired
     private AntiRaidService antiRaidService;
 
     @Autowired private ModerationConsole moderationConsole;
+    @Autowired private JoinRequestMenu joinRequestMenu;
 
     @Autowired
     private EmojiCaptchaService emojiCaptchaService;
@@ -476,7 +476,7 @@ public class BotHelper {
             if (entry.getUserid() != null) text.append("\n成员 ID ").append(entry.getUserid());
             if (entry.getMessageId() != null) text.append(" · 消息 ID ").append(entry.getMessageId());
             if (entry.getAction() != null && entry.getReason() != null
-                    && List.of("RULE_OBSERVED", "RULE_DELETE", "RULE_FAILED").contains(entry.getAction())) {
+                    && List.of("RULE_OBSERVED", "RULE_DELETE", "RULE_FAILED", "MOD_DRY_RUN").contains(entry.getAction())) {
                 text.append("\n").append(entry.getReason());
             }
         }
@@ -506,6 +506,8 @@ public class BotHelper {
             case "RULE_DELETE": return "文字规则删除消息";
             case "RULE_FAILED": return "文字规则删除失败";
             case "RULE_OBSERVED": return "观察模式命中";
+            case "MOD_DRY_RUN": return "试运行命中";
+            case "MOD_DRY_RUN_SETTINGS": return "修改试运行设置";
             case "APPEAL_SUBMITTED": return "提交申诉";
             case "APPEAL_APPROVED": return "申诉通过";
             case "APPEAL_REJECTED": return "申诉驳回";
@@ -546,8 +548,30 @@ public class BotHelper {
 
     public boolean handleModerationCommand(AbsSender sender, Update update) throws TelegramApiException {
         Message message = update.getMessage();
+        if (appealService != null && appealService.command(sender, message)) return true;
         String input = message.getText().trim();
         String command = input.split("\\s+", 2)[0].toLowerCase(java.util.Locale.ROOT);
+        if ("/reviewcases".equals(command)) {
+            String[] parts = input.split("\\s+", 2);
+            if (!message.getChat().isUserChat() || !message.getChatId().equals(message.getFrom().getId())) return false;
+            if (parts.length != 2 || !parts[1].matches("-[1-9][0-9]{0,17}")) {
+                sender.execute(SendMessage.builder().chatId(message.getChatId().toString())
+                        .text("请在私聊发送 /reviewcases 群组ID（例如 /reviewcases -1001234567890）。").build());
+            } else {
+                punishmentReviewMenu.open(sender, message.getFrom().getId(), parts[1]);
+            }
+            return true;
+        }
+        if ("/joinrequests".equals(command)) {
+            String[] parts = input.split("\\s+", 2);
+            if (parts.length != 2 || !parts[1].matches("-[1-9][0-9]{0,17}")) {
+                sender.execute(SendMessage.builder().chatId(message.getChatId().toString())
+                        .text("请在私聊发送 /joinrequests 群组ID（例如 /joinrequests -1001234567890）。").build());
+            } else {
+                joinRequestMenu.open(sender, message.getFrom().getId(), Long.parseLong(parts[1]));
+            }
+            return true;
+        }
         if (!List.of("/myreports", "/ruleadd", "/ruledel", "/ruletest", "/exportcfg", "/copycfg",
                 "/adadd", "/addel", "/adlist").contains(command)) return false;
         long user = message.getFrom().getId();
@@ -569,6 +593,14 @@ public class BotHelper {
         CallbackQuery callbackQuery = update.getCallbackQuery();
         String callbackData = callbackQuery.getData();
         if (callbackData == null || callbackData.isEmpty()) return;
+        if (callbackData.startsWith(PunishmentReviewMenu.PREFIX)) {
+            punishmentReviewMenu.handle(sender, callbackQuery);
+            return;
+        }
+        if (callbackData.startsWith(JoinRequestMenu.PREFIX)) {
+            joinRequestMenu.handle(sender, callbackQuery);
+            return;
+        }
 
         if (callbackData.startsWith(HighDefenseVerification.CALLBACK)) {
             highDefenseVerification.callback(sender, callbackQuery);
@@ -577,6 +609,7 @@ public class BotHelper {
 
         AnswerCallbackQuery answer = new AnswerCallbackQuery();
         answer.setCallbackQueryId(callbackQuery.getId());
+        if (appealService != null && appealService.handleLegacy(sender, callbackQuery, answer)) return;
         long userId = callbackQuery.getFrom().getId();
         boolean privateChat = callbackQuery.getMessage() != null
                 && callbackQuery.getFrom().getId().equals(callbackQuery.getMessage().getChatId());
@@ -633,8 +666,7 @@ public class BotHelper {
         // Every other callback belongs to the active private settings message.
         boolean publicAction = callbackData.startsWith("emojiCaptcha_")
                 || callbackData.startsWith("adminUnrestrict") || callbackData.startsWith("adminUnBan")
-                || callbackData.startsWith("adminUnmute") || callbackData.startsWith("appealReq_")
-                || callbackData.startsWith("adminAppealYes_") || callbackData.startsWith("adminAppealNo_")
+                || callbackData.startsWith("adminUnmute")
                 || callbackData.startsWith("raidOff_");
         if (!publicAction && (!privateChat || addRuleCacheMap.getSettingsMessage(userId) == null)) {
             answer.setText("请从私聊的群设置打开此页。");
@@ -817,62 +849,38 @@ public class BotHelper {
             return;
         }
 
-        if (callbackData.startsWith("adminUnrestrict")) {
-
-            for (ChatMember admin : adminList.getAdmins(sender, callbackQuery.getMessage().getChatId().toString())) {
-                if ("GroupAnonymousBot".equals(callbackQuery.getFrom().getUserName()) || admin.getUser().getId().equals(callbackQuery.getFrom().getId())) {
-                    String targetUid = callbackData.substring(15);
-                    String chatId = callbackQuery.getMessage().getChatId().toString();
-                    Integer trackedMsgId = captchaManagerCacheMap.getMessageIdForUser(targetUid, chatId);
-                    Integer msgToDelete = trackedMsgId != null ? trackedMsgId : callbackQuery.getMessage().getMessageId();
-                    adminAllow.allow(sender, Long.valueOf(targetUid), chatId, msgToDelete, answer, true);
-                    if (trackedMsgId != null && !trackedMsgId.equals(callbackQuery.getMessage().getMessageId())) {
-                        timerDelete.deleteByMessageIdImmediately(sender, chatId, callbackQuery.getMessage().getMessageId());
-                    }
-                    return;
-                }
+        if (callbackData.startsWith("adminUnrestrict") || callbackData.startsWith("adminUnBan")
+                || callbackData.startsWith("adminUnmute")) {
+            if (!(callbackQuery.getMessage() instanceof Message) || callbackQuery.getMessage().getChatId() >= 0L) {
+                answer.setText("请使用原群内的管理按钮。");
+                sender.execute(answer);
+                return;
             }
-            answer.setText("❌你无权执行该操作！");
-            sender.execute(answer);
-            return;
-        }
-
-        if (callbackData.startsWith("adminUnBan")) {
-            for (ChatMember admin : adminList.getAdmins(sender, callbackQuery.getMessage().getChatId().toString())) {
-                if ("GroupAnonymousBot".equals(callbackQuery.getFrom().getUserName()) || admin.getUser().getId().equals(callbackQuery.getFrom().getId())) {
-                    adminAllow.allowUnBan(sender, Long.valueOf(callbackData.substring(10)), callbackQuery.getMessage().getChatId().toString(), captchaManagerCacheMap.getMessageIdForUser(callbackData.substring(10), callbackQuery.getMessage().getChatId().toString()), answer);
-                    return;
-                }
+            String chatId = callbackQuery.getMessage().getChatId().toString();
+            if (!checkUser.hasLivePermission(sender, chatId, userId,
+                    top.rezeguard.utils.CheckUser.Permission.RESTRICT_MEMBERS)) {
+                answer.setText("当前身份没有限制成员权限。");
+                sender.execute(answer);
+                return;
             }
-            answer.setText("❌你无权执行该操作！");
-            sender.execute(answer);
-            return;
-        }
-
-        if (callbackData.startsWith("adminUnmute")) {
-            for (ChatMember admin : adminList.getAdmins(sender, callbackQuery.getMessage().getChatId().toString())) {
-                if ("GroupAnonymousBot".equals(callbackQuery.getFrom().getUserName()) || admin.getUser().getId().equals(callbackQuery.getFrom().getId())) {
-                    adminAllow.allow(sender, Long.valueOf(callbackData.substring(11)), callbackQuery.getMessage().getChatId().toString(), captchaManagerCacheMap.getMessageIdForUser(callbackData.substring(11), callbackQuery.getMessage().getChatId().toString()), answer, false);
-                    return;
+            if (callbackData.startsWith("adminUnrestrict")) {
+                String targetUid = callbackData.substring(15);
+                Integer trackedMsgId = captchaManagerCacheMap.getMessageIdForUser(targetUid, chatId);
+                Integer originalMsgId = callbackQuery.getMessage().getMessageId();
+                adminAllow.allow(sender, Long.valueOf(targetUid), chatId,
+                        trackedMsgId != null ? trackedMsgId : originalMsgId, answer, true);
+                if (trackedMsgId != null && !trackedMsgId.equals(originalMsgId)) {
+                    timerDelete.deleteByMessageIdImmediately(sender, chatId, originalMsgId);
                 }
+            } else if (callbackData.startsWith("adminUnBan")) {
+                String targetUid = callbackData.substring(10);
+                adminAllow.allowUnBan(sender, Long.valueOf(targetUid), chatId,
+                        captchaManagerCacheMap.getMessageIdForUser(targetUid, chatId), answer);
+            } else {
+                String targetUid = callbackData.substring(11);
+                adminAllow.allow(sender, Long.valueOf(targetUid), chatId,
+                        captchaManagerCacheMap.getMessageIdForUser(targetUid, chatId), answer, false);
             }
-            answer.setText("❌你无权执行该操作！");
-            sender.execute(answer);
-            return;
-        }
-
-        if (callbackData.startsWith("appealReq_")) {
-            appealService.handleAppealReq(sender, update, answer);
-            return;
-        }
-
-        if (callbackData.startsWith("adminAppealYes_")) {
-            appealService.handleAppealYes(sender, update, answer);
-            return;
-        }
-
-        if (callbackData.startsWith("adminAppealNo_")) {
-            appealService.handleAppealNo(sender, update, answer);
             return;
         }
 

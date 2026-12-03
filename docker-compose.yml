@@ -3,7 +3,7 @@ services:
     build: .
     image: reze-guard-bot:local
     ports:
-      - "38455:8080"
+      - "${REZE_HTTP_BIND:-127.0.0.1}:38455:8080"
     volumes:
       - /home/rezeguardbotconf/config.json:/app/config.json
     restart: unless-stopped
@@ -14,6 +14,8 @@ services:
       redis:
         condition: service_started
     environment:
+      - REZE_WEBHOOK_SECRET
+      - REZE_SHARED_AD_EDITORS
       - SPRING_DATASOURCE_URL=jdbc:mysql://mysql:3306/bot?useSSL=false&serverTimezone=GMT&allowPublicKeyRetrieval=true
       - SPRING_DATASOURCE_USERNAME=root
       - SPRING_DATASOURCE_PASSWORD=password

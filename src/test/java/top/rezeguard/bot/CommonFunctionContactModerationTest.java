@@ -205,7 +205,7 @@ class CommonFunctionContactModerationTest {
         commonFunction.mainFunc(sender, update);
         clearInvocations(groupInfoService); // Routing checks the group mode before dispatch.
         ArgumentCaptor<Runnable> tasks = ArgumentCaptor.forClass(Runnable.class);
-        verify(threadPoolTaskExecutor, times(3)).execute(tasks.capture());
+        verify(threadPoolTaskExecutor, times(2)).execute(tasks.capture());
         tasks.getAllValues().get(0).run();
     }
 

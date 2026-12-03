@@ -83,8 +83,12 @@ class SuperAntiAdServiceTest {
 
         // 4. external_reply
         Message m4 = baseMessage(104, "reply from outside");
-        m4.setExternalReplyInfo(new ExternalReplyInfo());
+        ExternalReplyInfo external = new ExternalReplyInfo();
+        external.setChat(new Chat(-1002L, "supergroup"));
+        m4.setExternalReplyInfo(external);
         assertNotNull(service.inspectMessage(m4, allOn, "-1001", m4.getFrom(), false));
+        external.setChat(m4.getChat());
+        assertNull(service.inspectMessage(m4, allOn, "-1001", m4.getFrom(), false));
 
         // 5. story
         Message m5 = baseMessage(105, "");
@@ -111,6 +115,8 @@ class SuperAntiAdServiceTest {
         assertFalse(service.checkAndEnforce(sender, update));
         verifyNoInteractions(sender, restrictUser);
 
+        when(sender.execute(any(DeleteMessage.class))).thenReturn(true);
+        when(restrictUser.restrictUser(sender, 42L, "-1001", 3600L)).thenReturn(true);
         // Regular user gets deleted + muted 1h (high severity)
         when(guardPolicy.isTrusted("-1001", 42L)).thenReturn(false);
         assertTrue(service.checkAndEnforce(sender, update));
@@ -132,6 +138,7 @@ class SuperAntiAdServiceTest {
         when(adminCommands.recordAutomatedWarning(eq(sender), eq("-1001"), eq(42L), anyString(), eq(301)))
                 .thenReturn("记警告(1/3)");
 
+        when(sender.execute(any(DeleteMessage.class))).thenReturn(true);
         Message msg = baseMessage(301, "大家好");
         msg.getFrom().setFirstName("免費兼職帶單客服");
         Update update = new Update();
@@ -141,6 +148,24 @@ class SuperAntiAdServiceTest {
         verify(sender).execute(new DeleteMessage("-1001", 301));
         verify(adminCommands).recordAutomatedWarning(eq(sender), eq("-1001"), eq(42L), contains("共享广告特征库 #7"), eq(301));
         verify(audit).record(eq("-1001"), eq("42"), eq("ANTIAD_WARN"), contains("记警告(1/3)"), isNull(), eq(301));
+    }
+
+    @Test
+    void sharedLibraryWritesRequireAnEditorAndMatchingDoesNotUseTheMenuLimit() {
+        SuperAntiAdService service = newService();
+        assertFalse(SuperAntiAdService.AntiAdPolicy.defaults().useSharedBlacklist);
+        assertThrows(IllegalArgumentException.class, () -> service.addSharedSignature("phrase", "测试词", 1, 123));
+        assertThrows(IllegalArgumentException.class, () -> service.removeSharedSignature(1, 123));
+        verifyNoInteractions(db);
+
+        when(db.query(contains("ORDER BY level DESC, id DESC"), any(RowMapper.class)))
+                .thenReturn(List.of(new SuperAntiAdService.SharedSignature(1L, "phrase", "测试共享规则", 1)));
+        SuperAntiAdService.AntiAdPolicy enabled = new SuperAntiAdService.AntiAdPolicy(
+                true, false, false, false, false, false, true, "delete");
+        Message msg = baseMessage(399, "这里命中测试共享规则");
+        assertNotNull(service.inspectMessage(msg, enabled, "-1001", msg.getFrom(), false));
+        assertNotNull(service.inspectMessage(msg, enabled, "-1001", msg.getFrom(), false));
+        verify(db, times(1)).query(contains("ORDER BY level DESC, id DESC"), any(RowMapper.class));
     }
 
     @Test

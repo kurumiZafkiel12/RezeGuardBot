@@ -1,6 +1,7 @@
 package top.rezeguard.handleService;
 
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
@@ -35,6 +36,7 @@ public class GroupGuardPolicyService {
     private final AuditLogService audit;
     private final CheckUser checkUser;
     private final TimerDelete timerDelete;
+    @Autowired private ModerationDryRun dryRun;
 
     public GroupGuardPolicyService(JdbcTemplate db, BotRecordService botRecordService,
                                    AuditLogService audit, CheckUser checkUser, TimerDelete timerDelete) {
@@ -156,7 +158,7 @@ public class GroupGuardPolicyService {
     }
 
     /**
-     * Checks content locks and newcomer cooldown. Returns true if message was intercepted and deleted.
+     * Checks content locks and newcomer cooldown. Returns true when a deletion is performed or simulated.
      */
     public boolean checkAndEnforce(AbsSender sender, Update update) throws TelegramApiException {
         Message message = update.getMessage();
@@ -170,9 +172,10 @@ public class GroupGuardPolicyService {
 
         String violation = detectViolation(message, policy, groupId, userId);
         if (violation == null) return false;
+        if (dryRun != null && dryRun.preview(message, "内容锁 / 新人保护 · " + violation, "删除消息")) return true;
 
         try {
-            sender.execute(new DeleteMessage(groupId, message.getMessageId()));
+            if (!Boolean.TRUE.equals(sender.execute(new DeleteMessage(groupId, message.getMessageId())))) return false;
         } catch (TelegramApiException e) {
             log.warn("Failed to delete locked message: groupId={}, messageId={}", groupId, message.getMessageId(), e);
             return false;

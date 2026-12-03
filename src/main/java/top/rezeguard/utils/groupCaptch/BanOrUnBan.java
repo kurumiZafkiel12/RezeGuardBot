@@ -14,6 +14,7 @@ import org.telegram.telegrambots.meta.api.objects.Update;
 import org.telegram.telegrambots.meta.api.objects.chatmember.ChatMember;
 import org.telegram.telegrambots.meta.bots.AbsSender;
 import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
+import top.rezeguard.sqlService.AuditLogService;
 import top.rezeguard.entity.BaseInfo;
 import top.rezeguard.entity.KeywordsFormat;
 import top.rezeguard.utils.CheckUser;
@@ -28,6 +29,8 @@ import java.util.List;
 @Component
 @Slf4j
 public class BanOrUnBan {
+
+    @Autowired private AuditLogService audit;
 
     @Autowired
     private TimerDelete timerDelete;
@@ -79,6 +82,13 @@ public class BanOrUnBan {
             secondsToAdd = 0L;
         }
         if (banUserById(sender, userId, chatId, secondsToAdd)) {
+            if (audit != null) {
+                org.telegram.telegrambots.meta.api.objects.Message original = update.getMessage().getReplyToMessage();
+                audit.record(chatId, userId.toString(), "ADMIN_BAN", "操作者 " + update.getMessage().getFrom().getId()
+                        + " · " + (secondsToAdd == 0L ? "永久" : secondsToAdd + " 秒")
+                        + (StringUtils.hasText(banReason) ? " · " + banReason : ""), null,
+                        original == null ? null : original.getMessageId());
+            }
             KeywordsFormat keywordsFormat = new KeywordsFormat();
             String text1 = String.format("用户 <b><a href=\"tg://user?id=%d\">%s</a></b> 已被管理员封禁。", userId, firstName);
             if (StringUtils.hasText(banReason)) {
@@ -103,45 +113,38 @@ public class BanOrUnBan {
         String chatId = update.getMessage().getChatId().toString();
         Integer oldMessageId = update.getMessage().getMessageId();
 
-        if (checkUser.isGroupAdmin(sender, update)) {
-            if (text.startsWith("!ban") || text.startsWith("!ban@" + BaseInfo.getBotName())
-                    || text.startsWith("/ban") || text.startsWith("/ban@" + BaseInfo.getBotName())
-            ) {
-                if (update.getMessage().hasEntities() && !"bot_command".equals(update.getMessage().getEntities().get(update.getMessage().getEntities().size() - 1).getType())) {
-                    MessageEntity messageEntity = update.getMessage().getEntities().get(update.getMessage().getEntities().size() - 1);
-                    if (text.split(" ").length >= 2 && text.split(" ")[1].contains("@") && "mention".equals(messageEntity.getType())) {
-                        JSONObject jsonObject = obtainUserId.fetchUserWithOkHttp(messageEntity.getText());
-                        Long userNameToId = jsonObject.getLong("id");
-                        String userNameToFirstName = jsonObject.getString("first_name");
-                        commonFunc(sender, update, userNameToId, userNameToFirstName, chatId, text, "noreply");
-                    } else if (text.split(" ").length >= 2 && "text_mention".equals(messageEntity.getType())) {
-                        Long userId = messageEntity.getUser().getId();
-                        String firstName = messageEntity.getUser().getFirstName();
-                        commonFunc(sender, update, userId, firstName, chatId, text, "noreply");
-                    }
-                } else if (text.split(" ").length >= 2 && update.getMessage().getReplyToMessage() == null) {
-                    Long userId = Long.valueOf(text.split(" ")[1]);
-                    GetChatMember getChatMember = new GetChatMember();
-                    getChatMember.setUserId(userId);
-                    getChatMember.setChatId(chatId);
-                    ChatMember chatMember = sender.execute(getChatMember);
-                    String firstName = chatMember.getUser().getFirstName();
-                    commonFunc(sender, update, userId, firstName, chatId, text, "noreply");
-                } else if (update.getMessage().getReplyToMessage() != null) {
-                    Long userId = update.getMessage().getReplyToMessage().getFrom().getId();
-                    String firstName = update.getMessage().getReplyToMessage().getFrom().getFirstName();
-                    commonFunc(sender, update, userId, firstName, chatId, text, "reply");
-                }
-                sender.execute(new DeleteMessage(chatId, oldMessageId));
-                return true;
-            }
-        } else if (text.startsWith("!ban") || text.startsWith("!ban@" + BaseInfo.getBotName())
-                || text.startsWith("/ban") || text.startsWith("/ban@" + BaseInfo.getBotName())
-        ) {
-            sender.execute(new DeleteMessage(chatId, oldMessageId));
+        if (!CheckUser.matchesModerationCommand(text, "ban")) return false;
+        if (!checkUser.hasLivePermission(sender, update.getMessage(), CheckUser.Permission.RESTRICT_MEMBERS)) {
+            timerDelete.sendTimedMessage(sender, sendContent.messageText(update, "无法确认你有执行此操作的权限。请以个人身份操作。"), 10);
             return true;
         }
-        return false;
+        if (update.getMessage().hasEntities() && !"bot_command".equals(update.getMessage().getEntities().get(update.getMessage().getEntities().size() - 1).getType())) {
+            MessageEntity messageEntity = update.getMessage().getEntities().get(update.getMessage().getEntities().size() - 1);
+            if (text.split(" ").length >= 2 && text.split(" ")[1].contains("@") && "mention".equals(messageEntity.getType())) {
+                JSONObject jsonObject = obtainUserId.fetchUserWithOkHttp(messageEntity.getText());
+                Long userNameToId = jsonObject.getLong("id");
+                String userNameToFirstName = jsonObject.getString("first_name");
+                commonFunc(sender, update, userNameToId, userNameToFirstName, chatId, text, "noreply");
+            } else if (text.split(" ").length >= 2 && "text_mention".equals(messageEntity.getType())) {
+                Long userId = messageEntity.getUser().getId();
+                String firstName = messageEntity.getUser().getFirstName();
+                commonFunc(sender, update, userId, firstName, chatId, text, "noreply");
+            }
+        } else if (text.split(" ").length >= 2 && update.getMessage().getReplyToMessage() == null) {
+            Long userId = Long.valueOf(text.split(" ")[1]);
+            GetChatMember getChatMember = new GetChatMember();
+            getChatMember.setUserId(userId);
+            getChatMember.setChatId(chatId);
+            ChatMember chatMember = sender.execute(getChatMember);
+            String firstName = chatMember.getUser().getFirstName();
+            commonFunc(sender, update, userId, firstName, chatId, text, "noreply");
+        } else if (update.getMessage().getReplyToMessage() != null) {
+            Long userId = update.getMessage().getReplyToMessage().getFrom().getId();
+            String firstName = update.getMessage().getReplyToMessage().getFrom().getFirstName();
+            commonFunc(sender, update, userId, firstName, chatId, text, "reply");
+        }
+        sender.execute(new DeleteMessage(chatId, oldMessageId));
+        return true;
     }
 
     public boolean dbanOption(AbsSender sender, Update update) throws TelegramApiException {
@@ -149,30 +152,23 @@ public class BanOrUnBan {
         String chatId = update.getMessage().getChatId().toString();
         Integer oldMessageId = update.getMessage().getMessageId();
 
-        if (checkUser.isGroupAdmin(sender, update)) {
-            if (text.startsWith("!dban") || text.startsWith("!dban@" + BaseInfo.getBotName())
-                    || text.startsWith("/dban") || text.startsWith("/dban@" + BaseInfo.getBotName())
-            ) {
-                if (update.getMessage().getReplyToMessage() != null) {
-                    Long userId = update.getMessage().getReplyToMessage().getFrom().getId();
-                    String firstName = update.getMessage().getReplyToMessage().getFrom().getFirstName();
-                    Integer dbanMessageId = update.getMessage().getReplyToMessage().getMessageId();
-                    sender.execute(new DeleteMessage(chatId, dbanMessageId));
-                    commonFunc(sender, update, userId, firstName, chatId, text, "reply");
-                } else {
-                    timerDelete.sendTimedMessage(sender, sendContent.messageText(update, "你必须回复一条消息，才能执行此操作！"), 10);
-                }
-                sender.execute(new DeleteMessage(chatId, oldMessageId));
-                return true;
-            }
-        } else if (text.startsWith("!dban") || text.startsWith("!dban@" + BaseInfo.getBotName())
-                || text.startsWith("/dban") || text.startsWith("/dban@" + BaseInfo.getBotName())
-        ) {
-            sender.execute(new DeleteMessage(chatId, oldMessageId));
+        if (!CheckUser.matchesModerationCommand(text, "dban")) return false;
+        if (!checkUser.hasLivePermission(sender, update.getMessage(), CheckUser.Permission.RESTRICT_MEMBERS,
+                CheckUser.Permission.DELETE_MESSAGES)) {
+            timerDelete.sendTimedMessage(sender, sendContent.messageText(update, "无法确认你有执行此操作的权限。请以个人身份操作。"), 10);
             return true;
         }
-        return false;
-
+        if (update.getMessage().getReplyToMessage() != null) {
+            Long userId = update.getMessage().getReplyToMessage().getFrom().getId();
+            String firstName = update.getMessage().getReplyToMessage().getFrom().getFirstName();
+            Integer dbanMessageId = update.getMessage().getReplyToMessage().getMessageId();
+            sender.execute(new DeleteMessage(chatId, dbanMessageId));
+            commonFunc(sender, update, userId, firstName, chatId, text, "reply");
+        } else {
+            timerDelete.sendTimedMessage(sender, sendContent.messageText(update, "你必须回复一条消息，才能执行此操作！"), 10);
+        }
+        sender.execute(new DeleteMessage(chatId, oldMessageId));
+        return true;
     }
 
     public boolean unBanOption(AbsSender sender, Update update) throws TelegramApiException {
@@ -180,45 +176,38 @@ public class BanOrUnBan {
         String chatId = update.getMessage().getChatId().toString();
         Integer oldMessageId = update.getMessage().getMessageId();
 
-        if (checkUser.isGroupAdmin(sender, update)) {
-            if (text.startsWith("!unban") || text.startsWith("!unban@" + BaseInfo.getBotName())
-                    || text.startsWith("/unban") || text.startsWith("/unban@" + BaseInfo.getBotName())
-            ) {
-                if (update.getMessage().hasEntities() && !"bot_command".equals(update.getMessage().getEntities().get(update.getMessage().getEntities().size() - 1).getType())) {
-                    MessageEntity messageEntity = update.getMessage().getEntities().get(update.getMessage().getEntities().size() - 1);
-                    if (text.split(" ").length >= 2 && text.split(" ")[1].contains("@") && "mention".equals(messageEntity.getType())) {
-                        JSONObject jsonObject = obtainUserId.fetchUserWithOkHttp(messageEntity.getText());
-                        Long userNameToId = jsonObject.getLong("id");
-                        String userNameToFirstName = jsonObject.getString("first_name");
-                        unBanFunc(sender, update, userNameToId, userNameToFirstName, chatId);
-                    } else if (text.split(" ").length >= 2 && "text_mention".equals(messageEntity.getType())) {
-                        Long userId = messageEntity.getUser().getId();
-                        String firstName = messageEntity.getUser().getFirstName();
-                        unBanFunc(sender, update, userId, firstName, chatId);
-                    }
-                } else if (text.split(" ").length >= 2 && update.getMessage().getReplyToMessage() == null) {
-                    Long userId = Long.valueOf(text.split(" ")[1]);
-                    GetChatMember getChatMember = new GetChatMember();
-                    getChatMember.setUserId(userId);
-                    getChatMember.setChatId(chatId);
-                    ChatMember chatMember = sender.execute(getChatMember);
-                    String firstName = chatMember.getUser().getFirstName();
-                    unBanFunc(sender, update, userId, firstName, chatId);
-                } else if (update.getMessage().getReplyToMessage() != null) {
-                    Long userId = update.getMessage().getReplyToMessage().getFrom().getId();
-                    String firstName = update.getMessage().getReplyToMessage().getFrom().getFirstName();
-                    unBanFunc(sender, update, userId, firstName, chatId);
-                }
-                sender.execute(new DeleteMessage(chatId, oldMessageId));
-                return true;
-            }
-        } else if (text.startsWith("!unban") || text.startsWith("!unban@" + BaseInfo.getBotName())
-                || text.startsWith("/unban") || text.startsWith("/unban@" + BaseInfo.getBotName())
-        ) {
-            sender.execute(new DeleteMessage(chatId, oldMessageId));
+        if (!CheckUser.matchesModerationCommand(text, "unban")) return false;
+        if (!checkUser.hasLivePermission(sender, update.getMessage(), CheckUser.Permission.RESTRICT_MEMBERS)) {
+            timerDelete.sendTimedMessage(sender, sendContent.messageText(update, "无法确认你有执行此操作的权限。请以个人身份操作。"), 10);
             return true;
         }
-        return false;
+        if (update.getMessage().hasEntities() && !"bot_command".equals(update.getMessage().getEntities().get(update.getMessage().getEntities().size() - 1).getType())) {
+            MessageEntity messageEntity = update.getMessage().getEntities().get(update.getMessage().getEntities().size() - 1);
+            if (text.split(" ").length >= 2 && text.split(" ")[1].contains("@") && "mention".equals(messageEntity.getType())) {
+                JSONObject jsonObject = obtainUserId.fetchUserWithOkHttp(messageEntity.getText());
+                Long userNameToId = jsonObject.getLong("id");
+                String userNameToFirstName = jsonObject.getString("first_name");
+                unBanFunc(sender, update, userNameToId, userNameToFirstName, chatId);
+            } else if (text.split(" ").length >= 2 && "text_mention".equals(messageEntity.getType())) {
+                Long userId = messageEntity.getUser().getId();
+                String firstName = messageEntity.getUser().getFirstName();
+                unBanFunc(sender, update, userId, firstName, chatId);
+            }
+        } else if (text.split(" ").length >= 2 && update.getMessage().getReplyToMessage() == null) {
+            Long userId = Long.valueOf(text.split(" ")[1]);
+            GetChatMember getChatMember = new GetChatMember();
+            getChatMember.setUserId(userId);
+            getChatMember.setChatId(chatId);
+            ChatMember chatMember = sender.execute(getChatMember);
+            String firstName = chatMember.getUser().getFirstName();
+            unBanFunc(sender, update, userId, firstName, chatId);
+        } else if (update.getMessage().getReplyToMessage() != null) {
+            Long userId = update.getMessage().getReplyToMessage().getFrom().getId();
+            String firstName = update.getMessage().getReplyToMessage().getFrom().getFirstName();
+            unBanFunc(sender, update, userId, firstName, chatId);
+        }
+        sender.execute(new DeleteMessage(chatId, oldMessageId));
+        return true;
     }
 
 
@@ -228,8 +217,7 @@ public class BanOrUnBan {
         banChatMember.setUserId(userId);
         banChatMember.setUntilDateDateTime(ZonedDateTime.now().plusSeconds(secondsToAdd));
         try {
-            sender.execute(banChatMember);
-            return true;
+            return Boolean.TRUE.equals(sender.execute(banChatMember));
         } catch (TelegramApiException e) {
             log.error("封禁用户失败，{}", e.getMessage(), e);
             return false;

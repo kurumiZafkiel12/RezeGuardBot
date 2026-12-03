@@ -10,7 +10,6 @@ import org.telegram.telegrambots.meta.bots.AbsSender;
 import top.rezeguard.utils.*;
 import top.rezeguard.utils.groupCaptch.*;
 import top.rezeguard.utils.ruleCacheMap.AddRuleCacheMap;
-import java.util.List;
 import static org.mockito.Mockito.*;
 import static org.mockito.ArgumentMatchers.*;
 
@@ -23,7 +22,8 @@ class BotHelperPublicRoutingTest {
     @Mock FollowChannelVerification channel;
     @Mock HighDefenseVerification highDefense;
     @Mock AntiRaidService raid;
-    @Mock AdminList admins;
+    @Mock JoinRequestMenu joinRequests;
+    @Spy CheckUser checkUser = new CheckUser();
     @Mock AdminAllow allow;
     @Mock CaptchaManagerCacheMap sessions;
     @Mock TimerDelete timer;
@@ -32,14 +32,17 @@ class BotHelperPublicRoutingTest {
     @Test
     void publicGroupModerationRoutesWithoutPrivateSettings() throws Exception {
         Update request = callback("appealReq_-1001_42", -1001);
+        when(appeals.handleLegacy(eq(sender), eq(request.getCallbackQuery()), any())).thenReturn(true);
         bot.handleCallbackQuery(sender, request);
-        verify(appeals).handleAppealReq(eq(sender), eq(request), any());
+        verify(appeals).handleLegacy(eq(sender), eq(request.getCallbackQuery()), any());
         Update yes = callback("adminAppealYes_-1001_42", -1001);
+        when(appeals.handleLegacy(eq(sender), eq(yes.getCallbackQuery()), any())).thenReturn(true);
         bot.handleCallbackQuery(sender, yes);
-        verify(appeals).handleAppealYes(eq(sender), eq(yes), any());
+        verify(appeals).handleLegacy(eq(sender), eq(yes.getCallbackQuery()), any());
         Update no = callback("adminAppealNo_-1001_42", -1001);
+        when(appeals.handleLegacy(eq(sender), eq(no.getCallbackQuery()), any())).thenReturn(true);
         bot.handleCallbackQuery(sender, no);
-        verify(appeals).handleAppealNo(eq(sender), eq(no), any());
+        verify(appeals).handleLegacy(eq(sender), eq(no.getCallbackQuery()), any());
         Update off = callback("raidOff_-1001", -1001);
         bot.handleCallbackQuery(sender, off);
         verify(raid).handleRaidOff(eq(sender), eq(off), any());
@@ -62,13 +65,41 @@ class BotHelperPublicRoutingTest {
     void groupAdminButtonsStillReachTheirAuthorizationAndActions() throws Exception {
         ChatMemberOwner owner = new ChatMemberOwner();
         owner.setUser(new User(42L, "Admin", false));
-        when(admins.getAdmins(sender, "-1001")).thenReturn(List.of(owner));
+        when(sender.execute(any(org.telegram.telegrambots.meta.api.methods.groupadministration.GetChatMember.class)))
+                .thenReturn(owner);
         bot.handleCallbackQuery(sender, callback("adminUnrestrict42", -1001));
         verify(allow).allow(eq(sender), eq(42L), eq("-1001"), eq(0), any(), eq(true));
         bot.handleCallbackQuery(sender, callback("adminUnmute42", -1001));
         verify(allow).allow(eq(sender), eq(42L), eq("-1001"), eq(0), any(), eq(false));
         bot.handleCallbackQuery(sender, callback("adminUnBan42", -1001));
         verify(allow).allowUnBan(eq(sender), eq(42L), eq("-1001"), eq(0), any());
+    }
+
+    @Test
+    void removedAdminCannotUseAnExistingGroupButton() throws Exception {
+        when(sender.execute(any(org.telegram.telegrambots.meta.api.methods.groupadministration.GetChatMember.class)))
+                .thenReturn(new org.telegram.telegrambots.meta.api.objects.chatmember.ChatMemberMember());
+        bot.handleCallbackQuery(sender, callback("adminUnmute42", -1001));
+        verifyNoInteractions(allow);
+    }
+
+    @Test
+    void intakeUpdatesAndPrivateApprovalButtonsReachTheJoinQueue() throws Exception {
+        top.rezeguard.bot.CommonFunction pipeline = new top.rezeguard.bot.CommonFunction();
+        JoinRequestInbox inbox = mock(JoinRequestInbox.class);
+        java.lang.reflect.Field field = pipeline.getClass().getDeclaredField("joinRequestInbox");
+        field.setAccessible(true);
+        field.set(pipeline, inbox);
+        Update joined = new Update();
+        ChatJoinRequest request = new ChatJoinRequest();
+        joined.setChatJoinRequest(request);
+        joined.setUpdateId(17);
+        pipeline.mainFunc(sender, joined);
+        verify(inbox).record(request, 17);
+
+        Update approval = callback("joinq:-1001:pending", 42);
+        bot.handleCallbackQuery(sender, approval);
+        verify(joinRequests).handle(sender, approval.getCallbackQuery());
     }
 
     @Test

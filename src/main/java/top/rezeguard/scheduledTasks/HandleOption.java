@@ -62,8 +62,6 @@ public class HandleOption {
                             schedulerService.updateTrigger(rule.getReplyText(), ForBidMedia.class, content[0] + "job" + "_" + groupId + "_" + i, content[0] + "group" + "_" + groupId + "_" + i, jobMap);
                         } else if ("OnlySendMessage".equalsIgnoreCase(content[0]) && "open".equals(groupInfoWithBLOBs.getCrontabflag())) {
                             schedulerService.updateTrigger(rule.getReplyText(), OnlySendMessage.class, content[0] + "job" + "_" + groupId + "_" + i, content[0] + "group" + "_" + groupId + "_" + i, jobMap);
-                        } else if ("SendWordCloud".equalsIgnoreCase(content[0]) && "open".equals(groupInfoWithBLOBs.getCrontabflag())) {
-                            schedulerService.updateTrigger(rule.getReplyText(), SendWordCloud.class, content[0] + "job" + "_" + groupId + "_" + i, content[0] + "group" + "_" + groupId + "_" + i, jobMap);
                         }
                     } else if (content.length == 4) {
                         if ("AllowMedia".equalsIgnoreCase(content[0]) && "open".equals(groupInfoWithBLOBs.getNightmodeflag())) {
@@ -72,8 +70,6 @@ public class HandleOption {
                             schedulerService.updateTrigger(rule.getReplyText(), ForBidMedia.class, content[0] + "job" + "_" + groupId + "_" + i, content[0] + "group" + "_" + groupId + "_" + i, jobMap, content[3]);
                         } else if ("OnlySendMessage".equalsIgnoreCase(content[0]) && "open".equals(groupInfoWithBLOBs.getCrontabflag())) {
                             schedulerService.updateTrigger(rule.getReplyText(), OnlySendMessage.class, content[0] + "job" + "_" + groupId + "_" + i, content[0] + "group" + "_" + groupId + "_" + i, jobMap, content[3]);
-                        } else if ("SendWordCloud".equalsIgnoreCase(content[0]) && "open".equals(groupInfoWithBLOBs.getCrontabflag())) {
-                            schedulerService.updateTrigger(rule.getReplyText(), SendWordCloud.class, content[0] + "job" + "_" + groupId + "_" + i, content[0] + "group" + "_" + groupId + "_" + i, jobMap, content[3]);
                         }
                     }
                 }

@@ -28,7 +28,7 @@
   </select>
   <select id="latestByGroup" resultMap="BaseResultMap">
     select rid, groupId, userId, action, messageId, createTime,
-      case when action in ('RULE_OBSERVED', 'RULE_DELETE', 'RULE_FAILED') then reason else null end as reason
+      case when action in ('RULE_OBSERVED', 'RULE_DELETE', 'RULE_FAILED', 'MOD_DRY_RUN') then reason else null end as reason
     from auditlog
     where groupId = #{groupId,jdbcType=VARCHAR}
     <if test="actions != null and !actions.isEmpty()">

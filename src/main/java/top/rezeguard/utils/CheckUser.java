@@ -6,14 +6,16 @@ import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Component;
 import org.telegram.telegrambots.meta.api.methods.groupadministration.GetChat;
+import org.telegram.telegrambots.meta.api.methods.groupadministration.GetChatMember;
 import org.telegram.telegrambots.meta.api.objects.Chat;
 import org.telegram.telegrambots.meta.api.objects.Update;
 import org.telegram.telegrambots.meta.api.objects.chatmember.ChatMember;
 import org.telegram.telegrambots.meta.api.objects.chatmember.ChatMemberAdministrator;
 import org.telegram.telegrambots.meta.api.objects.chatmember.ChatMemberOwner;
+import org.telegram.telegrambots.meta.api.objects.Message;
 import org.telegram.telegrambots.meta.bots.AbsSender;
 import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
-import top.rezeguard.handleService.SpamChannelBotService;
+import top.rezeguard.entity.BaseInfo;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -22,10 +24,14 @@ import java.util.stream.Collectors;
 @Component
 public class CheckUser {
 
+    public enum Permission {
+        RESTRICT_MEMBERS, DELETE_MESSAGES, INVITE_USERS
+    }
+
     @Autowired
     private AdminList adminList;
 
-    @CacheEvict(value = "adminsCache", allEntries = true)
+    @CacheEvict(value = "adminsCache", allEntries = true, beforeInvocation = true)
     public String fetchHighAdminList(AbsSender sender, Update update) throws TelegramApiException {
         return adminList.getAdmins(sender, update.getMessage().getChatId().toString()).stream()
                 .filter(admin ->
@@ -55,6 +61,44 @@ public class CheckUser {
         return false; // 如果用户不是管理员
     }
 
+    public boolean hasLivePermission(AbsSender sender, Message message, Permission... permissions) {
+        if (message.getFrom() == null || message.getSenderChat() != null
+                || Boolean.TRUE.equals(message.getFrom().getIsBot())) {
+            return false;
+        }
+        return hasLivePermission(sender, message.getChatId().toString(), message.getFrom().getId(), permissions);
+    }
+
+    public boolean hasLivePermission(AbsSender sender, String chatId, long userId, Permission... permissions) {
+        try {
+            ChatMember member = sender.execute(GetChatMember.builder().chatId(chatId).userId(userId).build());
+            if (member instanceof ChatMemberOwner) return true;
+            if (!(member instanceof ChatMemberAdministrator)) return false;
+            ChatMemberAdministrator admin = (ChatMemberAdministrator) member;
+            for (Permission permission : permissions) {
+                Boolean allowed;
+                switch (permission) {
+                    case RESTRICT_MEMBERS: allowed = admin.getCanRestrictMembers(); break;
+                    case DELETE_MESSAGES: allowed = admin.getCanDeleteMessages(); break;
+                    case INVITE_USERS: allowed = admin.getCanInviteUsers(); break;
+                    default: return false;
+                }
+                if (!Boolean.TRUE.equals(allowed)) return false;
+            }
+            return permissions.length > 0;
+        } catch (TelegramApiException e) {
+            return false;
+        }
+    }
+
+    public static boolean matchesModerationCommand(String text, String name) {
+        String token = text.split("\\s+", 2)[0];
+        int at = token.indexOf('@');
+        String actual = at < 0 ? token : token.substring(0, at);
+        if (!("/" + name).equalsIgnoreCase(actual) && !("!" + name).equalsIgnoreCase(actual)) return false;
+        return at < 0 || token.substring(at + 1).equalsIgnoreCase(BaseInfo.getBotName());
+    }
+
     public boolean isChatOwner(AbsSender sender, Update update) throws TelegramApiException {
         String chatId;
         long uid;
@@ -65,15 +109,8 @@ public class CheckUser {
             chatId = update.getMessage().getChatId().toString();
             uid = update.getMessage().getFrom().getId();
         }
-        for (ChatMember admin : adminList.getAdmins(sender, chatId)) {
-            if (admin.getUser().getId().equals(uid)) {
-                if (admin instanceof ChatMemberOwner) {
-                    return true;
-                }
-
-            }
-        }
-        return false;
+        if (update.getMessage() != null && update.getMessage().getSenderChat() != null) return false;
+        return sender.execute(GetChatMember.builder().chatId(chatId).userId(uid).build()) instanceof ChatMemberOwner;
     }
 
     public Map<String, String> getChatOwner(AbsSender sender, Update update) throws TelegramApiException {

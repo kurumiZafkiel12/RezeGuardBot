@@ -115,6 +115,12 @@ public class ReportInbox {
         return rows.isEmpty() ? null : rows.get(0);
     }
 
+    Report linkedMessage(long group, int message) {
+        List<Report> rows = db.query("SELECT id,message_id,target_id,state,actor FROM moderator_report"
+                + " WHERE group_id=? AND message_id=?", this::read, group, message);
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
     public List<String> reasons(long reportId) {
         return db.queryForList("SELECT reason FROM moderator_report_vote WHERE report_id=?"
                 + " ORDER BY created_at,reporter LIMIT 5", String.class, reportId);
@@ -164,6 +170,10 @@ public class ReportInbox {
         String result = label(state);
         audit.record(Long.toString(group), Long.toString(actor), "REPORT_DECIDED",
                 "#" + id + " " + result, null, report.message);
+        if ("deleted".equals(state)) {
+            audit.record(Long.toString(group), report.target == null ? null : report.target.toString(), "REPORT_DELETE",
+                    "举报 #" + id + " · 操作者 " + actor, null, report.message);
+        }
         notifyReporters(sender, id, result);
         return result;
     }

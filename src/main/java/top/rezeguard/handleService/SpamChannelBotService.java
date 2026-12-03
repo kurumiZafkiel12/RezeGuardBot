@@ -25,6 +25,8 @@ public class SpamChannelBotService {
     @Autowired
     private GroupInfoService groupInfoService;
 
+    @Autowired private ModerationDryRun dryRun;
+
     public boolean checkChannelOption(AbsSender sender, Update update) throws TelegramApiException {
         Chat senderChat = update.getMessage().getSenderChat();
         String chatId = update.getMessage().getChatId().toString();
@@ -32,6 +34,7 @@ public class SpamChannelBotService {
         if (groupInfoWithBLOBs != null && "open".equals(groupInfoWithBLOBs.getChannelspamflag()) && senderChat != null && "channel".equals(senderChat.getType())) {
             Chat checkChat = getLinkedChat(sender, chatId);
             if (checkChat.getLinkedChatId() != null && !senderChat.getId().equals(checkChat.getLinkedChatId())) {
+                if (dryRun != null && dryRun.preview(update.getMessage(), "非绑定频道身份", "封禁频道并删除消息")) return true;
                 BanChatSenderChat banChatSenderChat = BanChatSenderChat.builder().chatId(chatId).senderChatId(senderChat.getId()).build();
                 sender.execute(banChatSenderChat);
                 timerDelete.deleteByMessageIdImmediately(sender, chatId, update.getMessage().getMessageId());

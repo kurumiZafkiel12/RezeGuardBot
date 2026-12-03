@@ -1,5 +1,6 @@
 package top.rezeguard.handleService;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.telegram.telegrambots.meta.api.methods.CopyMessage;
 import org.telegram.telegrambots.meta.api.methods.updatingmessages.EditMessageText;
@@ -7,6 +8,7 @@ import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
 import org.telegram.telegrambots.meta.api.objects.Update;
 import org.telegram.telegrambots.meta.bots.AbsSender;
 import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
+import top.rezeguard.entity.AuditLog;
 import top.rezeguard.entity.KeywordsFormat;
 import top.rezeguard.utils.SendContent;
 
@@ -19,16 +21,20 @@ public class ModerationConsole {
     private final AntiRaidService raid;
     private final ReportInbox reports;
     private final ModerationRules rules;
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
     private top.rezeguard.utils.ruleCacheMap.AddRuleCacheMap sessions = new top.rezeguard.utils.ruleCacheMap.AddRuleCacheMap();
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @Autowired(required = false)
     private GroupGuardPolicyService guardPolicy;
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @Autowired(required = false)
     private AdminModerationCommands adminCommands;
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @Autowired(required = false)
     private GroupConfigTransferService configTransfer;
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @Autowired(required = false)
     private SuperAntiAdService superAntiAd;
+    @Autowired
+    private JoinRequestMenu joinRequestMenu;
+    @Autowired private ModerationDryRun dryRun;
+    @Autowired private PunishmentReviewMenu punishmentReviewMenu;
     private final SendContent content;
 
     public ModerationConsole(AntiRaidService raid, ReportInbox reports, ModerationRules rules, SendContent content) {
@@ -60,7 +66,27 @@ public class ModerationConsole {
                         "🚨 Anti-Raid##mod:raid%%📮 举报待办##mod:pending",
                         "📝 文字规则与观察##mod:rules%%🔒 内容锁与新人保护##mod:locks",
                         "🛡️ 超强去广告##mod:antiad%%⚠️ 警告规则设置##mod:warns",
+                        "🚪 入群审批##mod:joinQueue%%🧪 群管试运行##mod:dryRun",
+                        "⚖️ 处罚复核##mod:review",
                         "◀️ 返回防护概览##protectionOverview"));
+                return null;
+            case "review":
+                punishmentReviewMenu.open(sender, actor, group);
+                return null;
+            case "dryRun":
+                dryRunSettings(sender, update, group);
+                return null;
+            case "dryRunInspect":
+                render(sender, update, "关闭试运行？\n关闭后，下次命中规则将恢复正式处置。",
+                        List.of("确认关闭##mod:dryRunOff", "返回##mod:dryRun"));
+                return null;
+            case "dryRunOn":
+            case "dryRunOff":
+                dryRun.setEnabled(group, actor, "dryRunOn".equals(action));
+                dryRunSettings(sender, update, group);
+                return null;
+            case "joinQueue":
+                joinRequestMenu.open(sender, actor, groupId);
                 return null;
             case "ad":
                 if (superAntiAd == null) return "超强去广告服务未就绪。";
@@ -106,6 +132,7 @@ public class ModerationConsole {
                 List<String> raidButtons = new ArrayList<>();
                 long end = raid.currentEnd(groupId);
                 if (end > 0) raidButtons.add("结束本轮##mod:raidConfirm:" + end);
+                raidButtons.add("入群审批##mod:joinQueue");
                 raidButtons.add("返回工作台##mod:desk");
                 render(sender, update, "Anti-Raid\n" + raid.status(groupId)
                         + "\n当前追踪的临时限制：" + raid.tracked(groupId) + suffix(footer), raidButtons);
@@ -205,7 +232,7 @@ public class ModerationConsole {
                     result = superAntiAd.addSharedSignature(parts[1], rest, level, user)
                             ? "✅ 已加入共享广告特征库（级别 L" + level + "）。" : "相同共享特征已存在。";
                 } else if ("/addel".equalsIgnoreCase(parts[0]) && parts.length == 2 && parts[1].matches("[0-9]{1,18}") && superAntiAd != null) {
-                    result = superAntiAd.removeSharedSignature(Long.parseLong(parts[1]))
+                    result = superAntiAd.removeSharedSignature(Long.parseLong(parts[1]), user)
                             ? "✅ 已从共享广告特征库删除 #" + parts[1] + "。" : "未找到编号 #" + parts[1] + "。";
                 } else {
                     result = "用法：/ruleadd 类型 内容、/ruledel 编号、/ruletest 文字、/exportcfg、/copycfg 源群ID、/adadd 类型 内容 [1|2]、/addel 编号、/adlist。";
@@ -316,6 +343,25 @@ public class ModerationConsole {
                         (p.blockInlineBotAds ? "关" : "开") + "内联按钮##mod:ad:inline%%" + (p.blockExternalAndStory ? "关" : "开") + "外引/Story##mod:ad:external",
                         (p.blockProfileAds ? "关" : "开") + "账号画像##mod:ad:profile%%" + (p.useSharedBlacklist ? "关" : "开") + "共享黑名单##mod:ad:shared",
                         "返回工作台##mod:desk"));
+    }
+
+    private void dryRunSettings(AbsSender sender, Update update, String group) throws TelegramApiException {
+        boolean enabled = dryRun.enabled(group);
+        StringBuilder text = new StringBuilder("群管试运行\n");
+        text.append("当前状态：").append(enabled ? "已开启" : "已关闭");
+        text.append("\n开启后，自动违规规则只记录预计处置。入群验证、Anti-Raid 和人工管理继续执行。");
+        text.append("\n\n最近 10 条试运行命中\n");
+        List<AuditLog> hits = dryRun.latest(group);
+        if (hits.isEmpty()) text.append("暂无记录");
+        for (AuditLog hit : hits) {
+            text.append(hit.getCreatetime()).append(" · ").append(hit.getReason());
+            if (hit.getUserid() != null) text.append(" · 对象 ").append(hit.getUserid());
+            if (hit.getMessageId() != null) text.append(" · 消息 #").append(hit.getMessageId());
+            text.append("\n");
+        }
+        render(sender, update, text.toString(), List.of(
+                enabled ? "关闭试运行##mod:dryRunInspect" : "开启试运行##mod:dryRunOn",
+                "刷新##mod:dryRun%%返回工作台##mod:desk"));
     }
 
     private void render(AbsSender sender, Update update, String text, List<String> buttons) throws TelegramApiException {

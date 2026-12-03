@@ -24,6 +24,7 @@ import top.rezeguard.utils.groupCaptch.CaptchaManagerCacheMap;
 import java.io.Serializable;
 import java.time.Instant;
 import java.util.Date;
+import java.util.function.BooleanSupplier;
 
 @Component
 public class TimerDelete {
@@ -85,8 +86,14 @@ public class TimerDelete {
     }
 
     public void deleteMessageAfterDelay(AbsSender sender, Update update, int delayInSeconds) throws TelegramApiException {
+        deleteMessageAfterDelay(sender, update, delayInSeconds, () -> false);
+    }
+
+    public void deleteMessageAfterDelay(AbsSender sender, Update update, int delayInSeconds,
+                                        BooleanSupplier skipDeletion) throws TelegramApiException {
         if (!checkUser.isGroupAdmin(sender, update)) {
             Runnable task = () -> {
+                if (skipDeletion.getAsBoolean()) return;
                 try {
                     sender.execute(new DeleteMessage(update.getMessage().getChatId().toString(), update.getMessage().getMessageId()));
                 } catch (TelegramApiException e) {

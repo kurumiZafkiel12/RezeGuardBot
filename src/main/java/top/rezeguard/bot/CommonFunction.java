@@ -1,6 +1,5 @@
 package top.rezeguard.bot;
 
-import cn.hutool.core.util.StrUtil;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.stereotype.Component;
@@ -10,12 +9,8 @@ import org.telegram.telegrambots.meta.api.objects.User;
 import org.telegram.telegrambots.meta.api.objects.messageorigin.MessageOriginUser;
 import lombok.extern.slf4j.Slf4j;
 import org.telegram.telegrambots.meta.api.methods.updatingmessages.DeleteMessage;
-import org.telegram.telegrambots.meta.api.objects.ExternalReplyInfo;
 import org.telegram.telegrambots.meta.api.objects.Message;
 import org.telegram.telegrambots.meta.api.objects.Update;
-import org.telegram.telegrambots.meta.api.objects.messageorigin.MessageOrigin;
-import org.telegram.telegrambots.meta.api.objects.messageorigin.MessageOriginChannel;
-import org.telegram.telegrambots.meta.api.objects.messageorigin.MessageOriginChat;
 import org.telegram.telegrambots.meta.bots.AbsSender;
 import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
 import top.rezeguard.callBack.deleteRuleCallBack.DeleteSingleRuleByKeyWord;
@@ -32,12 +27,7 @@ import top.rezeguard.utils.SendContent;
 import top.rezeguard.utils.groupCaptch.*;
 import top.rezeguard.utils.ruleCacheMap.AddRuleCacheMap;
 import top.rezeguard.utils.ruleCacheMap.DeleteRuleCacheMap;
-import top.rezeguard.wordCloud.MessageService;
-import top.rezeguard.wordCloud.WordCloudGenerator;
 
-import java.time.LocalDate;
-import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CompletableFuture;
@@ -68,7 +58,9 @@ public class CommonFunction {
     private AntiRaidService antiRaidService;
 
     @Autowired private ReportInbox reportInbox;
+    @Autowired private JoinRequestInbox joinRequestInbox;
     @Autowired private ModerationRules moderationRules;
+    @Autowired private ModerationDryRun dryRun;
     @Autowired private GroupGuardPolicyService groupGuardPolicyService;
     @Autowired private AdminModerationCommands adminModerationCommands;
     @Autowired private SuperAntiAdService superAntiAdService;
@@ -99,12 +91,6 @@ public class CommonFunction {
 
     @Autowired
     private AddAutoReplyRule addAutoReplyRule;
-
-    @Autowired
-    private MessageService messageService;
-
-    @Autowired
-    private WordCloudGenerator wordCloudGenerator;
 
     @Autowired
     private DeleteSingleRuleByKeyWord deleteSingleRuleByKeyWord;
@@ -162,53 +148,6 @@ public class CommonFunction {
         } else return restrictOrUnrestrictUser.unMuteOption(sender, update);
     }
 
-    /**
-     * 私有拦截函数：若消息引用了“外部群/频道”的内容，且其 chatId ≠ 当前群的 chatId，则静默删除并返回 true。
-     * 兼容：
-     * 1) ExternalReplyInfo.getChat() 直接给出被引消息所在 chat；
-     * 2) ExternalReplyInfo.getOrigin() 为 MessageOriginChannel/MessageOriginChat 时的兜底提取。
-     */
-    private boolean deleteIfExternalQuote(AbsSender sender, Update update) throws TelegramApiException {
-        if (update == null) return false;
-        Message msg = update.getMessage();
-        if (msg == null) return false;
-
-        ExternalReplyInfo ext = msg.getExternalReplyInfo();
-        if (ext == null) return false;
-
-        Long currentChatId = msg.getChatId();
-        Long externalChatId = null;
-
-        // 1) 首选：ExternalReplyInfo.chat
-        if (ext.getChat() != null) {
-            externalChatId = ext.getChat().getId();
-        }
-
-        // 2) 兜底：从 origin 中提取
-        if (externalChatId == null && ext.getOrigin() != null) {
-            MessageOrigin origin = ext.getOrigin();
-            if (origin instanceof MessageOriginChannel) {
-                // Channel 场景使用 getChat()
-                if (((MessageOriginChannel) origin).getChat() != null) {
-                    externalChatId = ((MessageOriginChannel) origin).getChat().getId();
-                }
-            } else if (origin instanceof MessageOriginChat) {
-                // Chat 场景使用 getSenderChat()（没有 getChat()）
-                if (((MessageOriginChat) origin).getSenderChat() != null) {
-                    externalChatId = ((MessageOriginChat) origin).getSenderChat().getId();
-                }
-            }
-            // 其他类型（User/HiddenUser/Bot）通常无法拿到 chatId，忽略
-        }
-
-        if (externalChatId != null && !externalChatId.equals(currentChatId)) {
-            // 静默删除，不进行任何提示
-            sender.execute(new DeleteMessage(currentChatId.toString(), msg.getMessageId()));
-            return true;
-        }
-        return false;
-    }
-
     private boolean moderateBotMessage(AbsSender sender, Update update) {
         Message message = update.getMessage();
         // Bot 来源与正文、图片、按钮等内容类型无关。
@@ -248,6 +187,7 @@ public class CommonFunction {
             log.warn("{}管理员身份查询失败：chatId={} messageId={}", messageType, chatId, message.getMessageId(), e);
             return;
         }
+        if (dryRun != null && dryRun.preview(message, messageType, "删除消息")) return;
         try {
             if (!Boolean.TRUE.equals(sender.execute(new DeleteMessage(chatId, message.getMessageId())))) {
                 log.warn("{}删除未确认：chatId={} messageId={}", messageType, chatId, message.getMessageId());
@@ -333,6 +273,10 @@ public class CommonFunction {
     }
 
     public void mainFunc(AbsSender sender, Update update) {
+        if (update.getChatJoinRequest() != null) {
+            joinRequestInbox.record(update.getChatJoinRequest(), update.getUpdateId());
+            return;
+        }
         executeModeration(sender, update, () -> {
             try {
                 if ((update.hasMessage() && (update.getMessage().getChat().isGroupChat() || update.getMessage().getChat().isSuperGroupChat()))
@@ -343,11 +287,6 @@ public class CommonFunction {
                     }
 
                     if (moderateContactMessage(sender, update) || moderateBotMessage(sender, update)) {
-                        return;
-                    }
-
-                    // ★ 先行拦截：检测跨群/频道引用，发现则直接删除并返回
-                    if (deleteIfExternalQuote(sender, update)) {
                         return;
                     }
 
@@ -382,7 +321,7 @@ public class CommonFunction {
                         if (lastName == null) {
                             lastName = "";
                         }
-                        if (newMemberIntoGroup.intoGroupNameCheck(sender, update.getMessage().getFrom().getId(), update.getMessage().getChatId(), groupInfoWithBLOBs, update.getMessage().getFrom().getFirstName(), lastName)) {
+                        if (newMemberIntoGroup.intoGroupNameCheck(sender, update.getMessage().getFrom().getId(), update.getMessage().getChatId(), groupInfoWithBLOBs, update.getMessage().getFrom().getFirstName(), lastName, update.getMessage().getMessageId())) {
                             sender.execute(new DeleteMessage(update.getMessage().getChatId().toString(), update.getMessage().getMessageId()));
                             return;
                         }
@@ -460,6 +399,11 @@ public class CommonFunction {
                 //检测新入群用户且状态正常的用户
                 if (update.getChatMember() != null && ("left".equals(update.getChatMember().getOldChatMember().getStatus())
                         || "kicked".equals(update.getChatMember().getOldChatMember().getStatus())) && "member".equals(update.getChatMember().getNewChatMember().getStatus()) && (update.getChatMember().getChat().isGroupChat() || update.getChatMember().getChat().isSuperGroupChat())) {
+                    try {
+                        joinRequestInbox.closeOnJoin(update.getChatMember(), update.getUpdateId());
+                    } catch (org.springframework.dao.DataAccessException e) {
+                        log.warn("入群申请状态同步失败：group={}", update.getChatMember().getChat().getId(), e);
+                    }
                     // Anti-Raid 统计与 raid 模式接管
                     antiRaidService.checkRaid(sender, update);
                     newMemberIntoGroup.handleMessage(sender, update, null);
@@ -536,37 +480,5 @@ public class CommonFunction {
                 if (privateLock != null) privateLock.unlock();
             }
         });
-
-        threadPoolTaskExecutor.execute(() -> {
-            try {
-                if ((update.hasMessage() && (update.getMessage().getChat().isGroupChat() || update.getMessage().getChat().isSuperGroupChat()))
-                        || (update.hasEditedMessage() && (update.getEditedMessage().getChat().isGroupChat() || update.getEditedMessage().getChat().isSuperGroupChat()))
-                ) {
-                    if (!update.hasMessage() && update.hasEditedMessage()) {
-                        update.setMessage(update.getEditedMessage());
-                    }
-
-                    Long userId = update.getMessage().getFrom().getId();
-                    String userName = StrUtil.concat(true, update.getMessage().getFrom().getFirstName(), update.getMessage().getFrom().getLastName());
-                    String text = update.getMessage().getText();
-                    Long chatId = update.getMessage().getChat().getId();
-                    String chatName = update.getMessage().getChat().getTitle();
-                    String timeContent = LocalDate.now(ZoneId.of("Asia/Shanghai")).format(DateTimeFormatter.ofPattern("yyyyMMdd"));
-
-                    if (("/rank".equals(update.getMessage().getText()) || ("/rank@" + BaseInfo.getBotName()).equals(update.getMessage().getText())) && ("GroupAnonymousBot".equals(update.getMessage().getFrom().getUserName()) || checkUser.isGroupChannel(sender, update) || checkUser.isChatOwner(sender, update))) {
-                        wordCloudGenerator.generateAndSendWordCloud(sender, chatId.toString(), chatName, timeContent);
-                        sender.execute(new DeleteMessage(chatId.toString(), update.getMessage().getMessageId()));
-                    } else if ("/rank".equals(update.getMessage().getText()) || ("/rank@" + BaseInfo.getBotName()).equals(update.getMessage().getText())) {
-                        sender.execute(new DeleteMessage(chatId.toString(), update.getMessage().getMessageId()));
-                    } else {
-                        messageService.recordMessage(chatId, chatName, userId, userName, text, timeContent);
-                    }
-                }
-            } catch (Exception e) {
-                throw new RuntimeException(e);
-            }
-        });
-
     }
-
 }

@@ -8,12 +8,15 @@ import org.springframework.boot.CommandLineRunner;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.cache.annotation.EnableCaching;
+import org.springframework.context.annotation.Bean;
 import org.telegram.telegrambots.meta.TelegramBotsApi;
 import org.telegram.telegrambots.meta.api.methods.GetMe;
 import org.telegram.telegrambots.meta.api.methods.updates.SetWebhook;
+import org.telegram.telegrambots.meta.generics.BotSession;
 import org.telegram.telegrambots.updatesreceivers.DefaultBotSession;
 import top.rezeguard.bot.TgLongPollingBot;
 import top.rezeguard.bot.TgWebhookBot;
+import top.rezeguard.bot.WebhookAccess;
 import top.rezeguard.entity.BaseInfo;
 import top.rezeguard.handleService.HighDefenseVerification;
 import top.rezeguard.handleService.AdminModerationCommands;
@@ -21,9 +24,13 @@ import top.rezeguard.handleService.AntiRaidService;
 import top.rezeguard.handleService.GroupGuardPolicyService;
 import top.rezeguard.handleService.SuperAntiAdService;
 import top.rezeguard.handleService.ModerationRules;
+import top.rezeguard.handleService.ModerationDryRun;
 import top.rezeguard.handleService.ReportInbox;
-import top.rezeguard.entity.InitWebhook;
+import top.rezeguard.handleService.PunishmentReview;
+import top.rezeguard.handleService.ReviewNotifications;
+import top.rezeguard.handleService.JoinRequestInbox;
 import javax.annotation.PostConstruct;
+import javax.annotation.PreDestroy;
 import java.util.Arrays;
 import java.util.List;
 
@@ -38,6 +45,8 @@ public class TgBotApplication implements CommandLineRunner {
     @Autowired
     private TgLongPollingBot tgLongPollingBot;
 
+    private BotSession pollingSession;
+
     @Autowired
     private TgWebhookBot tgWebhookBot;
 
@@ -46,12 +55,21 @@ public class TgBotApplication implements CommandLineRunner {
 
     @Autowired private AntiRaidService antiRaidService;
     @Autowired private ReportInbox reportInbox;
+    @Autowired private PunishmentReview punishmentReview;
+    @Autowired private ReviewNotifications reviewNotifications;
+    @Autowired private JoinRequestInbox joinRequestInbox;
     @Autowired private ModerationRules moderationRules;
+    @Autowired private ModerationDryRun moderationDryRun;
     @Autowired private GroupGuardPolicyService groupGuardPolicyService;
     @Autowired private AdminModerationCommands adminModerationCommands;
     @Autowired private SuperAntiAdService superAntiAdService;
 
-    private final List<String> allowed_Update = Arrays.asList("update_id", "message", "edited_message", "channel_post", "edited_channel_post", "inline_query", "chosen_inline_result", "callback_query", "shipping_query", "pre_checkout_query", "poll", "poll_answer", "my_chat_member", "chat_member", "chat_join_request");
+    private final List<String> allowed_Update = Arrays.asList("message", "edited_message", "channel_post", "edited_channel_post", "inline_query", "chosen_inline_result", "callback_query", "shipping_query", "pre_checkout_query", "poll", "poll_answer", "my_chat_member", "chat_member", "chat_join_request");
+
+    @Bean
+    public WebhookAccess webhookAccess() {
+        return new WebhookAccess(BaseInfo.getBotMode(), BaseInfo.getWebhookSecret());
+    }
 
     public static void main(String[] args) {
         SpringApplication.run(TgBotApplication.class, args);
@@ -68,6 +86,9 @@ public class TgBotApplication implements CommandLineRunner {
         highDefenseVerification.initialize();
         antiRaidService.initialize();
         reportInbox.initialize();
+        punishmentReview.initialize();
+        joinRequestInbox.initialize();
+        moderationDryRun.initialize();
         moderationRules.initialize();
         groupGuardPolicyService.initialize();
         adminModerationCommands.initialize();
@@ -78,24 +99,34 @@ public class TgBotApplication implements CommandLineRunner {
             tgLongPollingBot.setBotName(BaseInfo.getBotName());
             tgLongPollingBot.setGroupCommands();
             TelegramBotsApi botsApi = new TelegramBotsApi(DefaultBotSession.class);
-            botsApi.registerBot(tgLongPollingBot);
+            pollingSession = botsApi.registerBot(tgLongPollingBot);
             highDefenseVerification.startRetries(tgLongPollingBot);
             antiRaidService.startRecovery(tgLongPollingBot);
+            reviewNotifications.start(tgLongPollingBot);
             log.info("longPolling模式已启动");
         } else if ("webhook".equals(BaseInfo.getBotMode())) {
             tgWebhookBot.setBotToken(BaseInfo.getBotToken());
             BaseInfo.setTelegramBotIdentity(tgWebhookBot.execute(new GetMe()));
             tgWebhookBot.setGroupCommands();
-            SetWebhook setWebhook = SetWebhook.builder().allowedUpdates(allowed_Update).url(BaseInfo.getBotPath()).build();
-            TelegramBotsApi telegramBotsApi = new TelegramBotsApi(DefaultBotSession.class);
-            telegramBotsApi.registerBot(tgWebhookBot, setWebhook);
+            SetWebhook setWebhook = SetWebhook.builder().allowedUpdates(allowed_Update)
+                    .url(BaseInfo.getBotPath()).secretToken(webhookAccess().secret()).build();
+            if (!Boolean.TRUE.equals(tgWebhookBot.execute(setWebhook))) {
+                throw new IllegalStateException("Telegram 未确认 Webhook 注册。");
+            }
             highDefenseVerification.startRetries(tgWebhookBot);
             antiRaidService.startRecovery(tgWebhookBot);
-            if (InitWebhook.diySetWebhook(BaseInfo.getBotToken(),BaseInfo.getBotPath(),allowed_Update)){
-                log.info("webhook模式已启动");
-            }
+            reviewNotifications.start(tgWebhookBot);
+            log.info("webhook模式已启动");
         } else {
             throw new Exception("请将配置填写完整");
         }
     }
+
+    @PreDestroy
+    void stopPolling() {
+        if (pollingSession != null && pollingSession.isRunning()) {
+            pollingSession.stop();
+        }
+    }
+
 }

@@ -4,6 +4,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.telegram.telegrambots.meta.api.methods.updatingmessages.DeleteMessage;
 import org.telegram.telegrambots.meta.api.objects.Message;
@@ -46,6 +47,7 @@ public class ModerationRules {
     private final CheckUser users;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private GroupGuardPolicyService guardPolicy;
+    @Autowired private ModerationDryRun dryRun;
 
     public ModerationRules(JdbcTemplate db, StringRedisTemplate redis, AuditLogService audit, AuditStatus status, CheckUser users) {
         this.db = db;
@@ -148,6 +150,10 @@ public class ModerationRules {
         if (policy.observe) {
             observed(group, user, message.getMessageId(), match);
             return false;
+        }
+        if (dryRun != null && dryRun.preview(message, "文字规则 · " + match, "删除消息")) {
+            status.record(group, AuditStatus.Outcome.OBSERVED);
+            return true;
         }
         try {
             if (Boolean.TRUE.equals(sender.execute(new DeleteMessage(group, message.getMessageId())))) {

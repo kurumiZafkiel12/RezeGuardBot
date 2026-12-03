@@ -8,7 +8,8 @@
     </cache>
     <cache
             name="adminsCache"
-            eternal="true"
+            eternal="false"
+            timeToLiveSeconds="60"
             maxElementsInMemory="10000"
             overflowToDisk="false"
             memoryStoreEvictionPolicy="LRU">

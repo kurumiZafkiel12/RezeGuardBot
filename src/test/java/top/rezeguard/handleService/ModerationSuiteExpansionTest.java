@@ -75,6 +75,7 @@ class ModerationSuiteExpansionTest {
         assertFalse(service.checkAndEnforce(sender, trustedMsg));
         verifyNoInteractions(sender);
 
+        when(sender.execute(any(DeleteMessage.class))).thenReturn(true);
         // 2. Regular user sending link is deleted
         when(db.queryForObject(contains("group_trusted_users"), eq(Integer.class), eq(-1001L), eq(11L))).thenReturn(0);
         Update linkMsg = groupMessage(-1001L, 11L, 51, "visit https://spam.test now");
@@ -102,7 +103,9 @@ class ModerationSuiteExpansionTest {
             @Override String botName() { return "RezeGuardBot"; }
         };
 
-        when(checkUser.isGroupAdmin(eq(sender), any(Update.class))).thenReturn(true);
+        when(checkUser.hasLivePermission(eq(sender), any(Message.class), any(CheckUser.Permission.class)))
+                .thenReturn(true);
+        when(restrictUser.restrictUser(sender, 42L, "-1001", 3600L)).thenReturn(true);
         when(db.query(contains("group_warn_settings"), any(RowMapper.class), eq(-1001L)))
                 .thenReturn(List.of(new AdminModerationCommands.WarnSettings(2, "mute", 30)));
         when(db.queryForObject(contains("group_user_warnings"), eq(Integer.class), eq(-1001L), eq(42L), anyLong()))
@@ -127,6 +130,36 @@ class ModerationSuiteExpansionTest {
         verify(sender).execute(new DeleteMessage("-1001", 100));
         verify(sender).execute(new DeleteMessage("-1001", 99));
         verify(sender).execute(new DeleteMessage("-1001", 98));
+    }
+
+    @Test
+    void punishmentFailureKeepsWarningsAndRetryDoesNotAddAnother() throws Exception {
+        AdminModerationCommands commands = new AdminModerationCommands(db, audit, checkUser, timerDelete,
+                restrictUser, mock(GroupGuardPolicyService.class));
+        when(db.query(contains("group_warn_settings"), any(RowMapper.class), eq(-1001L)))
+                .thenReturn(List.of(new AdminModerationCommands.WarnSettings(2, "mute", 30)));
+        when(db.queryForObject(contains("group_user_warnings"), eq(Integer.class), eq(-1001L), eq(42L), anyLong()))
+                .thenReturn(2);
+        when(restrictUser.restrictUser(sender, 42L, "-1001", 3600L)).thenReturn(false, true);
+        String cleanup = "DELETE FROM group_user_warnings WHERE group_id=? AND user_id=?";
+
+        assertTrue(commands.recordAutomatedWarning(sender, "-1001", 42L, "命中规则", 98).contains("已保留警告"));
+        verify(db, never()).update(cleanup, -1001L, 42L);
+        verify(audit).record(eq("-1001"), eq("42"), eq("WARN_PUNISH_PENDING"),
+                contains("未获 Telegram 确认"), isNull(), eq(98));
+
+        when(checkUser.hasLivePermission(eq(sender), any(Message.class), eq(CheckUser.Permission.RESTRICT_MEMBERS)))
+                .thenReturn(true);
+        when(sender.execute(any(GetChatMember.class))).thenReturn(new ChatMemberMember());
+        Update retry = groupMessage(-1001L, 9L, 100, "/warnretry");
+        Message target = new Message();
+        target.setMessageId(98);
+        target.setFrom(new User(42L, "Member", false));
+        retry.getMessage().setReplyToMessage(target);
+        assertTrue(commands.handleGroupCommand(sender, retry));
+        verify(db).update(cleanup, -1001L, 42L);
+        verify(db, times(1)).update(startsWith("INSERT INTO group_user_warnings"), eq(-1001L), eq(42L),
+                anyLong(), anyString(), anyLong(), anyLong());
     }
 
     @Test
