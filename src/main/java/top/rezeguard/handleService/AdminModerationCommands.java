@@ -313,6 +313,11 @@ public class AdminModerationCommands {
         replyTimed(sender, msg, "✅ 已撤销 1 次警告，当前剩余有效警告：" + left + " 次。", 15);
     }
 
+    public int activeWarningCount(String group, long user) {
+        Integer count = activeWarnings(Long.parseLong(group), user, System.currentTimeMillis() / 1000L);
+        return count == null ? 0 : count;
+    }
+
     private void handleWarns(AbsSender sender, Update update) throws TelegramApiException {
         Message msg = update.getMessage();
         String groupId = msg.getChatId().toString();

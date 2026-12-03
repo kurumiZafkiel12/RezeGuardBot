@@ -61,6 +61,11 @@ public class CheckUser {
         return false; // 如果用户不是管理员
     }
 
+    public boolean isLiveGroupAdministrator(AbsSender sender, String group, long user) throws TelegramApiException {
+        ChatMember member = sender.execute(GetChatMember.builder().chatId(group).userId(user).build());
+        return member == null || member instanceof ChatMemberOwner || member instanceof ChatMemberAdministrator;
+    }
+
     public boolean hasLivePermission(AbsSender sender, Message message, Permission... permissions) {
         if (message.getFrom() == null || message.getSenderChat() != null
                 || Boolean.TRUE.equals(message.getFrom().getIsBot())) {

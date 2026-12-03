@@ -134,6 +134,37 @@ class ModerationDryRunTest {
     }
 
     @Test
+    void floodCountsOneAlbumAndSkipsEditedAndRepeatedMessages() throws Exception {
+        enabled();
+        GroupInfoService groups = mock(GroupInfoService.class);
+        GroupInfoWithBLOBs settings = new GroupInfoWithBLOBs();
+        settings.setAntifloodflag("open");
+        settings.setAntifloodsetting("20,2");
+        when(groups.selAllByGroupId(GROUP)).thenReturn(settings);
+        AntiFloodService flood = new AntiFloodService();
+        wire(flood, "dryRun", trial);
+        wire(flood, "groupInfoService", groups);
+        wire(flood, "checkUser", users);
+        wire(flood, "botRecordService", mock(BotRecordService.class));
+
+        for (int i = 1; i <= 8; i++) {
+            Update album = message(i, "caption");
+            album.getMessage().setMediaGroupId("album-1");
+            flood.checkFlood(sender, album);
+        }
+        Update edited = message(90, "edited");
+        edited.setEditedMessage(edited.getMessage());
+        flood.checkFlood(sender, edited);
+        Update repeated = message(91, "first");
+        flood.checkFlood(sender, repeated);
+        flood.checkFlood(sender, repeated);
+        verifyNoInteractions(audit, sender);
+        flood.checkFlood(sender, message(92, "second"));
+        verify(audit).record(GROUP, "42", "MOD_DRY_RUN",
+                "防刷屏 · 按当前正式累计，第 1 次触发 · 预计删除 10 条消息，警告", null, 92);
+    }
+
+    @Test
     void trialSkipsNewAndPreviouslyScheduledKeywordDeletions() throws Exception {
         TimerDelete timer = new TimerDelete();
         wire(timer, "checkUser", users);

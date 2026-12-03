@@ -16,7 +16,7 @@ public class PunishmentReview {
     private static final String ACTIONS = "('AI_TEXT_DELETE','AI_MEDIA_DELETE','AI_VIOLATION_LIMIT',"
             + "'FLOOD_PUNISH','RAID_JOIN_RESTRICT','CAS_JOIN_BLOCK','GLOBALBAN_JOIN_BLOCK','LOCK_DELETE',"
             + "'RULE_DELETE','ANTIAD_DELETE','ANTIAD_WARN','ANTIAD_MUTE','ADMIN_WARN','ADMIN_WARN_LIMIT',"
-            + "'ADMIN_BAN','ADMIN_MUTE','REPORT_DELETE')";
+            + "'ADMIN_BAN','ADMIN_MUTE','ADMIN_KICK','REPORT_DELETE','UNSAFE_FILE_BAN','UNSAFE_FILE_DELETE','STICKER_SET_DELETE')";
     private static final String ELIGIBLE = "a.action IN " + ACTIONS + " AND a.createTime>=?";
     private static final String SELECT = "SELECT a.rid,a.userId,a.action,a.reason,a.messageId,a.createTime,"
             + "r.appeal_note,r.appealed_at,r.verdict,r.reviewer,r.reviewed_at,c.outcome,c.actor,c.closed_at"
@@ -145,6 +145,10 @@ public class PunishmentReview {
             case "ADMIN_WARN_LIMIT": return "警告达上限处置";
             case "ADMIN_BAN": return "管理员封禁";
             case "ADMIN_MUTE": return "管理员禁言";
+            case "ADMIN_KICK": return "管理员移出成员";
+            case "UNSAFE_FILE_BAN": return "高危附件封禁";
+            case "UNSAFE_FILE_DELETE": return "高危附件删除";
+            case "STICKER_SET_DELETE": return "拦截贴纸包";
             case "REPORT_DELETE": return "举报处理删除消息";
             default: return action;
         }

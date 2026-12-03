@@ -1,4 +1,6 @@
 <ehcache>
+    <cache name="groupP0Controls" eternal="false" timeToLiveSeconds="30"
+           maxElementsInMemory="2000" overflowToDisk="false" memoryStoreEvictionPolicy="LRU" />
     <cache
             name="linkedChatInfo"
             eternal="true"

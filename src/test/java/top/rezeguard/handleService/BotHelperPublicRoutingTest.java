@@ -103,6 +103,29 @@ class BotHelperPublicRoutingTest {
     }
 
     @Test
+    void botMembershipUpdateRegistersTheGroupWithoutASetupCommand() throws Exception {
+        top.rezeguard.bot.CommonFunction pipeline = new top.rezeguard.bot.CommonFunction();
+        org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor executor =
+                mock(org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor.class);
+        doAnswer(call -> { ((Runnable) call.getArgument(0)).run(); return null; }).when(executor).execute(any(Runnable.class));
+        java.lang.reflect.Field pool = pipeline.getClass().getDeclaredField("threadPoolTaskExecutor");
+        pool.setAccessible(true);
+        pool.set(pipeline, executor);
+        BotFirstIntoGroup registration = mock(BotFirstIntoGroup.class);
+        java.lang.reflect.Field handler = pipeline.getClass().getDeclaredField("botFirstIntoGroup");
+        handler.setAccessible(true);
+        handler.set(pipeline, registration);
+        Update update = new Update();
+        org.telegram.telegrambots.meta.api.objects.ChatMemberUpdated membership =
+                new org.telegram.telegrambots.meta.api.objects.ChatMemberUpdated();
+        update.setMyChatMember(membership);
+
+        pipeline.mainFunc(sender, update);
+
+        verify(registration).handleMembership(sender, membership);
+    }
+
+    @Test
     void closeStillWorksWithoutSettings() throws Exception {
         Update close = callback("close", 42);
         bot.handleCallbackQuery(sender, close);

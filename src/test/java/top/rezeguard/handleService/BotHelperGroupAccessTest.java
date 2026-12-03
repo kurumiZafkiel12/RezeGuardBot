@@ -2,9 +2,11 @@ package top.rezeguard.handleService;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.telegram.telegrambots.meta.api.methods.groupadministration.GetChat;
 import org.telegram.telegrambots.meta.api.methods.groupadministration.GetChatMember;
 import org.telegram.telegrambots.meta.api.methods.updatingmessages.EditMessageText;
 import org.telegram.telegrambots.meta.api.objects.CallbackQuery;
@@ -14,7 +16,11 @@ import org.telegram.telegrambots.meta.api.objects.Update;
 import org.telegram.telegrambots.meta.api.objects.User;
 import org.telegram.telegrambots.meta.bots.AbsSender;
 import top.rezeguard.entity.AuditLog;
+import top.rezeguard.entity.BaseInfo;
+import top.rezeguard.entity.GroupInfoWithBLOBs;
 import top.rezeguard.sqlService.AuditLogService;
+import top.rezeguard.sqlService.GroupInfoService;
+import top.rezeguard.utils.CheckUser;
 import top.rezeguard.utils.ruleCacheMap.AddRuleCacheMap;
 
 import java.util.List;
@@ -26,6 +32,7 @@ import top.rezeguard.utils.SendContent;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -37,6 +44,8 @@ import static org.mockito.Mockito.when;
 class BotHelperGroupAccessTest {
     @Mock private top.rezeguard.callBack.CommonCallBack commonCallBack;
     @Mock private AuditLogService auditLogs;
+    @Mock private GroupInfoService groups;
+    @Mock private CheckUser checkUser;
     @Mock private ModerationConsole moderationConsole;
     @Mock private AddRuleCacheMap sessions;
     @Mock private SendContent content;
@@ -118,6 +127,46 @@ class BotHelperGroupAccessTest {
 
         verify(auditLogs).latestByGroup("-1001", actions);
         verify(sender).execute(any(EditMessageText.class));
+    }
+
+    @Test
+    void starterProtectionKeepsCustomFloodLimitAndEnablesResumableVerification() throws Exception {
+        when(sessions.getSettingsMessage(42L)).thenReturn(7);
+        when(sessions.getGroupIdForUser("42")).thenReturn("-1001");
+        when(sender.execute(any(GetChatMember.class))).thenReturn(new ChatMemberOwner());
+        when(sender.execute(any(GetChat.class))).thenReturn(new Chat(-1001L, "supergroup"));
+        when(checkUser.hasLivePermission(sender, "-1001", 500L, CheckUser.Permission.DELETE_MESSAGES)).thenReturn(true);
+        when(checkUser.hasLivePermission(sender, "-1001", 500L, CheckUser.Permission.RESTRICT_MEMBERS)).thenReturn(true);
+        GroupInfoWithBLOBs group = new GroupInfoWithBLOBs();
+        group.setAntifloodsetting("10,8");
+        group.setAntifloodflag("close");
+        group.setIntogroupcheckflag("close");
+        when(groups.selAllByGroupId("-1001")).thenReturn(group);
+        when(groups.updateSelectiveByChatId(any(), eq("-1001"))).thenReturn(true);
+        when(content.editResponseMessage(any(), any(), eq("def"))).thenReturn(new EditMessageText());
+        Update update = auditCallback(42L, "private");
+        update.getCallbackQuery().setData("enableStarterProtection");
+        BaseInfo.setTelegramBotIdentity(new User(500L, "Reze", true));
+        try {
+            bot.handleCallbackQuery(sender, update);
+        } finally {
+            BaseInfo.setTelegramBotIdentity(null);
+        }
+
+        ArgumentCaptor<GroupInfoWithBLOBs> patch = ArgumentCaptor.forClass(GroupInfoWithBLOBs.class);
+        verify(groups).updateSelectiveByChatId(patch.capture(), eq("-1001"));
+        assertTrue(HighDefenseVerification.enabled(patch.getValue()));
+        assertEquals("open", patch.getValue().getAntifloodflag());
+        assertNull(patch.getValue().getAntifloodsetting());
+        verify(auditLogs).record(eq("-1001"), eq("42"), eq("STARTER_PROTECTION_SETTINGS"), any(), any(), any());
+    }
+
+    @Test
+    void starterProtectionRequiresAValidPrivateSettingsSession() throws Exception {
+        Update update = auditCallback(-1001L, "supergroup");
+        update.getCallbackQuery().setData("enableStarterProtection");
+        bot.handleCallbackQuery(sender, update);
+        verifyNoInteractions(groups, checkUser, auditLogs);
     }
 
     private Update auditCallback(long chatId, String type) {

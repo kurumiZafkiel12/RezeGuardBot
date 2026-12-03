@@ -265,15 +265,15 @@ public class SuperAntiAdService {
             if (guardPolicy != null && guardPolicy.isTrusted(groupId, from.getId())) return false;
         }
 
-        Hit hit = inspectMessage(msg, policy, groupId, from, isChannelMask);
+        Hit hit = inspectMessage(msg, policy, groupId, from, isChannelMask, !update.hasEditedMessage());
         if (hit == null) {
-            if (!isChannelMask && from != null) {
+            if (!update.hasEditedMessage() && !isChannelMask && from != null) {
                 markNormalSpeech(groupId, from.getId());
             }
             return false;
         }
 
-        long userId = from == null ? 0L : from.getId();
+        long userId = from == null || msg.getSenderChat() != null ? 0L : from.getId();
         String effectiveAction = hit.highSeverity ? "mute" : policy.punishAction;
         if (dryRun != null && dryRun.enabled(groupId)) {
             String action = userId > 0 ? punishActionLabel(effectiveAction) : "删除消息";
@@ -303,7 +303,7 @@ public class SuperAntiAdService {
             actionNote = "已删除消息并" + warnSummary;
             audit.record(groupId, Long.toString(userId), "ANTIAD_WARN", hit.reason + " | " + warnSummary, null, msg.getMessageId());
         } else {
-            audit.record(groupId, userId > 0 ? Long.toString(userId) : "0", "ANTIAD_DELETE", hit.reason, null, msg.getMessageId());
+            audit.record(groupId, msg.getSenderChat() != null ? msg.getSenderChat().getId().toString() : Long.toString(userId), "ANTIAD_DELETE", hit.reason, null, msg.getMessageId());
         }
 
         String displayName = isChannelMask
@@ -325,6 +325,11 @@ public class SuperAntiAdService {
     }
 
     Hit inspectMessage(Message msg, AntiAdPolicy policy, String groupId, User from, boolean isChannelMask) {
+        return inspectMessage(msg, policy, groupId, from, isChannelMask, true);
+    }
+
+    private Hit inspectMessage(Message msg, AntiAdPolicy policy, String groupId, User from,
+                               boolean isChannelMask, boolean countRepeat) {
         String text = msg.hasText() ? msg.getText() : (msg.getCaption() == null ? "" : msg.getCaption());
         List<MessageEntity> entities = msg.hasText() ? msg.getEntities() : msg.getCaptionEntities();
 
@@ -368,10 +373,7 @@ public class SuperAntiAdService {
 
         // 5. Account profile checks
         if (policy.blockProfileAds) {
-            if (isChannelMask) {
-                return new Hit("频道马甲身份发言", false);
-            }
-            if (from != null && isFirstMessageAd(groupId, from.getId(), msg)) {
+            if (!isChannelMask && from != null && isFirstMessageAd(groupId, from.getId(), msg)) {
                 return new Hit("新账号首条消息即发送链接/转发广告", false);
             }
         }
@@ -402,7 +404,7 @@ public class SuperAntiAdService {
         }
 
         // 8. Same-user repeated identical message within 90s
-        if (from != null && !text.isEmpty() && isSameUserRepeatSpam(groupId, from.getId(), text)) {
+        if (countRepeat && !isChannelMask && from != null && !text.isEmpty() && isSameUserRepeatSpam(groupId, from.getId(), text)) {
             return new Hit("短时间重复刷屏广告", false);
         }
 

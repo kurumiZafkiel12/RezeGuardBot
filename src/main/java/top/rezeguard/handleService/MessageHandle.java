@@ -41,7 +41,8 @@ public class MessageHandle {
             update.getMessage().getReplyMarkup().getKeyboard().forEach(i-> buttonBuilder.append(i.get(0).getText()).append("\n"));
         }
         String buttonText = "" + buttonBuilder;
-        Long userId = update.getMessage().getFrom().getId();
+        Long userId = message.getFrom() == null ? null : message.getFrom().getId();
+        if (userId == null || message.getSenderChat() != null) return false;
 
         // 如果消息文本为null，直接返回，不做处理
         if (!StringUtils.hasText(messageText) && !StringUtils.hasText(buttonText)) {
@@ -94,8 +95,7 @@ public class MessageHandle {
                     }
                     return true;
                 }
-            } // 可以判断后续逻辑，比如是否ban或者禁言
-            else {
+            } else if (!update.hasEditedMessage()) {
                 if (pattern.matcher(messageText).find() || (StringUtils.hasText(buttonText) && pattern.matcher(buttonText).find())) {
                     Object response = sendContent.replyToUser(update, keywordFormat, "html");
                     if (response instanceof SendMessage) {

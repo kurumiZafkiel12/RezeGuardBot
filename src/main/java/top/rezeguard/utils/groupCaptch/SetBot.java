@@ -34,7 +34,7 @@ public class SetBot {
             groupInfo.setSettingtimestamp(String.valueOf(System.currentTimeMillis()));
             if (!groupInfoService.updateSelectiveByChatId(groupInfo, chatId)) {
                 groupInfo.setGroupid(chatId);
-                groupInfoService.addGroup(groupInfo);
+                groupInfoService.addGroup(groupInfo, update.getMessage().getChat().isSuperGroupChat());
             }
             botHelper.sendAdminButton(sender, update);
             sender.execute(new DeleteMessage(chatId, update.getMessage().getMessageId()));

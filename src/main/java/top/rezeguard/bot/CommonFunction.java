@@ -64,6 +64,8 @@ public class CommonFunction {
     @Autowired private GroupGuardPolicyService groupGuardPolicyService;
     @Autowired private AdminModerationCommands adminModerationCommands;
     @Autowired private SuperAntiAdService superAntiAdService;
+    @Autowired private GroupContentModeration groupContentModeration;
+    @Autowired private QuickModerationCommands quickModerationCommands;
 
     @Autowired
     private EmojiCaptchaService emojiCaptchaService;
@@ -124,9 +126,6 @@ public class CommonFunction {
 
     @Autowired
     private AntiFloodService antiFloodService;
-
-    @Autowired
-    private SpamChannelBotService spamChannelBotService;
 
     @Autowired
     private FollowChannelVerification followChannelVerification;
@@ -282,11 +281,22 @@ public class CommonFunction {
                 if ((update.hasMessage() && (update.getMessage().getChat().isGroupChat() || update.getMessage().getChat().isSuperGroupChat()))
                         || (update.hasEditedMessage() && (update.getEditedMessage().getChat().isGroupChat() || update.getEditedMessage().getChat().isSuperGroupChat()))
                 ) {
-                    if (!update.hasMessage() && update.hasEditedMessage()) {
-                        update.setMessage(update.getEditedMessage());
+                    if (update.hasEditedMessage()) update.setMessage(update.getEditedMessage());
+                    if (ClearOtherInfo.isServiceNotice(update.getMessage())) {
+                        clearOtherInfo.clearAdviceInfo(sender, update);
+                        return;
                     }
 
                     if (moderateContactMessage(sender, update) || moderateBotMessage(sender, update)) {
+                        return;
+                    }
+
+                    if (groupContentModeration.enforceAttachments(sender, update)) return;
+                    if (update.hasEditedMessage()) {
+                        if (!groupGuardPolicyService.checkAndEnforce(sender, update)
+                                && !superAntiAdService.checkAndEnforce(sender, update)) {
+                            checkModerationRules(sender, update);
+                        }
                         return;
                     }
 
@@ -309,12 +319,8 @@ public class CommonFunction {
                             }
                         }
                     }
-                    if (spamChannelBotService.checkChannelOption(sender, update)) {
-                        if (update.getMessage().hasText()) {
-                            checkTextMessage(sender, update);
-                        }
-                        return;
-                    }
+                    if (quickModerationCommands.handle(sender, update.getMessage())
+                            || groupContentModeration.enforceSlowMode(sender, update)) return;
                     antiFloodService.checkFlood(sender, update);
                     if (update.getMessage().hasText()) {
                         String lastName = update.getMessage().getFrom().getLastName();
@@ -369,7 +375,6 @@ public class CommonFunction {
                     if (StringUtils.hasText(update.getMessage().getCaption())) {
                         checkModerationRules(sender, update);
                     }
-                    clearOtherInfo.clearAdviceInfo(sender, update);
                 }
             } catch (TelegramApiException e) {
                 throw new RuntimeException(e);
@@ -380,6 +385,10 @@ public class CommonFunction {
             ReentrantLock privateLock = privateChatLock(update);
             if (privateLock != null) privateLock.lock();
             try {
+                if (update.getMyChatMember() != null) {
+                    botFirstIntoGroup.handleMembership(sender, update.getMyChatMember());
+                    return;
+                }
                 if (update.getChatMember() != null && update.getChatMember().getChat().isSuperGroupChat()) {
                     org.telegram.telegrambots.meta.api.objects.ChatMemberUpdated memberUpdate = update.getChatMember();
                     String status = memberUpdate.getNewChatMember().getStatus();

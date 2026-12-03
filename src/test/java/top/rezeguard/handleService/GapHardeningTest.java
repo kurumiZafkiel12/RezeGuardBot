@@ -239,7 +239,7 @@ class GapHardeningTest {
         bot.sendGroupStart(sender, update, null);
 
         ArgumentCaptor<GroupInfoWithBLOBs> created = ArgumentCaptor.forClass(GroupInfoWithBLOBs.class);
-        verify(groups).addGroup(created.capture());
+        verify(groups).addGroup(created.capture(), eq(true));
         assertEquals("-1009", created.getValue().getGroupid());
         assertEquals("9", created.getValue().getOwnerandanonymousadmins());
         verify(timerDelete).sendTimedMessage(eq(sender), any(), eq(60));

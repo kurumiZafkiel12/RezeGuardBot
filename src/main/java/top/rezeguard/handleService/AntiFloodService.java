@@ -7,6 +7,7 @@ import org.springframework.util.StringUtils;
 import org.telegram.telegrambots.meta.api.methods.ParseMode;
 import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
 import org.telegram.telegrambots.meta.api.methods.updatingmessages.DeleteMessage;
+import org.telegram.telegrambots.meta.api.objects.Message;
 import org.telegram.telegrambots.meta.api.objects.Update;
 import org.telegram.telegrambots.meta.bots.AbsSender;
 import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
@@ -27,6 +28,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * 反刷屏:滑窗检测 + 阶梯处罚:
@@ -39,8 +41,10 @@ public class AntiFloodService {
 
     private static final long MUTE_SECONDS_LEVEL_2 = 600L;
     private static final long MUTE_SECONDS_LEVEL_3 = 3600L;
+    private static final long WINDOW_IDLE_NANOS = Duration.ofMinutes(1).toNanos();
 
     private final ConcurrentHashMap<String, FloodWindow> userGroupMessages = new ConcurrentHashMap<>();
+    private final AtomicLong nextPrune = new AtomicLong(System.nanoTime() + WINDOW_IDLE_NANOS);
 
     @Autowired
     private GroupInfoService groupInfoService;
@@ -71,30 +75,41 @@ public class AntiFloodService {
     private static class FloodWindow {
         final boolean simulating;
         final List<MessageInfo> messages = new ArrayList<>();
+        volatile long lastSeen;
 
         FloodWindow(boolean simulating) {
             this.simulating = simulating;
         }
     }
 
-    public static class MessageInfo {
-        public final int messageId;
-        public final Instant timestamp;
+    private static class MessageInfo {
+        final int messageId;
+        final Instant timestamp;
+        final String countKey;
 
-        public MessageInfo(int messageId, Instant timestamp) {
+        MessageInfo(int messageId, Instant timestamp, String album) {
             this.messageId = messageId;
             this.timestamp = timestamp;
+            this.countKey = album == null ? "message:" + messageId : "album:" + album;
         }
     }
 
     public void checkFlood(AbsSender sender, Update update) throws TelegramApiException {
-        String groupId = update.getMessage().getChatId().toString();
-        Long userId = update.getMessage().getFrom().getId();
-        String firstName = update.getMessage().getFrom().getFirstName();
-        Integer messageId = update.getMessage().getMessageId();
+        Message message = update.getMessage();
+        if (update.hasEditedMessage() || message == null || message.getFrom() == null || message.getSenderChat() != null
+                || Boolean.TRUE.equals(message.getFrom().getIsBot()) || message.getMessageId() == null
+                || message.getLeftChatMember() != null || message.getPinnedMessage() != null
+                || (message.getNewChatMembers() != null && !message.getNewChatMembers().isEmpty())) return;
+        String groupId = message.getChatId().toString();
+        Long userId = message.getFrom().getId();
+        String firstName = message.getFrom().getFirstName();
+        Integer messageId = message.getMessageId();
+        boolean supergroup = message.getChat().isSuperGroupChat();
         Instant messageTimestamp = Instant.ofEpochMilli(System.currentTimeMillis());
         GroupInfoWithBLOBs groupInfoWithBLOBs = groupInfoService.selAllByGroupId(groupId);
-        if (!checkUser.isGroupAdmin(sender,update) && (guardPolicy == null || !guardPolicy.isTrusted(groupId, userId)) && groupInfoWithBLOBs!=null && "open".equals(groupInfoWithBLOBs.getAntifloodflag()) && StringUtils.hasText(groupInfoWithBLOBs.getAntifloodsetting())){
+        if (groupInfoWithBLOBs != null && "open".equals(groupInfoWithBLOBs.getAntifloodflag())
+                && StringUtils.hasText(groupInfoWithBLOBs.getAntifloodsetting()) && !checkUser.isGroupAdmin(sender, update)
+                && (guardPolicy == null || !guardPolicy.isTrusted(groupId, userId))) {
             String setting = groupInfoWithBLOBs.getAntifloodsetting();
             if (!AntiFlood.validSetting(setting)) {
                 log.warn("Invalid anti-flood setting for groupId={}, skipping flood check", groupId);
@@ -106,14 +121,16 @@ public class AntiFloodService {
             boolean simulating = dryRun != null && dryRun.enabled(groupId);
             String key = groupId + "_" + userId;
             List<MessageInfo> snapshot = new ArrayList<>();
+            long activity = System.nanoTime();
+            pruneIdleWindows(activity);
             userGroupMessages.compute(key, (k, window) -> {
                 if (window == null || window.simulating != simulating) window = new FloodWindow(simulating);
+                window.lastSeen = System.nanoTime();
                 List<MessageInfo> messages = window.messages;
-                messages.add(new MessageInfo(messageId, messageTimestamp));
-                // 保留最近x秒内的消息
                 messages.removeIf(info -> Duration.between(info.timestamp, messageTimestamp).getSeconds() > floodSecond);
-                // 检查消息数量是否超过x条
-                if (messages.size() > floodInfoCount) {
+                if (messages.stream().anyMatch(info -> info.messageId == messageId)) return window;
+                messages.add(new MessageInfo(messageId, messageTimestamp, message.getMediaGroupId()));
+                if (messages.stream().map(info -> info.countKey).distinct().count() > floodInfoCount) {
                     snapshot.addAll(messages);
                     messages.clear();  // 清空消息列表，避免连续触发
                 }
@@ -121,28 +138,52 @@ public class AntiFloodService {
             });
             if (!snapshot.isEmpty()) {
                 if (simulating || (dryRun != null && dryRun.enabled(groupId))) {
-                    BotRecord record = botRecordService.selBotRecordByGidAndUid(groupId, userId.toString());
-                    int next = nextFloodCount(record);
-                    String action = "删除 " + snapshot.size() + " 条消息，" + punishmentLabel(next);
-                    dryRun.record(groupId, userId, messageId, "防刷屏 · 按当前正式累计，第 " + next + " 次触发", action);
+                    String action = "删除 " + snapshot.size() + " 条消息";
+                    String rule = "防刷屏";
+                    if (supergroup) {
+                        BotRecord record = botRecordService.selBotRecordByGidAndUid(groupId, userId.toString());
+                        int next = nextFloodCount(record);
+                        rule += " · 按当前正式累计，第 " + next + " 次触发";
+                        action += "，" + punishmentLabel(next);
+                    }
+                    dryRun.record(groupId, userId, messageId, rule, action);
                     return;
                 }
-                punishFlood(sender, groupId, userId, firstName, floodSecond, floodInfoCount, snapshot);
+                punishFlood(sender, groupId, userId, firstName, floodSecond, floodInfoCount, snapshot, supergroup);
             }
         }
+    }
+
+    private void pruneIdleWindows(long now) {
+        long scheduled = nextPrune.get();
+        if (now - scheduled < 0 || !nextPrune.compareAndSet(scheduled, now + WINDOW_IDLE_NANOS)) return;
+        userGroupMessages.forEach((key, window) -> {
+            if (now - window.lastSeen >= WINDOW_IDLE_NANOS) {
+                userGroupMessages.computeIfPresent(key,
+                        (ignored, current) -> now - current.lastSeen >= WINDOW_IDLE_NANOS ? null : current);
+            }
+        });
     }
 
     /**
      * 删除窗口内全部消息并按阶梯执行处罚。
      */
     private void punishFlood(AbsSender sender, String groupId, Long userId, String firstName,
-                             int floodSecond, int floodInfoCount, List<MessageInfo> messages) throws TelegramApiException {
+                             int floodSecond, int floodInfoCount, List<MessageInfo> messages, boolean supergroup) throws TelegramApiException {
+        int deleted = 0;
         for (MessageInfo info : messages) {
             try {
-                sender.execute(new DeleteMessage(groupId, info.messageId));
+                if (Boolean.TRUE.equals(sender.execute(new DeleteMessage(groupId, info.messageId)))) deleted++;
             } catch (TelegramApiException e) {
                 log.debug("删除刷屏消息失败: groupId={}, messageId={}", groupId, info.messageId);
             }
+        }
+
+        if (deleted == 0) return;
+        if (!supergroup) {
+            auditLogService.record(groupId, userId.toString(), "FLOOD_PUNISH",
+                    "普通群防刷屏删除 " + deleted + " 条消息", null, messages.get(messages.size() - 1).messageId);
+            return;
         }
 
         BotRecord record = botRecordService.selBotRecordByGidAndUid(groupId, userId.toString());

@@ -26,11 +26,19 @@ public class GroupCommands {
                 new BotCommand("trustlist", "查看本群信任白名单（管理员）"),
                 new BotCommand("testverify", "在私聊预览验证方式"),
                 new BotCommand("warnretry", "重试已达门槛的警告处罚（管理员）"),
-                new BotCommand("ban", "!或/ban user 时间(可选) 原因(可选)"),
-                new BotCommand("dban","可Ban掉用户的同时，删除他的发言，格式参考Ban"),
-                new BotCommand("unban", "解封用户，!或/unban user"),
-                new BotCommand("mute", "禁言用户，格式参考Ban"),
-                new BotCommand("unmute","解除用户发言限制，!或/unmute user")
+                new BotCommand("ban", "封禁成员，支持 10m、2h、1d"),
+                new BotCommand("dban", "删除原消息并封禁"),
+                new BotCommand("unban", "解除封禁"),
+                new BotCommand("mute", "禁言成员，支持 10m、2h、1d"),
+                new BotCommand("dmute", "删除原消息并禁言"),
+                new BotCommand("unmute", "解除成员发言限制"),
+                new BotCommand("kick", "移出成员并允许重新加入"),
+                new BotCommand("lockall", "锁定全群默认发言权限"),
+                new BotCommand("unlockall", "恢复 Reze 锁群前的权限"),
+                new BotCommand("slowmode", "设置 Reze 发言间隔，0 为关闭"),
+                new BotCommand("info", "在私聊查看成员违规画像"),
+                new BotCommand("bansticker", "回复贴纸拦截整套贴纸包"),
+                new BotCommand("unbansticker", "回复贴纸放行整套贴纸包")
         );
 
         sender.execute(SetMyCommands.builder().scope(new BotCommandScopeAllChatAdministrators())

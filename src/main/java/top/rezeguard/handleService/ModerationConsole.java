@@ -35,6 +35,8 @@ public class ModerationConsole {
     private JoinRequestMenu joinRequestMenu;
     @Autowired private ModerationDryRun dryRun;
     @Autowired private PunishmentReviewMenu punishmentReviewMenu;
+    @Autowired private GroupControlStore groupControls;
+    @Autowired private top.rezeguard.sqlService.AuditLogService auditLogs;
     private final SendContent content;
 
     public ModerationConsole(AntiRaidService raid, ReportInbox reports, ModerationRules rules, SendContent content) {
@@ -67,8 +69,23 @@ public class ModerationConsole {
                         "📝 文字规则与观察##mod:rules%%🔒 内容锁与新人保护##mod:locks",
                         "🛡️ 超强去广告##mod:antiad%%⚠️ 警告规则设置##mod:warns",
                         "🚪 入群审批##mod:joinQueue%%🧪 群管试运行##mod:dryRun",
-                        "⚖️ 处罚复核##mod:review",
+                        "⚖️ 处罚复核##mod:review%%📎 附件防护##mod:files",
                         "◀️ 返回防护概览##protectionOverview"));
+                return null;
+            case "filesDelete":
+            case "filesBan":
+            case "filesOff":
+                String fileMode = "filesDelete".equals(action) ? "delete" : "filesBan".equals(action) ? "ban" : "off";
+                groupControls.setFiles(group, fileMode);
+                auditLogs.record(group, Long.toString(actor), "UNSAFE_FILE_SETTINGS", "高危附件策略 " + fileMode, null, null);
+                // Show the saved policy with the same controls.
+            case "files":
+                String mode = groupControls.get(group).fileMode;
+                render(sender, update, "高危附件防护\n当前策略：" + ("delete".equals(mode) ? "仅删除"
+                        : "ban".equals(mode) ? "删除并封禁" : "已关闭")
+                        + "\n检测文件名中的可执行后缀，例如 .apk、.exe、.bat 和 .scr。管理员和信任名单成员豁免。",
+                        List.of("🗑️ 仅删除##mod:filesDelete%%🚫 删除并封禁##mod:filesBan",
+                                "🔴 关闭##mod:filesOff%%◀️ 返回工作台##mod:desk"));
                 return null;
             case "review":
                 punishmentReviewMenu.open(sender, actor, group);
@@ -333,7 +350,7 @@ public class ModerationConsole {
                 + "\n密集自定义表情拼字：" + (p.blockCustomEmoji ? "开启" : "关闭")
                 + "\n内联 Bot / URL 按钮广告：" + (p.blockInlineBotAds ? "开启" : "关闭")
                 + "\n外部引用 / Story 转发：" + (p.blockExternalAndStory ? "开启" : "关闭")
-                + "\n账号画像（频道马甲/新号首条广告/违规昵称）：" + (p.blockProfileAds ? "开启" : "关闭")
+                + "\n账号画像（新号首条广告/违规昵称）：" + (p.blockProfileAds ? "开启" : "关闭")
                 + "\n多群共享广告特征库：" + (p.useSharedBlacklist ? "开启" : "关闭")
                 + "\n命中处置：" + SuperAntiAdService.punishActionLabel(p.punishAction)
                 + "\n\n管理员与 /trust 信任白名单不受影响。私聊可用 /adadd 类型 内容 [1|2]、/addel 编号、/adlist 维护共享库。",

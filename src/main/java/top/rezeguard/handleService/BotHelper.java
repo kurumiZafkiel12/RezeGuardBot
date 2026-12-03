@@ -6,6 +6,7 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.util.HtmlUtils;
 import org.telegram.telegrambots.meta.api.methods.AnswerCallbackQuery;
 import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
+import org.telegram.telegrambots.meta.api.methods.groupadministration.GetChat;
 import org.telegram.telegrambots.meta.api.methods.groupadministration.GetChatMember;
 import org.telegram.telegrambots.meta.api.methods.updatingmessages.EditMessageText;
 import org.telegram.telegrambots.meta.api.methods.updatingmessages.EditMessageReplyMarkup;
@@ -243,7 +244,7 @@ public class BotHelper {
             binding.setSettingtimestamp(String.valueOf(System.currentTimeMillis()));
             if (!groupInfoService.updateSelectiveByChatId(binding, groupId)) {
                 binding.setGroupid(groupId);
-                groupInfoService.addGroup(binding);
+                groupInfoService.addGroup(binding, update.getMessage().getChat().isSuperGroupChat());
             }
             sendAdminButton(sender, update);
         }
@@ -416,6 +417,49 @@ public class BotHelper {
         sender.execute(sendContent.editResponseMessage(update, view, "def"));
     }
 
+    private static final String ENABLE_STARTER_PROTECTION = "enableStarterProtection";
+
+    private String enableStarterProtection(AbsSender sender, Update update, long userId) throws TelegramApiException {
+        String groupId = addRuleCacheMap.getGroupIdForUser(Long.toString(userId));
+        GroupInfo group = groupInfoService.selAllByGroupId(groupId);
+        if (group == null) return "群设置已失效。";
+        boolean supergroup;
+        try {
+            supergroup = sender.execute(GetChat.builder().chatId(groupId).build()).isSuperGroupChat();
+        } catch (TelegramApiException e) {
+            return "暂时无法核验群组，请重试。";
+        }
+        Long botId = BaseInfo.getBotId();
+        if (botId == null || !checkUser.hasLivePermission(sender, groupId, botId,
+                CheckUser.Permission.DELETE_MESSAGES)) {
+            return "请先给 Reze 删除消息权限。";
+        }
+        if (supergroup && !checkUser.hasLivePermission(sender, groupId, botId,
+                CheckUser.Permission.RESTRICT_MEMBERS)) {
+            return "请先给 Reze 限制成员权限。";
+        }
+        GroupInfoWithBLOBs patch = new GroupInfoWithBLOBs();
+        if (!"open".equals(group.getAntifloodflag())) patch.setAntifloodflag("open");
+        if (!AntiFlood.validSetting(group.getAntifloodsetting())) {
+            patch.setAntifloodsetting(GroupInfoService.DEFAULT_FLOOD_SETTING);
+        }
+        if (supergroup && !"open".equals(group.getIntogroupcheckflag())) {
+            patch.setCaptchamode(HighDefenseVerification.MODE);
+            patch.setIntogroupcheckflag("open");
+        }
+        if (patch.getAntifloodflag() == null && patch.getAntifloodsetting() == null
+                && patch.getIntogroupcheckflag() == null) {
+            return supergroup ? "基础防护已开启。" : "防刷屏已开启。高防验证需要超级群组。";
+        }
+        if (!groupInfoService.updateSelectiveByChatId(patch, groupId)) return "保存失败，请重试。";
+        if (auditLogs != null) {
+            auditLogs.record(groupId, Long.toString(userId), "STARTER_PROTECTION_SETTINGS",
+                    supergroup ? "开启基础防护" : "开启防刷屏", null, null);
+        }
+        showProtectionOverview(sender, update, userId);
+        return supergroup ? "基础防护已开启。" : "防刷屏已开启。高防验证需要超级群组。";
+    }
+
     private void showProtectionOverview(AbsSender sender, Update update, long userId) throws TelegramApiException {
         String groupId = addRuleCacheMap.getGroupIdForUser(Long.toString(userId));
         GroupInfo group = groupInfoService.selAllByGroupId(groupId);
@@ -434,7 +478,14 @@ public class BotHelper {
                 + "\n\n入群验证：" + flag(group.getIntogroupcheckflag()) + " · 防刷屏：" + flag(group.getAntifloodflag())
                 + "\nAnti-Raid：" + flag(group.getAntiraidflag()) + " · CAS 公库：" + flag(group.getCascheckflag())
                 + "\n跨群封禁：" + flag(group.getGlobalbanflag()));
-        view.setKeywordsButtons(List.of("📊 审核状态##auditStatus%%📜 近期处置##auditHistory", "🧰 群管工作台##mod:desk%%◀️ 返回群设置##backMainMenu"));
+        List<String> buttons = new ArrayList<>();
+        if (!"open".equals(group.getAntifloodflag()) || !AntiFlood.validSetting(group.getAntifloodsetting())
+                || !"open".equals(group.getIntogroupcheckflag())) {
+            buttons.add("一键开启基础防护##" + ENABLE_STARTER_PROTECTION);
+        }
+        buttons.add("📊 审核状态##auditStatus%%📜 近期处置##auditHistory");
+        buttons.add("🧰 群管工作台##mod:desk%%◀️ 返回群设置##backMainMenu");
+        view.setKeywordsButtons(buttons);
         sender.execute(sendContent.editResponseMessage(update, view, "def"));
     }
 
@@ -691,7 +742,8 @@ public class BotHelper {
             return;
         }
 
-        if (("protectionOverview".equals(callbackData) || "auditStatus".equals(callbackData)
+        if (("protectionOverview".equals(callbackData) || ENABLE_STARTER_PROTECTION.equals(callbackData)
+                || "auditStatus".equals(callbackData)
                 || callbackData.startsWith("auditHistory") || callbackData.startsWith("mod:")) && (!privateChat || activeMessage == null)) {
             answer.setText("请从私聊的群设置打开此页。");
             sender.execute(answer);
@@ -748,8 +800,9 @@ public class BotHelper {
                 nightSetting.hadleCallBack(sender, update);
                 break;
             case "spamChannelBot":
-                nightModeAndReport.spamChannelBot(sender, update);
-                break;
+                answer.setText("频道身份封禁入口已停用。");
+                sender.execute(answer);
+                return;
             case "setFloodTime":
                 setFloodTime.haddle(sender, update, false);
                 break;
@@ -809,6 +862,10 @@ public class BotHelper {
             case "deleteBackToAutoReply":
                 setDeleteView.deleteBackToAutoReply(sender, update);
                 break;
+            case ENABLE_STARTER_PROTECTION:
+                answer.setText(enableStarterProtection(sender, update, userId));
+                sender.execute(answer);
+                return;
             case "protectionOverview":
                 showProtectionOverview(sender, update, userId);
                 break;

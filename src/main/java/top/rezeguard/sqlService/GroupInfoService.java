@@ -10,6 +10,7 @@ import top.rezeguard.entity.GroupInfo;
 import top.rezeguard.entity.GroupInfoExample;
 import top.rezeguard.entity.GroupInfoWithBLOBs;
 import top.rezeguard.mapper.GroupInfoMapper;
+import top.rezeguard.handleService.HighDefenseVerification;
 
 import java.util.List;
 
@@ -17,11 +18,19 @@ import java.util.List;
 @Transactional
 public class GroupInfoService {
 
+    public static final String DEFAULT_FLOOD_SETTING = "3,5";
+
     @Autowired
     private GroupInfoMapper groupInfoMapper;
 
     @CacheEvict(value = "groupinfo", key = "#record.groupid")
-    public boolean addGroup(GroupInfoWithBLOBs record) {
+    public boolean addGroup(GroupInfoWithBLOBs record, boolean supergroup) {
+        if (record.getAntifloodflag() == null) record.setAntifloodflag("open");
+        if (record.getAntifloodsetting() == null) record.setAntifloodsetting(DEFAULT_FLOOD_SETTING);
+        if (supergroup && record.getIntogroupcheckflag() == null) {
+            record.setIntogroupcheckflag("open");
+            if (record.getCaptchamode() == null) record.setCaptchamode(HighDefenseVerification.MODE);
+        }
         return groupInfoMapper.insertSelective(record) > 0;
     }
 

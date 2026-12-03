@@ -22,6 +22,8 @@ import top.rezeguard.handleService.HighDefenseVerification;
 import top.rezeguard.handleService.AdminModerationCommands;
 import top.rezeguard.handleService.AntiRaidService;
 import top.rezeguard.handleService.GroupGuardPolicyService;
+import top.rezeguard.handleService.GroupControlStore;
+import top.rezeguard.handleService.GroupChatLock;
 import top.rezeguard.handleService.SuperAntiAdService;
 import top.rezeguard.handleService.ModerationRules;
 import top.rezeguard.handleService.ModerationDryRun;
@@ -61,6 +63,8 @@ public class TgBotApplication implements CommandLineRunner {
     @Autowired private ModerationRules moderationRules;
     @Autowired private ModerationDryRun moderationDryRun;
     @Autowired private GroupGuardPolicyService groupGuardPolicyService;
+    @Autowired private GroupControlStore groupControlStore;
+    @Autowired private GroupChatLock groupChatLock;
     @Autowired private AdminModerationCommands adminModerationCommands;
     @Autowired private SuperAntiAdService superAntiAdService;
 
@@ -91,6 +95,8 @@ public class TgBotApplication implements CommandLineRunner {
         moderationDryRun.initialize();
         moderationRules.initialize();
         groupGuardPolicyService.initialize();
+        groupControlStore.initialize();
+        groupChatLock.initialize();
         adminModerationCommands.initialize();
         superAntiAdService.initialize();
         if ("longPolling".equals(BaseInfo.getBotMode())) {

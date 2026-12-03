@@ -4,6 +4,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.telegram.telegrambots.meta.api.methods.updatingmessages.DeleteMessage;
 import org.telegram.telegrambots.meta.api.objects.Update;
+import org.telegram.telegrambots.meta.api.objects.Message;
 import org.telegram.telegrambots.meta.bots.AbsSender;
 import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
 import top.rezeguard.entity.GroupInfoWithBLOBs;
@@ -23,9 +24,17 @@ public class ClearOtherInfo {
         String chatId = update.getMessage().getChatId().toString();
         Integer messageId = update.getMessage().getMessageId();
         GroupInfoWithBLOBs groupInfoWithBLOBs = groupInfoService.selAllByGroupId(chatId);
-        if (groupInfoWithBLOBs != null && "open".equals(groupInfoWithBLOBs.getClearinfoflag()) && (update.getMessage().getLeftChatMember() != null || !update.getMessage().getNewChatMembers().isEmpty() || update.getMessage().getPinnedMessage() != null)) {
+        if (groupInfoWithBLOBs != null && "open".equals(groupInfoWithBLOBs.getClearinfoflag()) && isServiceNotice(update.getMessage())) {
             sender.execute(new DeleteMessage(chatId, messageId));
         }
+    }
+
+    public static boolean isServiceNotice(Message message) {
+        return message.getLeftChatMember() != null
+                || (message.getNewChatMembers() != null && !message.getNewChatMembers().isEmpty())
+                || message.getPinnedMessage() != null || message.getNewChatTitle() != null
+                || (message.getNewChatPhoto() != null && !message.getNewChatPhoto().isEmpty())
+                || Boolean.TRUE.equals(message.getDeleteChatPhoto());
     }
 
     public void clearBotCommand(AbsSender sender, Update update) {

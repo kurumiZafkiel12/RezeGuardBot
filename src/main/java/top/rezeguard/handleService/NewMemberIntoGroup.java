@@ -21,6 +21,7 @@ import top.rezeguard.sqlService.AuditLogService;
 import top.rezeguard.sqlService.BotRecordService;
 import top.rezeguard.sqlService.GlobalBanService;
 import top.rezeguard.sqlService.GroupInfoService;
+import top.rezeguard.utils.CheckUser;
 import top.rezeguard.utils.AdminList;
 import top.rezeguard.utils.SendContent;
 import top.rezeguard.utils.TimerDelete;
@@ -75,6 +76,7 @@ public class NewMemberIntoGroup {
 
     @Autowired private AntiRaidService antiRaidService;
     @Autowired private ModerationDryRun dryRun;
+    @Autowired private CheckUser checkUser;
 
     public void handleMessage(AbsSender sender, Update update, User outUser) throws TelegramApiException {
 
@@ -160,11 +162,16 @@ public class NewMemberIntoGroup {
                     || antiRaidService.handleJoinDuringRaid(sender, chatId, member, Long.parseLong(joinedTime))) return;
         }
 
-        if (HighDefenseVerification.enabled(groupInfoWithBLOBs) && (outUser == null
-                ? update.getChatMember().getChat().isSuperGroupChat() : update.getMessage().getChat().isSuperGroupChat())) {
+        if (supergroup && HighDefenseVerification.enabled(groupInfoWithBLOBs)) {
             if (!joinerIsBot && !isAdminJoin && !intoGroupNameCheck(
                     sender, userId, chatId, groupInfoWithBLOBs, firstName, lastName)) {
-                highDefenseVerification.joined(sender, chatId, userId, Long.parseLong(joinedTime));
+                Long bot = BaseInfo.getBotId();
+                if (bot != null && checkUser.hasLivePermission(sender, chatId.toString(), bot,
+                        CheckUser.Permission.RESTRICT_MEMBERS, CheckUser.Permission.DELETE_MESSAGES)) {
+                    highDefenseVerification.joined(sender, chatId, userId, Long.parseLong(joinedTime));
+                } else {
+                    botRecordService.addUserRecord(chatId.toString(), userId.toString(), joinedTime);
+                }
             } else if (joinerIsBot || isAdminJoin) {
                 botRecordService.addUserRecord(chatId.toString(), userId.toString(), joinedTime);
             }
