@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.2
+
+- 恢复适配 Go 版的 VPS 安全升级脚本 `scripts/upgrade.sh`（支持 `main` 或精确 SHA、自动备份配置/MySQL/Redis、自动从运行中 MySQL 容器同步 `MYSQL_ROOT_PASSWORD` 到 `600` 权限 `.env`、升级前执行 `-check` 预检），并补充 `.env.example` 与 `/.env` 忽略规则。
+- 修复 `confirmTimeoutUpdate` 漏判 `emoji` / `joinChannel` 普通 90 秒验证模式的延迟回补问题。
+- 补齐私聊 `/start` 交互按钮（一键拉群直授管理员、验证预览入口）与群管命令 `/trust`、`/untrust`、`/dryrun`。
+- 管理员裁决申诉后，联动清空该案在所有管理员私聊与日志频道已投递申诉卡片的按钮。
+
 ## 0.0.1
 
 - 首个 Go 版本，支持 Long Polling、Webhook 和 Docker 单进程镜像。

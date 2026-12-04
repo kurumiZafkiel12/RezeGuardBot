@@ -21,5 +21,5 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - run: docker build --tag rezeguardbot:verify .
-      - run: test "$(docker run --rm rezeguardbot:verify -version)" = 0.0.1
+      - run: test "$(docker run --rm rezeguardbot:verify -version)" = 0.0.2
       - run: MYSQL_ROOT_PASSWORD="$(openssl rand -hex 16)" docker compose config --quiet
