@@ -29,6 +29,7 @@ import java.util.List;
 @Component
 @Slf4j
 public class BanOrUnBan {
+    @Autowired private top.rezeguard.handleService.AdminActionAlerts adminAlerts;
 
     @Autowired private AuditLogService audit;
 
@@ -82,6 +83,7 @@ public class BanOrUnBan {
             secondsToAdd = 0L;
         }
         if (banUserById(sender, userId, chatId, secondsToAdd)) {
+            if (adminAlerts != null) adminAlerts.confirmed(Long.parseLong(chatId), update.getMessage().getFrom().getId(), userId);
             if (audit != null) {
                 org.telegram.telegrambots.meta.api.objects.Message original = update.getMessage().getReplyToMessage();
                 audit.record(chatId, userId.toString(), "ADMIN_BAN", "操作者 " + update.getMessage().getFrom().getId()

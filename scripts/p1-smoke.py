@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from itertools import count
 from pathlib import Path
@@ -50,6 +51,11 @@ class Telegram:
         self.polling = {}
         self.calls = []
         self.sanctions = {}
+        self.member_status = {}
+        self.profiles = {}
+        self.bios = {}
+        self.rate_limit_once = set()
+        self.cas = {}
         self.blocked_fragment = None
         self.lock = threading.Lock()
         self.ids = count(5000)
@@ -65,20 +71,29 @@ class Telegram:
             if method == "getchatadministrators":
                 return [self.member(int(body["chat_id"]), OWNER)]
             if method == "getchatmember":
-                return self.member(int(body["chat_id"]), int(body["user_id"]))
+                location = int(body["chat_id"]), int(body["user_id"])
+                body["_time"] = time.monotonic()
+                if location in self.rate_limit_once:
+                    self.rate_limit_once.remove(location)
+                    return ApiError(429, "Too Many Requests", {"retry_after": 1})
+                return self.member(*location)
             if method == "getchat":
-                return chat(int(body["chat_id"]))
+                identifier = int(body["chat_id"])
+                return {**chat(identifier), **({"bio": self.bios[identifier]} if identifier in self.bios else {})}
             if method == "createchatinvitelink":
                 return {"invite_link": "https://t.me/+raidSmoke", "creator": user(BOT), "creates_join_request": True,
                         "is_primary": False, "is_revoked": False}
             if method == "sendmessage":
-                return message(next(self.ids), int(body["chat_id"]), BOT, text=body["text"])
+                body["_mock_message_id"] = next(self.ids)
+                return message(body["_mock_message_id"], int(body["chat_id"]), BOT, text=body["text"])
             if method in ("banchatmember", "restrictchatmember", "unbanchatmember"):
                 key = int(body["chat_id"]), int(body["user_id"])
                 released = method == "unbanchatmember" or (
                     method == "restrictchatmember" and body["permissions"].get("can_send_messages"))
                 if released:
                     self.sanctions.pop(key, None)
+                    if method == "unbanchatmember" and body.get("only_if_banned") is False:
+                        self.member_status[key] = "left"
                 else:
                     self.sanctions[key] = ("kicked" if method == "banchatmember" else "restricted",
                                            int(body.get("until_date") or 0))
@@ -93,7 +108,8 @@ class Telegram:
             return True
 
     def member(self, group, identifier):
-        result = {"user": user(identifier), "status": "member"}
+        result = {"user": user(identifier) | self.profiles.get(identifier, {}),
+                  "status": self.member_status.get((group, identifier), "member")}
         if identifier == OWNER:
             result.update(status="creator", is_anonymous=False)
         elif identifier == BOT:
@@ -101,6 +117,8 @@ class Telegram:
                           can_restrict_members=True, is_anonymous=False)
         elif (group, identifier) in self.sanctions:
             result["status"], result["until_date"] = self.sanctions[group, identifier]
+        elif result["status"] == "administrator":
+            result.update(can_restrict_members=True, can_delete_messages=True, can_invite_users=True, is_anonymous=False)
         return result
 
     def matches(self, method, after=0, **fields):
@@ -134,13 +152,26 @@ class Telegram:
                     key: values[-1] for key, values in parse_qs(raw or uri.query).items()}
                 if method == "getupdates":
                     time.sleep(0.1)
+                if uri.path == "/cas/check":
+                    with telegram.lock:
+                        telegram.calls.append(("cas", body))
+                        status = telegram.cas.get(int(body["user_id"]), 404)
+                    payload = {"ok": True, "result": {"offenses": 1}} if status == 200 else {
+                        "ok": False, "error_code": status, "description": "Mock CAS reply"}
+                    self.send_json(status, payload)
+                    return
                 result = telegram.result(method, body)
-                if result is None:
-                    response = json.dumps({"ok": False, "error_code": 400, "description": "Mock send unavailable"}).encode()
-                    self.send_response(400)
+                if isinstance(result, ApiError):
+                    self.send_json(result.code, {"ok": False, "error_code": result.code, "description": result.description,
+                                                 "parameters": result.parameters})
+                elif result is None:
+                    self.send_json(400, {"ok": False, "error_code": 400, "description": "Mock send unavailable"})
                 else:
-                    response = json.dumps({"ok": True, "result": result}).encode()
-                    self.send_response(200)
+                    self.send_json(200, {"ok": True, "result": result})
+
+            def send_json(self, status, payload):
+                response = json.dumps(payload).encode()
+                self.send_response(status)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(response)))
                 self.end_headers()
@@ -152,11 +183,21 @@ class Telegram:
         return Handler
 
 
+class ApiError:
+    def __init__(self, code, description, parameters):
+        self.code = code
+        self.description = description
+        self.parameters = parameters
+
+
 class Acceptance:
     def __init__(self, args, mode):
         self.args, self.mode = args, mode
-        self.group = -1008800123001 if mode == "webhook" else -1008800123003
+        nonce = time.time_ns() // 1000 % 80_000_000
+        self.group = -(1_000_000_000_000 + nonce * 100 + (1 if mode == "webhook" else 3))
         self.decoy = self.group - 20
+        self.gate_group = self.group - 10
+        self.zombie_group = self.group - 30
         self.schema = f"reze_smoke_{mode.lower()}_{time.time_ns()}"
         self.telegram = Telegram()
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), self.telegram.handler())
@@ -168,7 +209,10 @@ class Acceptance:
                    "-u", "root", "--default-character-set=utf8mb4", "-BN"]
         if database:
             command.append(self.schema)
-        return subprocess.run(command, input=query, encoding="utf-8", capture_output=True, check=check)
+        result = subprocess.run(command, input=query, encoding="utf-8", capture_output=True)
+        if check and result.returncode:
+            raise RuntimeError(result.stderr.strip())
+        return result
 
     def sql(self, query, database=True):
         return self.mysql(query, database).stdout.strip()
@@ -188,21 +232,23 @@ class Acceptance:
         with urlopen(request, timeout=5) as result:
             assert result.status == 200
 
-    def say(self, identifier, author, text, target=None, edited=False):
+    def say(self, identifier, author, text, target=None, edited=False, where=None):
+        where = self.group if where is None else where
         fields = {"text": text}
         if target is not None:
-            fields["reply_to_message"] = message(9000 + identifier, self.group, target, text="reported message")
-        self.update("edited_message" if edited else "message", message(identifier, self.group, author, **fields))
+            fields["reply_to_message"] = message(9000 + identifier, where, target, text="reported message")
+        self.update("edited_message" if edited else "message", message(identifier, where, author, **fields))
 
-    def command(self, identifier, text, target=None):
+    def command(self, identifier, text, target=None, where=None):
+        where = self.group if where is None else where
         start = len(self.telegram.calls)
-        self.say(identifier, OWNER, text, target)
-        return wait_for(lambda: next((body for body in self.telegram.matches("sendmessage", start, chat_id=self.group)
+        self.say(identifier, OWNER, text, target, where=where)
+        return wait_for(lambda: next((body for body in self.telegram.matches("sendmessage", start, chat_id=where)
                                       if body.get("reply_to_message_id") == identifier), None), text)
 
-    def click(self, name, data, actor=OWNER):
+    def click(self, name, data, actor=OWNER, where=CHANNEL, message_id=5001):
         self.update("callback_query", {"id": name, "from": user(actor), "data": data,
-                                       "chat_instance": "local", "message": message(5001, CHANNEL, BOT, text="button")})
+                                       "chat_instance": "local", "message": message(message_id, where, BOT, text="button")})
         return wait_for(lambda: self.telegram.matches("answercallbackquery", callback_query_id=name), name)[0]["text"]
 
     @staticmethod
@@ -216,6 +262,11 @@ class Acceptance:
         self.sql(f"INSERT INTO groupinfo(groupId,groupName,reportFlag,clearInfoFlag,antiRaidFlag) VALUES"
                  f"('{self.group}','Acceptance','open','open','open'),('{self.decoy}','Decoy','open','close','close');"
                  f"INSERT INTO auditlog(groupId,action) VALUES('{self.group}','BEFORE_BINDING')")
+        if self.args.p2:
+            self.sql("INSERT INTO groupinfo(groupId,groupName,intoGroupUserNameCheckFlag,keyWords) VALUES"
+                     f"('{self.gate_group}','Entry','open','p2 | ^BannedNick$===Name rejected&&intoGroupBan=20'),"
+                     f"('{self.zombie_group}','Known members','close',NULL);"
+                     "INSERT INTO globalban(userId, reason) VALUES('402','fixture')")
         assert self.sql("SELECT @@collation_connection") == "utf8mb4_0900_ai_ci"
         assert self.sql("SELECT collation_name FROM information_schema.columns WHERE table_schema=DATABASE()"
                         " AND table_name='auditlog' AND column_name='groupId'") == "utf8mb4_general_ci"
@@ -229,7 +280,7 @@ class Acceptance:
         self.prepare()
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.args.logs.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="rezeguard-p1-", dir=self.args.logs) as temp:
+        with tempfile.TemporaryDirectory(prefix="rezeguard-smoke-", dir=self.args.logs) as temp:
             work = Path(temp)
             (work / "config.json").write_text(json.dumps(
                 {"botConfig": {"mode": self.mode, "name": "RezeSmokeBot", "token": "999:smoke-token",
@@ -239,7 +290,9 @@ class Acceptance:
             with logfile.open("wb") as log, subprocess.Popen(
                     [self.args.java, "-Xmx256m", "-Dfile.encoding=UTF-8",
                      f"-Dreze.telegram.local-api=http://127.0.0.1:{self.server.server_port}/bot",
+                     f"-Dreze.cas.local-api=http://127.0.0.1:{self.server.server_port}/cas/check",
                      "-jar", str(self.args.jar), f"--server.port={self.port}", "--server.address=127.0.0.1",
+                     "--logging.level.root=INFO",
                      f"--spring.datasource.url=jdbc:mysql://127.0.0.1:{self.args.mysql_port}/{self.schema}"
                      "?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC",
                      "--spring.datasource.username=root", "--spring.datasource.password=",
@@ -251,9 +304,11 @@ class Acceptance:
                         if bot.poll() is not None:
                             raise AssertionError(f"JAR exited with {bot.returncode} during startup, see {logfile}")
                         return self.ready()
-                    wait_for(ready, f"{self.mode} JAR startup", 45)
+                    wait_for(ready, f"{self.mode} JAR startup, see {logfile}", 120)
                     self.verify()
-                    print(f"PASS {self.mode}: P0 and P1 packaged acceptance", flush=True)
+                    if self.args.p2:
+                        self.verify_p2()
+                    print(f"PASS {self.mode}: {'P0, P1 and P2' if self.args.p2 else 'P0 and P1'} packaged acceptance", flush=True)
                 finally:
                     bot.terminate()
                     bot.wait(timeout=15)
@@ -391,6 +446,148 @@ class Acceptance:
         assert len([body for body in self.telegram.matches("sendmessage", chat_id=CHANNEL)
                     if "CURSOR_A" in body["text"]]) == 1
 
+    def join_request(self, identifier, first=None):
+        applicant = user(identifier)
+        if first:
+            applicant["first_name"] = first
+            applicant["last_name"] = "Test"
+        self.update("chat_join_request", {"chat": chat(self.gate_group), "from": applicant,
+                    "user_chat_id": 10000 + identifier, "date": int(time.time()),
+                    "invite_link": {"invite_link": "https://t.me/+screening", "creator": user(OWNER),
+                                    "creates_join_request": True, "is_primary": False, "is_revoked": False}})
+
+    def member_update(self, where, actor, target, previous, after):
+        self.update("chat_member", {"chat": chat(where), "from": user(actor), "date": int(time.time()),
+                    "old_chat_member": {"status": previous, "user": user(target), "until_date": 0},
+                    "new_chat_member": {"status": after, "user": user(target), "until_date": 0}})
+
+    def verify_p2(self):
+        self.verify_gate()
+        self.verify_resources()
+        self.verify_admin_alert()
+        self.verify_bio()
+        self.verify_deleted_cleanup()
+        print(f"PASS {self.mode}: entry gate, Bio, welcome/rules, notes, admin alerts, deleted-account cleanup", flush=True)
+
+    def verify_gate(self):
+        group = self.gate_group
+        assert "已保存" in self.command(401, "/community entry on", where=group)["text"]
+        with self.telegram.lock:
+            self.telegram.cas.update({403: 200, 405: 503})
+        for identifier, name in [(401, None), (402, None), (403, None), (404, "BannedNick"),
+                                 (405, None), (406, None)]:
+            self.join_request(identifier, name)
+        prompt = wait_for(lambda: self.telegram.sent("入群验证", where=10401), "private entry challenge")
+        choices = self.buttons(prompt)
+        a, b = self.sql(f"SELECT a,b FROM join_request_gate WHERE group_id={group} AND user_id=401").split()
+        correct = choices[str(int(a) + int(b))]["callback_data"]
+        assert not self.telegram.matches("approvechatjoinrequest", user_id=401)
+        assert "与你无关" in self.click("entry-spoof", correct, actor=410, where=10401)
+        assert "通过" in self.click("entry-verified", correct, actor=401, where=10401)
+        wait_for(lambda: self.telegram.matches("approvechatjoinrequest", user_id=401), "verified applicant is approved")
+        assert "与你无关" in self.click("entry-replay", correct, actor=401, where=10401)
+
+        prompt = wait_for(lambda: self.telegram.sent("入群验证", where=10406), "second private challenge")
+        a, b = self.sql(f"SELECT a,b FROM join_request_gate WHERE group_id={group} AND user_id=406").split()
+        wrong = next(button["callback_data"] for label, button in self.buttons(prompt).items() if int(label) != int(a) + int(b))
+        assert "拒绝" in self.click("entry-wrong", wrong, actor=406, where=10406)
+        wait_for(lambda: self.telegram.matches("cas", user_id=405), "CAS unavailable fixture must be queried")
+        assert not self.telegram.sent("入群验证", where=10405) and not self.telegram.matches("approvechatjoinrequest", user_id=405)
+        self.sql(f"UPDATE join_request_gate SET expires_at=UNIX_TIMESTAMP()-1,next_at=0 WHERE group_id={group} AND user_id=405")
+        for identifier in (402, 403, 404, 405, 406):
+            wait_for(lambda: self.telegram.matches("declinechatjoinrequest", user_id=identifier),
+                     f"expected decline for applicant {identifier}")
+        assert self.sql(f"SELECT COUNT(*) FROM join_request_inbox WHERE group_id={group} AND state='declined'") == "5"
+        assert self.sql(f"SELECT COUNT(*) FROM join_request_inbox WHERE group_id={group} AND state='approved'") == "1"
+
+    def verify_resources(self):
+        group = self.gate_group
+        assert "已更新群规" in self.command(410, "/rules set 请勿刷屏或发布广告", where=group)["text"]
+        self.say(411, 410, "/rules", where=group)
+        rules = wait_for(lambda: self.telegram.sent("请勿刷屏或发布广告", where=group), "public rules")
+        assert self.buttons(rules)["私聊查看群规"]["url"].endswith(f"p2rules_{group}")
+        self.say(412, 410, f"/start p2rules_{group}", where=410)
+        wait_for(lambda: self.telegram.sent("请勿刷屏或发布广告", where=410), "private rules via deep link")
+        with self.telegram.lock:
+            self.telegram.member_status[(group, 411)] = "left"
+        self.say(413, 411, f"/rules {group}", where=411)
+        wait_for(lambda: self.telegram.sent("只有当前群成员", where=411), "nonmember cannot read private rules")
+
+        assert "已保存资料" in self.command(414, "/notes set 下载 5 https://example.org/reze 程序下载", where=group)["text"]
+        self.say(415, 410, "#下载", where=group)
+        card = wait_for(lambda: self.telegram.sent("程序下载", where=group), "notes hashtag card")
+        assert self.buttons(card)["打开资料"]["url"] == "https://example.org/reze"
+        self.say(416, 410, "/notes 下载", where=self.decoy)
+        wait_for(lambda: self.telegram.sent("找不到资料", where=self.decoy), "note isolated by group")
+        assert "已保存欢迎语" in self.command(417, "/community welcome 5 欢迎 {user} 到 {group}", where=group)["text"]
+        self.member_update(group, 420, 420, "left", "member")
+        first = wait_for(lambda: self.telegram.sent("欢迎 U420", where=group), "first welcome")
+        self.member_update(group, 421, 421, "left", "member")
+        second = wait_for(lambda: self.telegram.sent("欢迎 U421", where=group), "second welcome")
+        wait_for(lambda: self.telegram.matches("deletemessage", message_id=first["_mock_message_id"]), "replaced welcome deleted", 4)
+        wait_for(lambda: self.telegram.matches("deletemessage", message_id=second["_mock_message_id"]), "new welcome self-destructs", 12)
+        wait_for(lambda: self.telegram.matches("deletemessage", message_id=card["_mock_message_id"]), "note self-destructs", 8)
+
+    def verify_admin_alert(self):
+        group = self.gate_group
+        for identifier in range(430, 434):
+            self.member_update(group, OWNER, identifier, "member", "kicked" if identifier % 2 == 0 else "left")
+        self.member_update(group, OWNER, 430, "member", "kicked")
+        self.member_update(group, 434, 434, "member", "left")
+        wait_for(lambda: self.sql(f"SELECT COUNT(*) FROM admin_removal_event WHERE group_id={group}") == "4",
+                 "four distinct native targets recorded")
+        assert not self.telegram.sent("管理员异常批量处置", where=OWNER)
+        assert "已踢出" in self.command(435, "/kick 435", where=group)["text"]
+        warning = wait_for(lambda: self.telegram.sent("管理员异常批量处置", where=OWNER), "group owner alert on the fifth target")
+        assert f"群 {group}" in warning["text"] and "5 名成员" in warning["text"]
+        self.member_update(group, OWNER, 436, "member", "kicked")
+        assert self.sql(f"SELECT COUNT(*) FROM admin_removal_alert WHERE group_id={group}") == "1"
+
+    def verify_bio(self):
+        group = self.gate_group
+        with self.telegram.lock:
+            self.telegram.bios.update({450: "个人介绍", 451: "带你赚U", 452: "带你赚U"})
+        assert "已保存" in self.command(450, "/community bio on", where=group)["text"]
+        self.say(451, 450, "日常话题", where=group)
+        wait_for(lambda: self.telegram.matches("getchat", chat_id=450), "clean Bio sampled")
+        time.sleep(2.1)
+        self.say(452, 450, "继续上次的话题", where=group)
+        self.sql(f"INSERT INTO group_trusted_users(group_id,user_id,added_by,created_at) VALUES({group},452,{OWNER},0)")
+        self.say(453, 452, "受信任成员的发言", where=group)
+        self.say(454, 451, "普通消息，但资料有广告", where=group)
+        wait_for(lambda: self.telegram.matches("banchatmember", user_id=451), "Bio advertising member banned")
+        assert self.telegram.matches("deletemessage", message_id=454)
+        assert not self.telegram.matches("getchat", chat_id=452)
+        assert len(self.telegram.matches("getchat", chat_id=450)) == 1
+        assert self.sql(f"SELECT COUNT(*) FROM auditlog WHERE groupId='{group}' AND action='BIO_AD_BAN'") == "1"
+
+    def verify_deleted_cleanup(self):
+        group = self.zombie_group
+        self.sql(f"INSERT INTO group_observed_member(group_id,user_id) VALUES({group},803),({group},804),({group},805);"
+                 f"INSERT INTO botrecord(groupId,userId,joinTimestamp)"
+                 f" VALUES('{group}','801',UNIX_TIMESTAMP()),('{group}','802',UNIX_TIMESTAMP());"
+                 f"INSERT INTO group_trusted_users(group_id,user_id,added_by,created_at) VALUES({group},805,{OWNER},0)")
+        with self.telegram.lock:
+            self.telegram.profiles.update({identifier: {"first_name": "Deleted Account"} for identifier in range(801, 806)})
+            self.telegram.profiles[803]["username"] = "not_deleted"
+            self.telegram.member_status[(group, 804)] = "administrator"
+            self.telegram.rate_limit_once.add((group, 801))
+        self.say(460, OWNER, "/zombies", where=group)
+        preview = wait_for(lambda: self.telegram.sent("符合 Deleted Account", where=group), "deleted-account preview")
+        assert "801, 802" in preview["text"] and all(str(identifier) not in preview["text"] for identifier in (803, 804, 805))
+        assert not self.telegram.matches("unbanchatmember", chat_id=group)
+        requests = self.telegram.matches("getchatmember", chat_id=group, user_id=801)
+        assert len(requests) >= 2 and requests[1]["_time"] - requests[0]["_time"] >= 0.9
+        callback = self.buttons(preview)["确认移除本批候选"]["callback_data"]
+        assert "其他管理员" in self.click("zombies-spoof", callback, actor=804, where=group, message_id=preview["_mock_message_id"])
+        with self.telegram.lock:
+            self.telegram.profiles[802]["first_name"] = "Restored account"
+        assert "已确认" in self.click("zombies-confirm", callback, where=group, message_id=preview["_mock_message_id"])
+        wait_for(lambda: self.telegram.sent("已确认移除 1 个候选", where=group), "deleted-account cleanup result")
+        actions = self.telegram.matches("unbanchatmember", chat_id=group)
+        assert len(actions) == 1 and int(actions[0]["user_id"]) == 801 and actions[0]["only_if_banned"] is False
+        assert self.telegram.member_status[group, 801] == "left" and not self.telegram.matches("banchatmember", chat_id=group)
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -399,9 +596,11 @@ def main():
     parser.add_argument("--mysql-port", type=int, default=13389)
     parser.add_argument("--redis-port", type=int, default=16389)
     parser.add_argument("--webhook-port", type=int, default=18089)
-    parser.add_argument("--jar", type=Path, default=ROOT / "target" / "reze-guard-bot-0.0.3.jar")
+    version = ET.parse(ROOT / "pom.xml").getroot().findtext("{http://maven.apache.org/POM/4.0.0}version")
+    parser.add_argument("--jar", type=Path, default=ROOT / "target" / f"reze-guard-bot-{version}.jar")
     parser.add_argument("--mode", choices=("webhook", "longPolling"), required=True)
     parser.add_argument("--logs", type=Path, required=True)
+    parser.add_argument("--p2", action="store_true", help="append all six Batch 3 P2 workflows")
     args = parser.parse_args()
     args.jar, args.logs = args.jar.resolve(), args.logs.resolve()
     Acceptance(args, args.mode).run()

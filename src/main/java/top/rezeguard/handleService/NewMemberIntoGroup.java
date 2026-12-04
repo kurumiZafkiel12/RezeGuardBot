@@ -5,8 +5,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 import org.telegram.telegrambots.meta.api.methods.ParseMode;
 import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
-import org.telegram.telegrambots.meta.api.methods.send.SendPhoto;
-import org.telegram.telegrambots.meta.api.methods.send.SendVideo;
 import org.telegram.telegrambots.meta.api.objects.Message;
 import org.telegram.telegrambots.meta.api.objects.Update;
 import org.telegram.telegrambots.meta.api.objects.User;
@@ -22,17 +20,16 @@ import top.rezeguard.sqlService.BotRecordService;
 import top.rezeguard.sqlService.GlobalBanService;
 import top.rezeguard.sqlService.GroupInfoService;
 import top.rezeguard.utils.CheckUser;
+import top.rezeguard.utils.ManagementMenu;
 import top.rezeguard.utils.AdminList;
 import top.rezeguard.utils.SendContent;
 import top.rezeguard.utils.TimerDelete;
 import top.rezeguard.utils.groupCaptch.BanOrUnBan;
 import top.rezeguard.utils.groupCaptch.CaptchaManagerCacheMap;
-import top.rezeguard.utils.groupCaptch.GroupMessageIdCacheMap;
 import top.rezeguard.utils.groupCaptch.RestrictOrUnrestrictUser;
 
 import java.util.*;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
 
 @Service
 public class NewMemberIntoGroup {
@@ -55,8 +52,7 @@ public class NewMemberIntoGroup {
     @Autowired
     private CaptchaManagerCacheMap captchaManagerCacheMap;
 
-    @Autowired
-    private GroupMessageIdCacheMap groupMessageIdCacheMap;
+    @Autowired private GroupResources community;
 
     @Autowired
     private GlobalBanService globalBanService;
@@ -172,6 +168,7 @@ public class NewMemberIntoGroup {
                 } else {
                     botRecordService.addUserRecord(chatId.toString(), userId.toString(), joinedTime);
                 }
+                if (community != null && outUser == null) community.customWelcome(sender, chatId, firstName, groupTitle);
             } else if (joinerIsBot || isAdminJoin) {
                 botRecordService.addUserRecord(chatId.toString(), userId.toString(), joinedTime);
             }
@@ -182,51 +179,12 @@ public class NewMemberIntoGroup {
             return;
         }
 
-        if (groupInfoWithBLOBs != null && "close".equals(groupInfoWithBLOBs.getIntogroupcheckflag()) && "close".equals(groupInfoWithBLOBs.getIntogroupwelcomeflag())) {
+        if (groupInfoWithBLOBs != null && "close".equals(groupInfoWithBLOBs.getIntogroupcheckflag())) {
             botRecordService.addUserRecord(chatId.toString(), userId.toString(), joinedTime);
-        }
-
-        if (groupInfoWithBLOBs != null && "close".equals(groupInfoWithBLOBs.getIntogroupcheckflag()) && "open".equals(groupInfoWithBLOBs.getIntogroupwelcomeflag())) {
-            if (StringUtils.hasText(groupInfoWithBLOBs.getKeywords()) && groupInfoWithBLOBs.getKeywords().contains("&&welcome=")) {
-                List<KeywordsFormat> keywordsFormatList = Arrays.stream(groupInfoWithBLOBs.getKeywords().split("\\n{2,}"))
-                        .map(String::trim)
-                        .map(KeywordsFormat::new)
-                        .collect(Collectors.toList());
-                for (KeywordsFormat keywordFormat : keywordsFormatList) {
-                    Map<String, String> currentMap = keywordFormat.getRuleMap();
-                    if (currentMap.containsKey("DelWelcome")) {
-                        KeywordsFormat newKeyFormat = new KeywordsFormat();
-                        newKeyFormat.setKeywordsButtons(keywordFormat.getKeywordsButtons());
-                        String text = keywordFormat.getReplyText()
-                                .replaceAll("@userId", String.format("<b><a href=\"tg://user?id=%d\">%s</a></b>", userId, firstName))
-                                .replaceAll("@groupName", String.format("<b>%s</b>", groupInfoWithBLOBs.getGroupname()));
-                        newKeyFormat.setReplyText(text);
-                        if (keywordFormat.getVideoUrl() != null) {
-                            newKeyFormat.setVideoUrl(keywordFormat.getVideoUrl());
-                        } else if (keywordFormat.getPhotoUrl() != null) {
-                            newKeyFormat.setPhotoUrl(keywordFormat.getPhotoUrl());
-                        }
-                        Object response = sendContent.createGroupMessage(chatId.toString(), newKeyFormat, "html");
-                        String msgId;
-                        if (keywordFormat.getPhotoUrl() != null) {
-                            SendPhoto sendPhoto = (SendPhoto) response;
-                            msgId = timerDelete.sendTimedMessage(sender, sendPhoto, Integer.parseInt(currentMap.get("DelWelcome")));
-                        } else if (keywordFormat.getVideoUrl() != null) {
-                            SendVideo sendVideo = (SendVideo) response;
-                            msgId = timerDelete.sendTimedMessage(sender, sendVideo, Integer.parseInt(currentMap.get("DelWelcome")));
-                        } else {
-                            SendMessage sendMessage = (SendMessage) response;
-                            sendMessage.setDisableWebPagePreview(true);
-                            msgId = timerDelete.sendTimedMessage(sender, sendMessage, Integer.parseInt(currentMap.get("DelWelcome")));
-                        }
-                        if (groupMessageIdCacheMap.getMapSize() > 0) {
-                            groupMessageIdCacheMap.deleteAllMessage(sender, chatId.toString());
-                        }
-                        groupMessageIdCacheMap.setGroupMessageId(chatId.toString(), Integer.valueOf(msgId));
-                    }
-                }
+            if (community != null && !joinerIsBot && !community.customWelcome(sender, chatId, firstName, groupTitle)
+                    && "open".equals(groupInfoWithBLOBs.getIntogroupwelcomeflag())) {
+                sendLegacyWelcome(sender, chatId, userId, firstName, groupInfoWithBLOBs);
             }
-            botRecordService.addUserRecord(chatId.toString(), userId.toString(), joinedTime);
         }
 
         if (groupInfoWithBLOBs != null && "open".equals(groupInfoWithBLOBs.getIntogroupcheckflag())) {
@@ -234,6 +192,7 @@ public class NewMemberIntoGroup {
                 botRecordService.addUserRecord(chatId.toString(), userId.toString(), joinedTime);
                 return;
             }
+            if (community != null && outUser == null) community.customWelcome(sender, chatId, firstName, groupTitle);
             synchronized (captchaManagerCacheMap.lock(userId.toString(), chatId.toString())) {
                 if (captchaManagerCacheMap.getMessageIdForUser(userId.toString(), chatId.toString()) != null) {
                     return;
@@ -273,47 +232,85 @@ public class NewMemberIntoGroup {
         }
     }
 
+    private void sendLegacyWelcome(AbsSender sender, long group, long user, String name, GroupInfoWithBLOBs settings)
+            throws TelegramApiException {
+        if (!StringUtils.hasText(settings.getKeywords())) return;
+        String[] rules = settings.getKeywords().split("\\n{2,}");
+        for (int index = rules.length - 1; index >= 0; index--) {
+            String raw = rules[index];
+            if (!raw.contains("&&welcome=")) continue;
+            KeywordsFormat rule = parseLegacy(raw);
+            if (rule == null) continue;
+            String delay = rule.getRuleMap().get("DelWelcome");
+            if (delay == null || !delay.matches("[0-9]{1,9}")) continue;
+            KeywordsFormat content = new KeywordsFormat();
+            content.setKeywordsButtons(rule.getKeywordsButtons());
+            content.setReplyText(rule.getReplyText()
+                    .replace("@userId", String.format("<b><a href=\"tg://user?id=%d\">%s</a></b>", user, ManagementMenu.escape(name)))
+                    .replace("@groupName", "<b>" + ManagementMenu.escape(settings.getGroupname()) + "</b>"));
+            content.setVideoUrl(rule.getVideoUrl());
+            content.setPhotoUrl(rule.getPhotoUrl());
+            Object message = sendContent.createGroupMessage(Long.toString(group), content, "html");
+            if (message instanceof SendMessage text) text.setDisableWebPagePreview(true);
+            community.publishWelcome(sender, group, message, Integer.parseInt(delay));
+            return;
+        }
+    }
+
+    static KeywordsFormat matchNameRule(GroupInfoWithBLOBs settings, String first, String last) {
+        if (settings == null || !"open".equals(settings.getIntogroupusernamecheckflag())
+                || !StringUtils.hasText(settings.getKeywords()) || !settings.getKeywords().contains("&&intoGroupBan=")) return null;
+        first = first == null ? "" : first;
+        last = last == null ? "" : last;
+        for (String raw : settings.getKeywords().split("\\n{2,}")) {
+            if (!raw.contains("&&intoGroupBan=")) continue;
+            KeywordsFormat rule = parseLegacy(raw);
+            if (rule == null || !rule.getRuleMap().containsKey("DelIntoGroupBan")) continue;
+            try {
+                Pattern pattern = Pattern.compile(rule.getRegex());
+                if (pattern.matcher(first).find() || pattern.matcher(last).find() || pattern.matcher(first + last).find()) return rule;
+            } catch (java.util.regex.PatternSyntaxException ignored) {
+                // A malformed legacy rule must not suppress subsequent valid rules.
+            }
+        }
+        return null;
+    }
+
+    private static KeywordsFormat parseLegacy(String raw) {
+        try {
+            return new KeywordsFormat(raw.trim());
+        } catch (IndexOutOfBoundsException e) {
+            return null;
+        }
+    }
+
     public boolean intoGroupNameCheck(AbsSender sender, Long userId, Long chatId, GroupInfoWithBLOBs groupInfoWithBLOBs, String firstName, String lastName) {
         return intoGroupNameCheck(sender, userId, chatId, groupInfoWithBLOBs, firstName, lastName, null);
     }
 
     public boolean intoGroupNameCheck(AbsSender sender, Long userId, Long chatId, GroupInfoWithBLOBs groupInfoWithBLOBs,
                                       String firstName, String lastName, Integer messageId) {
-        if (groupInfoWithBLOBs != null && "open".equals(groupInfoWithBLOBs.getIntogroupusernamecheckflag())) {
-            if (StringUtils.hasText(groupInfoWithBLOBs.getKeywords()) && groupInfoWithBLOBs.getKeywords().contains("&&intoGroupBan=")) {
-                List<KeywordsFormat> keywordsFormatList = Arrays.stream(groupInfoWithBLOBs.getKeywords().split("\\n{2,}"))
-                        .map(String::trim)
-                        .map(KeywordsFormat::new)
-                        .collect(Collectors.toList());
-                for (KeywordsFormat keywordFormat : keywordsFormatList) {
-                    Map<String, String> currentMap = keywordFormat.getRuleMap();
-                    if (currentMap.containsKey("DelIntoGroupBan")) {
-                        String regex = keywordFormat.getRegex();
-                        Pattern pattern = Pattern.compile(regex);
-                        if (pattern.matcher(firstName).find() || pattern.matcher(lastName).find() || pattern.matcher(firstName + lastName).find()) {
-                            String action = messageId == null ? "永久禁言" : "永久禁言并删除消息";
-                            if (dryRun != null && dryRun.preview(chatId.toString(), userId, messageId, "成员名称规则", action)) {
-                                return false;
-                            }
-                            restrictOrUnrestrictUser.restrictUser(sender, userId, chatId.toString(), 0L);
-                            KeywordsFormat newKeyFormat = new KeywordsFormat();
-                            newKeyFormat.setKeywordsButtons(keywordFormat.getKeywordsButtons());
-                            String text = keywordFormat.getReplyText()
-                                    .replaceAll("@userId", String.format("<b><a href=\"tg://user?id=%d\">%s</a></b>", userId, firstName))
-                                    .replaceAll("@groupName", String.format("<b>%s</b>", groupInfoWithBLOBs.getGroupname()));
-                            newKeyFormat.setReplyText(text);
-                            newKeyFormat.setKeywordsButtons(Collections.singletonList(keywordFormat.getKeywordsButtons().get(0).replaceAll("@singleUserId", userId.toString())));
-                            SendMessage sendMessage = (SendMessage) sendContent.createGroupMessage(chatId.toString(), newKeyFormat, "html");
-                            sendMessage.setDisableWebPagePreview(true);
-                            String msgId = timerDelete.sendTimedMessage(sender, sendMessage, Integer.parseInt(currentMap.get("DelIntoGroupBan")));
-                            if (StringUtils.hasText(msgId)) {
-                                captchaManagerCacheMap.updateUserMapping(userId.toString(), chatId.toString(), 0, Integer.valueOf(msgId));
-                            }
-                            return true;
-                        }
-                    }
-                }
+        KeywordsFormat keywordFormat = matchNameRule(groupInfoWithBLOBs, firstName, lastName);
+        if (keywordFormat != null) {
+            String action = messageId == null ? "永久禁言" : "永久禁言并删除消息";
+            if (dryRun != null && dryRun.preview(chatId.toString(), userId, messageId, "成员名称规则", action)) return false;
+            restrictOrUnrestrictUser.restrictUser(sender, userId, chatId.toString(), 0L);
+            KeywordsFormat content = new KeywordsFormat();
+            content.setReplyText(keywordFormat.getReplyText()
+                    .replace("@userId", String.format("<b><a href=\"tg://user?id=%d\">%s</a></b>", userId, ManagementMenu.escape(firstName)))
+                    .replace("@groupName", "<b>" + ManagementMenu.escape(groupInfoWithBLOBs.getGroupname()) + "</b>"));
+            var buttons = keywordFormat.getKeywordsButtons();
+            if (buttons != null && !buttons.isEmpty()) {
+                content.setKeywordsButtons(Collections.singletonList(buttons.get(0).replace("@singleUserId", userId.toString())));
             }
+            SendMessage notice = (SendMessage) sendContent.createGroupMessage(chatId.toString(), content, "html");
+            notice.setDisableWebPagePreview(true);
+            String msgId = timerDelete.sendTimedMessage(sender, notice,
+                    Integer.parseInt(keywordFormat.getRuleMap().get("DelIntoGroupBan")));
+            if (StringUtils.hasText(msgId)) {
+                captchaManagerCacheMap.updateUserMapping(userId.toString(), chatId.toString(), 0, Integer.valueOf(msgId));
+            }
+            return true;
         }
         return false;
     }

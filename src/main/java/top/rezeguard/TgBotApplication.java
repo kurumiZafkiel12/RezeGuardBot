@@ -34,6 +34,10 @@ import top.rezeguard.handleService.JoinRequestInbox;
 import top.rezeguard.handleService.GovernanceContent;
 import top.rezeguard.handleService.GovernanceFeed;
 import top.rezeguard.handleService.ManagedSanctions;
+import top.rezeguard.handleService.GroupResources;
+import top.rezeguard.handleService.JoinRequestGate;
+import top.rezeguard.handleService.AdminActionAlerts;
+import top.rezeguard.handleService.DeletedAccountCleanup;
 import javax.annotation.PostConstruct;
 import javax.annotation.PreDestroy;
 import java.util.Arrays;
@@ -73,6 +77,10 @@ public class TgBotApplication implements CommandLineRunner {
     @Autowired private GovernanceFeed governanceFeed;
     @Autowired private GovernanceContent governanceContent;
     @Autowired private ManagedSanctions managedSanctions;
+    @Autowired private GroupResources community;
+    @Autowired private JoinRequestGate joinGate;
+    @Autowired private AdminActionAlerts adminAlerts;
+    @Autowired private DeletedAccountCleanup deletedAccounts;
 
     private final List<String> allowed_Update = Arrays.asList("message", "edited_message", "channel_post", "edited_channel_post", "inline_query", "chosen_inline_result", "callback_query", "shipping_query", "pre_checkout_query", "poll", "poll_answer", "my_chat_member", "chat_member", "chat_join_request");
 
@@ -108,6 +116,10 @@ public class TgBotApplication implements CommandLineRunner {
         governanceFeed.initialize();
         governanceContent.initialize();
         managedSanctions.initialize();
+        community.initialize();
+        joinGate.initialize();
+        adminAlerts.initialize();
+        deletedAccounts.initialize();
         if ("longPolling".equals(BaseInfo.getBotMode())) {
             tgLongPollingBot.setBotToken(BaseInfo.getBotToken());
             BaseInfo.setTelegramBotIdentity(tgLongPollingBot.execute(new GetMe()));
@@ -120,6 +132,7 @@ public class TgBotApplication implements CommandLineRunner {
             reviewNotifications.start(tgLongPollingBot);
             governanceFeed.start(tgLongPollingBot);
             managedSanctions.start(tgLongPollingBot);
+            startCommunity(tgLongPollingBot);
             log.info("longPolling模式已启动");
         } else if ("webhook".equals(BaseInfo.getBotMode())) {
             tgWebhookBot.setBotToken(BaseInfo.getBotToken());
@@ -135,10 +148,18 @@ public class TgBotApplication implements CommandLineRunner {
             reviewNotifications.start(tgWebhookBot);
             governanceFeed.start(tgWebhookBot);
             managedSanctions.start(tgWebhookBot);
+            startCommunity(tgWebhookBot);
             log.info("webhook模式已启动");
         } else {
             throw new Exception("请将配置填写完整");
         }
+    }
+
+    private void startCommunity(org.telegram.telegrambots.meta.bots.AbsSender sender) {
+        community.start(sender);
+        joinGate.start(sender);
+        adminAlerts.start(sender);
+        deletedAccounts.start(sender);
     }
 
     @PreDestroy

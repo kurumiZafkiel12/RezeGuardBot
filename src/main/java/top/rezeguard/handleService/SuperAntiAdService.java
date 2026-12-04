@@ -426,6 +426,15 @@ public class SuperAntiAdService {
         return null;
     }
 
+    String bioAdSignature(String bio) {
+        String normalized = TextNormalizer.normalize(bio);
+        if (normalized.isEmpty()) return null;
+        for (SharedSignature signature : matchingSignatures()) {
+            if (TextNormalizer.containsPhrase(normalized, signature.value)) return "共享广告特征 #" + signature.id;
+        }
+        return matchesSolicitationIntent(normalized) ? "诱导跳转与收益话术" : null;
+    }
+
     static boolean matchesSolicitationIntent(String text) {
         boolean hasRedirect = false;
         for (String k : INTENT_REDIRECT) {

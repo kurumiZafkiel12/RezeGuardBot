@@ -48,6 +48,7 @@ public class QuickModerationCommands {
     private final AuditLogService audit;
     private final TimerDelete timer;
     @Autowired private ManagedSanctions sanctions;
+    @Autowired private AdminActionAlerts adminAlerts;
 
     public QuickModerationCommands(CheckUser users, GroupControlStore controls, GroupChatLock chatLock,
                                    GroupGuardPolicyService guard, AdminModerationCommands warnings, BotRecordService records,
@@ -195,6 +196,7 @@ public class QuickModerationCommands {
                 released = false;
             }
             record(message, user, "ADMIN_KICK", released ? "已踢出" : "已踢出，临时封禁约 2 分钟到期", evidence);
+            if (adminAlerts != null) adminAlerts.confirmed(message.getChatId(), message.getFrom().getId(), user);
             return released ? "已踢出，成员可以重新加入。" : "已踢出，临时封禁约 2 分钟后到期。";
         }
 
@@ -216,6 +218,7 @@ public class QuickModerationCommands {
                 : mute ? restrict(sender, group, user, until, false)
                 : Boolean.TRUE.equals(sender.execute(BanChatMember.builder().chatId(group).userId(user).untilDate(until).build()));
         if (!applied) return "Telegram 未确认处置。";
+        if (!mute && adminAlerts != null) adminAlerts.confirmed(message.getChatId(), message.getFrom().getId(), user);
 
         if (sanctions == null) record(message, user, auditAction, detail, evidence);
         if (!delete) return "已" + action + " · " + length;

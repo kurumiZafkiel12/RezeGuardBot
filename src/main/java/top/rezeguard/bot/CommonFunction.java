@@ -68,6 +68,11 @@ public class CommonFunction {
     @Autowired private QuickModerationCommands quickModerationCommands;
     @Autowired private GovernanceCallbacks governanceCallbacks;
     @Autowired private GovernanceContent governanceContent;
+    @Autowired private GroupResources community;
+    @Autowired private JoinRequestGate joinGate;
+    @Autowired private MemberBioModeration bioModeration;
+    @Autowired private AdminActionAlerts adminAlerts;
+    @Autowired private DeletedAccountCleanup deletedAccounts;
 
     @Autowired
     private EmojiCaptchaService emojiCaptchaService;
@@ -276,6 +281,7 @@ public class CommonFunction {
     public void mainFunc(AbsSender sender, Update update) {
         if (update.getChatJoinRequest() != null) {
             joinRequestInbox.record(update.getChatJoinRequest(), update.getUpdateId());
+            if (joinGate != null) joinGate.queue(update.getChatJoinRequest(), update.getUpdateId());
             return;
         }
         executeModeration(sender, update, () -> {
@@ -301,6 +307,7 @@ public class CommonFunction {
                         }
                         return;
                     }
+                    if (deletedAccounts != null) deletedAccounts.observe(update.getMessage());
 
                     GroupInfoWithBLOBs groupInfoWithBLOBs = groupInfoService.selAllByGroupId(update.getMessage().getChatId().toString());
                     if (groupInfoWithBLOBs != null) {
@@ -323,6 +330,10 @@ public class CommonFunction {
                     }
                     if (quickModerationCommands.handle(sender, update.getMessage())
                             || governanceCallbacks.command(sender, update.getMessage())
+                            || deletedAccounts != null && deletedAccounts.command(sender, update.getMessage())
+                            || community != null && update.getMessage().hasText()
+                            && !update.getMessage().getText().stripLeading().startsWith("#")
+                            && community.groupCommand(sender, update.getMessage())
                             || groupContentModeration.enforceSlowMode(sender, update)) return;
                     antiFloodService.checkFlood(sender, update);
                     if (update.getMessage().hasText()) {
@@ -345,6 +356,9 @@ public class CommonFunction {
                         if (pendingVerificationGuard.check(sender, update)) {
                             return;
                         }
+                        if (bioModeration != null && bioModeration.check(sender, update.getMessage())
+                                || community != null && update.getMessage().getText().stripLeading().startsWith("#")
+                                && community.groupCommand(sender, update.getMessage())) return;
                         if (governanceContent.check(sender, update) || groupGuardPolicyService.checkAndEnforce(sender, update)
                                 || superAntiAdService.checkAndEnforce(sender, update)) {
                             return;
@@ -371,6 +385,7 @@ public class CommonFunction {
                     if (pendingVerificationGuard.check(sender, update)) {
                         return;
                     }
+                    if (bioModeration != null && bioModeration.check(sender, update.getMessage())) return;
                     if (governanceContent.check(sender, update) || groupGuardPolicyService.checkAndEnforce(sender, update)
                             || superAntiAdService.checkAndEnforce(sender, update)) {
                         return;
@@ -391,6 +406,10 @@ public class CommonFunction {
                 if (update.getMyChatMember() != null) {
                     botFirstIntoGroup.handleMembership(sender, update.getMyChatMember());
                     return;
+                }
+                if (update.getChatMember() != null) {
+                    if (adminAlerts != null) adminAlerts.memberUpdate(update.getChatMember());
+                    if (deletedAccounts != null) deletedAccounts.observe(update.getChatMember());
                 }
                 if (update.getChatMember() != null && update.getChatMember().getChat().isSuperGroupChat()) {
                     org.telegram.telegrambots.meta.api.objects.ChatMemberUpdated memberUpdate = update.getChatMember();
@@ -439,6 +458,7 @@ public class CommonFunction {
                 if (update.hasMessage() && update.getMessage().getText() != null && update.getMessage().getChat().isUserChat()) {
 
                     String payload = startPayload(update.getMessage().getText(), BaseInfo.getBotName());
+                    if (community != null && community.privateRules(sender, update.getMessage(), payload)) return;
                     if (payload != null && payload.matches("_groupId-?\\d+")) {
                         botHelper.openBoundGroup(sender, update, payload.substring("_groupId".length()));
                     } else if (payload != null && payload.matches("_previewVerify-?[0-9]{1,19}")) {
@@ -487,6 +507,10 @@ public class CommonFunction {
                     String data = update.getCallbackQuery().getData();
                     if (data != null && data.startsWith("gov:")) {
                         governanceCallbacks.handle(sender, update);
+                    } else if (data != null && data.startsWith("p2join:")) {
+                        joinGate.callback(sender, update);
+                    } else if (data != null && data.startsWith("p2z:")) {
+                        deletedAccounts.callback(sender, update);
                     } else {
                         botHelper.handleCallbackQuery(sender, update);
                     }

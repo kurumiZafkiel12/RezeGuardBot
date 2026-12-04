@@ -29,6 +29,10 @@ public class GroupCommands {
                 new BotCommand("ban", "封禁成员，支持 10m、2h、1d"),
                 new BotCommand("tempban", "临时封禁成员，到期自动恢复"),
                 new BotCommand("governance", "设置日志频道及高级防垃圾（群主）"),
+                new BotCommand("community", "设置门外审批、Bio 抽检和欢迎语"),
+                new BotCommand("rules", "查看或设置群规"),
+                new BotCommand("notes", "查看或管理快捷标签资料"),
+                new BotCommand("zombies", "扫描已知成员中的疑似注销账号"),
                 new BotCommand("dban", "删除原消息并封禁"),
                 new BotCommand("unban", "解除封禁"),
                 new BotCommand("mute", "禁言成员，支持 10m、2h、1d"),
@@ -47,6 +51,7 @@ public class GroupCommands {
                 .commands(commands).build());
         sender.execute(SetMyCommands.builder().scope(new BotCommandScopeAllPrivateChats()).commands(Arrays.asList(
                 new BotCommand("start", "打开 Reze 私聊菜单"),
+                new BotCommand("rules", "输入群组 ID 查看群规"),
                 new BotCommand("joinrequests", "查看指定群组的入群审批"),
                 new BotCommand("reviewcases", "打开指定群组的处罚复核"),
                 new BotCommand("mycases", "查看自己的近期处罚"),

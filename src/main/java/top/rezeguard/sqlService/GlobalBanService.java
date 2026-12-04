@@ -1,18 +1,23 @@
 package top.rezeguard.sqlService;
 
 import lombok.extern.slf4j.Slf4j;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Propagation;
 import top.rezeguard.entity.GlobalBan;
 import top.rezeguard.mapper.GlobalBanMapper;
 
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
-import java.util.concurrent.ConcurrentHashMap;
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 跨群联动封禁( 联动封禁设计):
@@ -30,16 +35,26 @@ public class GlobalBanService {
     /**
      * CAS 检查结果缓存上限,防止长期运行内存无限增长。
      */
-    private static final int CAS_CACHE_MAX_SIZE = 50000;
+    private static final int CAS_CACHE_MAX_SIZE = 4096;
 
     private static final String CAS_CHECK_URL = "https://api.cas.chat/check?user_id=";
 
     private final OkHttpClient casClient = new OkHttpClient.Builder()
-            .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
-            .readTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+            .callTimeout(5, TimeUnit.SECONDS)
+            .followRedirects(false)
             .build();
 
-    private final ConcurrentHashMap<String, Boolean> casCache = new ConcurrentHashMap<>();
+    private final ObjectMapper casJson = new ObjectMapper();
+    private final LinkedHashMap<String, Lookup> casCache = new LinkedHashMap<>(128, 0.75f, true);
+    public enum CasStatus { BANNED, NOT_LISTED, UNAVAILABLE }
+    private record Lookup(CasStatus status, long expiresAt) {}
+
+    public static boolean casConfigured() {
+        String key = System.getenv("REZE_CAS_API_KEY");
+        String local = System.getProperty("reze.cas.local-api");
+        return key != null && !key.isBlank()
+                || local != null && local.matches("http://127\\.0\\.0\\.1:[0-9]{1,5}/cas/check");
+    }
 
     @Autowired
     private GlobalBanMapper globalBanMapper;
@@ -70,40 +85,67 @@ public class GlobalBanService {
      */
     public GlobalBan getGlobalBan(String userId) {
         try {
-            return globalBanMapper.selByUserId(userId);
+            return lookupGlobalBan(userId);
         } catch (Exception e) {
             log.error("查询联动封禁失败: uid={}", userId, e);
             return null;
         }
     }
 
+    public GlobalBan lookupGlobalBan(String userId) {
+        return globalBanMapper.selByUserId(userId);
+    }
+
     /**
      * 检查 CAS 公共反垃圾名单(api.cas.chat),带内存缓存。
      * 返回 true 表示该用户被 CAS 判定为广告号/惯犯。
      */
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public boolean isCasBanned(String userId) {
-        Boolean cached = casCache.get(userId);
-        if (cached != null) {
-            return cached;
+        return checkCas(userId) == CasStatus.BANNED;
+    }
+
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public CasStatus checkCas(String userId) {
+        if (userId == null || !userId.matches("[1-9][0-9]{0,18}")) return CasStatus.UNAVAILABLE;
+        long now = Instant.now().getEpochSecond();
+        synchronized (casCache) {
+            Lookup cached = casCache.get(userId);
+            if (cached != null && cached.expiresAt > now) return cached.status;
         }
-        boolean banned = false;
+        CasStatus status = CasStatus.UNAVAILABLE;
         try {
-            Request request = new Request.Builder().url(CAS_CHECK_URL + userId).build();
-            try (Response response = casClient.newCall(request).execute()) {
-                if (response.isSuccessful() && response.body() != null) {
-                    String body = response.body().string();
-                    // CAS 命中返回 {"ok":true,"result":{...}},未命中返回 {"ok":false} 或 404
-                    banned = body.contains("\"ok\":true") || body.contains("\"ok\": true");
+            String local = System.getProperty("reze.cas.local-api");
+            if (local != null && !local.matches("http://127\\.0\\.0\\.1:[0-9]{1,5}/cas/check")) {
+                throw new IllegalArgumentException("Invalid local CAS endpoint");
+            }
+            String key = System.getenv("REZE_CAS_API_KEY");
+            Request.Builder request = new Request.Builder().url((local == null ? CAS_CHECK_URL : local + "?user_id=") + userId);
+            if (local == null && (key == null || key.isBlank())) return CasStatus.UNAVAILABLE;
+            if (local == null) request.header("Authorization", "Bearer " + key.strip());
+            try (Response response = casClient.newCall(request.build()).execute()) {
+                if ((response.isSuccessful() || response.code() == 404) && response.body() != null) {
+                    status = casStatus(response.code(), casJson.readTree(response.body().string()));
                 }
             }
         } catch (Exception e) {
-            log.warn("CAS 检查失败,按未命中处理: uid={}, 原因: {}", userId, e.getMessage());
-            return false;
+            log.debug("CAS 检查暂不可用：uid={}", userId);
         }
-        if (casCache.size() >= CAS_CACHE_MAX_SIZE) {
-            casCache.clear();
+        if (status != CasStatus.UNAVAILABLE) {
+            synchronized (casCache) {
+                casCache.put(userId, new Lookup(status, now + 300));
+                if (casCache.size() > CAS_CACHE_MAX_SIZE) casCache.remove(casCache.keySet().iterator().next());
+            }
         }
-        casCache.put(userId, banned);
-        return banned;
+        return status;
+    }
+
+    static CasStatus casStatus(int http, JsonNode body) {
+        if (body == null || !body.path("ok").isBoolean()) return CasStatus.UNAVAILABLE;
+        if (http == 200 && body.path("ok").booleanValue() && body.path("result").isObject()) return CasStatus.BANNED;
+        int code = body.path("error_code").asInt(http == 404 ? 404 : 0);
+        if (!body.path("ok").booleanValue() && (http == 200 && (code == 0 || code == 404)
+                || http == 404 && code == 404)) return CasStatus.NOT_LISTED;
+        return CasStatus.UNAVAILABLE;
     }
 }

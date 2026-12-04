@@ -29,6 +29,7 @@ public class ReportInbox {
     private final AuditLogService audit;
     private final TimerDelete timer;
     @Autowired private ReportAlerts alerts;
+    @Autowired private AdminActionAlerts adminAlerts;
     private final Object[] decisionLocks = IntStream.range(0, 64).mapToObj(i -> new Object()).toArray();
     private LocalDate lastCleanup;
 
@@ -164,6 +165,7 @@ public class ReportInbox {
             Integer until = mute ? Math.toIntExact(now() + 3600) : null;
             if (!sanctions.apply(sender, source, report.target, mute, until, mute ? "REPORT_MUTE" : "REPORT_BAN",
                     "举报 #" + id + " · 操作者 " + actor, report.message)) return "Telegram 未确认处置，可重试。";
+            if (!mute && adminAlerts != null) adminAlerts.confirmed(group, actor, report.target);
             String state = mute ? "muted" : "banned";
             if (db.update("UPDATE moderator_report SET state=?,actor=?,updated_at=? WHERE group_id=? AND id=? AND state='pending'",
                     state, actor, now(), group, id) != 1) return "该举报已被更新。";

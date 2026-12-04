@@ -1,6 +1,7 @@
 package top.rezeguard.handleService;
 
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.telegram.telegrambots.meta.api.methods.groupadministration.ApproveChatJoinRequest;
@@ -31,6 +32,7 @@ public class JoinRequestInbox {
     private final JdbcTemplate db;
     private final CheckUser permissions;
     private final AuditLogService audit;
+    @Autowired private GroupResources community;
 
     public JoinRequestInbox(JdbcTemplate db, CheckUser permissions, AuditLogService audit) {
         this.db = db;
@@ -112,6 +114,11 @@ public class JoinRequestInbox {
         Request selected = find(group, requestId);
         if (selected == null) return "这条申请已更新或不存在，请刷新队列。";
         synchronized (lock(group, selected.user)) {
+            if (approve && community != null && community.entryEnabled(group)
+                    && !Boolean.TRUE.equals(db.query("SELECT state FROM join_request_gate WHERE group_id=? AND request_id=?",
+                    rs -> rs.next() && "verified".equals(rs.getString(1)), group, requestId))) {
+                return "申请者尚未通过门外风控和私聊验证。";
+            }
             String processing = approve ? "approving" : "declining";
             Request current = find(group, requestId);
             if (current == null) return "这条申请已更新或不存在，请刷新队列。";
