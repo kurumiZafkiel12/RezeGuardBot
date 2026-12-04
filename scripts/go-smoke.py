@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import socket
 import subprocess
 import tempfile
@@ -186,7 +187,7 @@ def smoke(args, mode):
         with socket.socket() as sock:
             sock.bind(('127.0.0.1', 0))
             port = sock.getsockname()[1]
-        config = dict(botConfig=dict(token=f'{BOT}:{uuid4().hex}', mode=mode, path='https://example.invalid/hook',
+        config = dict(botConfig=dict(token=f'{BOT}:{secrets.token_hex(18)[:35]}', mode=mode, path='https://example.invalid/hook',
                                      secretToken='Fixture_Webhook'))
         config_path = Path(temp) / 'config.json'
         config_path.write_text(json.dumps(config), encoding='utf-8')
