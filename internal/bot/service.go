@@ -311,6 +311,10 @@ func (s *Service) timeout(ctx context.Context, id int64) error {
 	return s.finishTimeout(final, v)
 }
 
+func isOrdinaryMode(mode string) bool {
+	return mode == "compute" || mode == "emoji" || mode == "joinChannel"
+}
+
 func (s *Service) confirmTimeoutUpdate(ctx context.Context, event *telego.ChatMemberUpdated) error {
 	if event.OldChatMember.MemberStatus() != telego.MemberStatusMember {
 		return nil
@@ -321,7 +325,7 @@ func (s *Service) confirmTimeoutUpdate(ctx context.Context, event *telego.ChatMe
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
-	if err != nil || v.State != "applying" || v.Mode != "compute" || event.Date < v.Deadline {
+	if err != nil || v.State != "applying" || !isOrdinaryMode(v.Mode) || event.Date < v.Deadline {
 		return err
 	}
 	return s.finishTimeout(ctx, v)
@@ -371,7 +375,7 @@ func (s *Service) message(ctx context.Context, msg *telego.Message, edited bool)
 			return s.openHigh(ctx, msg.From.ID, payload)
 		}
 		if strings.TrimSpace(msg.Text) == "/start" {
-			return s.sendText(ctx, msg.Chat.ID, "RezeGuardBot "+config.Version+"。群内处罚通知可打开申诉入口。")
+			return s.sendStartMenu(ctx, msg.Chat.ID)
 		}
 		return nil
 	}
@@ -682,10 +686,35 @@ func (s *Service) decide(ctx context.Context, q *telego.CallbackQuery, id int64,
 	if err := s.Store.Decide(final, c, actor, allow, result); err != nil {
 		return "", err
 	}
-	_, _ = s.API.EditMessageReplyMarkup(ctx, &telego.EditMessageReplyMarkupParams{
-		ChatID: chat(origin), MessageID: q.Message.GetMessageID(), ReplyMarkup: keyboard(),
-	})
+	cards, err := s.Store.AppealCards(final, id)
+	if err != nil || len(cards) == 0 {
+		cards = []storage.NoticeCard{{Chat: origin, Message: q.Message.GetMessageID()}}
+	}
+	for _, card := range cards {
+		_, _ = s.API.EditMessageReplyMarkup(ctx, &telego.EditMessageReplyMarkupParams{
+			ChatID: chat(card.Chat), MessageID: card.Message, ReplyMarkup: keyboard(),
+		})
+	}
 	return result, nil
+}
+
+func (s *Service) sendStartMenu(ctx context.Context, user int64) error {
+	text := fmt.Sprintf("RezeGuardBot %s\n\n"+
+		"• 群管理员点过本私聊后，即可自动接收群内申诉与举报卡片。\n"+
+		"• 群内常用设置：/verification、/trust、/untrust、/dryrun、/logchannel、/govern、/rule。", config.Version)
+	rows := [][]telego.InlineKeyboardButton{
+		{{Text: "🧪 体验验证方式", CallbackData: "pv:menu"}},
+	}
+	if s.Username != "" {
+		rows = append([][]telego.InlineKeyboardButton{
+			{{Text: "➕ 拉机器人进群（管理员）", URL: fmt.Sprintf("https://t.me/%s?startgroup=true&admin=restrict_members+delete_messages+invite_users+pin_messages", s.Username)}},
+		}, rows...)
+	}
+	_, err := s.API.SendMessage(ctx, &telego.SendMessageParams{
+		ChatID: chat(user), Text: text,
+		ReplyMarkup: &telego.InlineKeyboardMarkup{InlineKeyboard: rows},
+	})
+	return err
 }
 
 func (s *Service) markExternalChange(ctx context.Context, change *telego.ChatMemberUpdated) error {

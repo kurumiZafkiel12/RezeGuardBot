@@ -32,6 +32,11 @@ type Notice struct {
 	Tries          int
 }
 
+type NoticeCard struct {
+	Chat    int64
+	Message int
+}
+
 type Repository interface {
 	TextRules(context.Context, int64) (TextRules, error)
 	SetTextRule(context.Context, int64, TextRule, string) error
@@ -85,7 +90,9 @@ type Repository interface {
 	SetGroupOption(context.Context, int64, string, string, string) error
 	Group(context.Context, int64) (Group, error)
 	Trusted(context.Context, int64, int64) (bool, error)
+	SetTrusted(context.Context, int64, int64, bool) error
 	DryRun(context.Context, int64) (bool, error)
+	SetDryRun(context.Context, int64, bool) error
 	AdMatch(context.Context, int64, string, bool) (string, string, error)
 	RememberPrivate(context.Context, int64) error
 	CanNotify(context.Context, int64) (bool, error)
@@ -111,6 +118,7 @@ type Repository interface {
 	Supersede(context.Context, int64, int64, int64) error
 	OpenAppeal(context.Context, Case, int64, []int64, string) error
 	IsAppealCard(context.Context, int64, int64, int) (bool, error)
+	AppealCards(context.Context, int64) ([]NoticeCard, error)
 	Decide(context.Context, Case, int64, bool, string) error
 	Notices(context.Context, int64) ([]Notice, error)
 	ClaimNotice(context.Context, Notice, int64) (bool, error)

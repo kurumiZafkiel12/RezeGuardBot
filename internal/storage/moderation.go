@@ -29,6 +29,8 @@ var moderationSchema = []string{
 	`CREATE TABLE IF NOT EXISTS group_blocked_sticker_sets(group_id BIGINT NOT NULL,set_name VARCHAR(128) NOT NULL,PRIMARY KEY(group_id,set_name)) ENGINE=InnoDB`,
 	`CREATE TABLE IF NOT EXISTS group_p0_chat_lock(group_id BIGINT PRIMARY KEY,previous_permissions TEXT NOT NULL,state VARCHAR(16) NOT NULL) ENGINE=InnoDB`,
 	`CREATE TABLE IF NOT EXISTS governance_feed(group_id BIGINT PRIMARY KEY,channel_id BIGINT NOT NULL,cursor_id BIGINT NOT NULL DEFAULT 0) ENGINE=InnoDB`,
+	`CREATE TABLE IF NOT EXISTS group_trusted_users(group_id BIGINT NOT NULL,user_id BIGINT NOT NULL,PRIMARY KEY(group_id,user_id)) ENGINE=InnoDB`,
+	`CREATE TABLE IF NOT EXISTS group_moderation_dry_run(group_id BIGINT PRIMARY KEY) ENGINE=InnoDB`,
 }
 
 func (m MySQL) SetGroupOption(ctx context.Context, group int64, name, option, value string) error {
@@ -86,6 +88,22 @@ func (m MySQL) SetSticker(ctx context.Context, group int64, name string, block b
 		stmt = "INSERT IGNORE INTO group_blocked_sticker_sets(group_id,set_name) VALUES(?,?)"
 	}
 	_, err := m.DB.ExecContext(ctx, stmt, group, name)
+	return err
+}
+func (m MySQL) SetTrusted(ctx context.Context, group, user int64, trusted bool) error {
+	stmt := "DELETE FROM group_trusted_users WHERE group_id=? AND user_id=?"
+	if trusted {
+		stmt = "INSERT IGNORE INTO group_trusted_users(group_id,user_id) VALUES(?,?)"
+	}
+	_, err := m.DB.ExecContext(ctx, stmt, group, user)
+	return err
+}
+func (m MySQL) SetDryRun(ctx context.Context, group int64, enabled bool) error {
+	stmt := "DELETE FROM group_moderation_dry_run WHERE group_id=?"
+	if enabled {
+		stmt = "INSERT IGNORE INTO group_moderation_dry_run(group_id) VALUES(?)"
+	}
+	_, err := m.DB.ExecContext(ctx, stmt, group)
 	return err
 }
 func (m MySQL) ReadChatLock(ctx context.Context, group int64) (ChatLock, error) {

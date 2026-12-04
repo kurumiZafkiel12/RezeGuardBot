@@ -75,6 +75,9 @@ func (s *Service) previewCallback(ctx context.Context, q *telego.CallbackQuery) 
 	answer := "请使用最新的预览题。"
 	var err error
 	switch op {
+	case "menu":
+		err = s.previewMenu(ctx, q.From.ID)
+		answer = "已打开验证预览菜单。"
 	case "compute", "emoji", "channel", "keypad":
 		err = s.previewQuestion(ctx, q.From.ID, op)
 		answer = "已打开预览。"

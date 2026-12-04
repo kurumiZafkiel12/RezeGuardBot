@@ -391,6 +391,23 @@ func (m MySQL) IsAppealCard(ctx context.Context, id, chat int64, message int) (b
 	return found, err
 }
 
+func (m MySQL) AppealCards(ctx context.Context, id int64) ([]NoticeCard, error) {
+	rows, err := m.DB.QueryContext(ctx, "SELECT chat_id,message_id FROM reze_notice WHERE case_id=? AND event='appeal' AND state='sent' AND message_id>0", id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var cards []NoticeCard
+	for rows.Next() {
+		var card NoticeCard
+		if err := rows.Scan(&card.Chat, &card.Message); err != nil {
+			return nil, err
+		}
+		cards = append(cards, card)
+	}
+	return cards, rows.Err()
+}
+
 func (m MySQL) Notices(ctx context.Context, now int64) ([]Notice, error) {
 	rows, err := m.DB.QueryContext(ctx, `SELECT id,case_id,chat_id,event,body,tries FROM reze_notice
 		WHERE state='queued' AND next_at<=? ORDER BY next_at,id LIMIT 24`, now)

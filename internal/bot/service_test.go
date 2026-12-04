@@ -42,3 +42,29 @@ func TestAppealRestrictionIdentity(t *testing.T) {
 		}
 	})
 }
+
+func TestOrdinaryVerificationModes(t *testing.T) {
+	for _, mode := range []string{"compute", "emoji", "joinChannel"} {
+		if !isOrdinaryMode(mode) {
+			t.Fatalf("expected %s to be ordinary 90s mode", mode)
+		}
+	}
+	for _, mode := range []string{"highDefense", "off", ""} {
+		if isOrdinaryMode(mode) {
+			t.Fatalf("did not expect %s to be ordinary 90s mode", mode)
+		}
+	}
+}
+
+func TestTrustAndDryRunPermissions(t *testing.T) {
+	restrictAdmin := &telego.ChatMemberAdministrator{CanRestrictMembers: true}
+	deleteOnlyAdmin := &telego.ChatMemberAdministrator{CanDeleteMessages: true}
+	for _, cmd := range []string{"/trust", "/untrust", "/dryrun"} {
+		if !permitted(restrictAdmin, cmd) {
+			t.Fatalf("expected restrict admin to be permitted for %s", cmd)
+		}
+		if permitted(deleteOnlyAdmin, cmd) {
+			t.Fatalf("did not expect delete-only admin to be permitted for %s", cmd)
+		}
+	}
+}

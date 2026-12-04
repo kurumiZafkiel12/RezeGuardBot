@@ -160,7 +160,7 @@ func (s *Service) command(ctx context.Context, msg *telego.Message) (bool, error
 	}
 	switch command {
 	case "/mute", "/dmute", "/ban", "/dban", "/kick", "/unmute", "/unban", "/tempban",
-		"/lockall", "/unlockall", "/slowmode", "/bansticker", "/unbansticker", "/files", "/info", "/logchannel", "/govern", "/governance", "/cleanup", "/reportmode", "/verification", "/rule":
+		"/lockall", "/unlockall", "/slowmode", "/bansticker", "/unbansticker", "/files", "/info", "/logchannel", "/govern", "/governance", "/cleanup", "/reportmode", "/verification", "/rule", "/trust", "/untrust", "/dryrun":
 	default:
 		return false, nil
 	}
@@ -246,6 +246,21 @@ func (s *Service) command(ctx context.Context, msg *telego.Message) (bool, error
 		}
 	case "/lockall", "/unlockall":
 		return true, s.changeChatLock(ctx, group, actor, command == "/lockall")
+	case "/dryrun":
+		if len(args) != 1 || (args[0] != "on" && args[0] != "off") {
+			return reply("用法：/dryrun on|off")
+		}
+		if err := s.Store.SetDryRun(ctx, group, args[0] == "on"); err != nil {
+			return true, err
+		}
+	case "/trust", "/untrust":
+		user, _ := moderationTarget(msg, args)
+		if user == 0 {
+			return reply("请回复目标消息，或指定用户 ID。")
+		}
+		if err := s.Store.SetTrusted(ctx, group, user, command == "/trust"); err != nil {
+			return true, err
+		}
 	default:
 		user, rest := moderationTarget(msg, args)
 		if user == 0 {
