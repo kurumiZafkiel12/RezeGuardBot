@@ -24,6 +24,7 @@ class EditedMessageRoutingTest {
     @Mock private ThreadPoolTaskExecutor threadPoolTaskExecutor;
     @Mock private GroupInfoService groupInfoService;
     @Mock private GroupContentModeration groupContentModeration;
+    @Mock private top.rezeguard.handleService.GovernanceContent governanceContent;
     @Mock private GroupGuardPolicyService groupGuardPolicyService;
     @Mock private SuperAntiAdService superAntiAdService;
     @Mock private QuickModerationCommands quickModerationCommands;

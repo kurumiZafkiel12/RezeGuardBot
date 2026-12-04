@@ -66,6 +66,8 @@ public class CommonFunction {
     @Autowired private SuperAntiAdService superAntiAdService;
     @Autowired private GroupContentModeration groupContentModeration;
     @Autowired private QuickModerationCommands quickModerationCommands;
+    @Autowired private GovernanceCallbacks governanceCallbacks;
+    @Autowired private GovernanceContent governanceContent;
 
     @Autowired
     private EmojiCaptchaService emojiCaptchaService;
@@ -293,7 +295,7 @@ public class CommonFunction {
 
                     if (groupContentModeration.enforceAttachments(sender, update)) return;
                     if (update.hasEditedMessage()) {
-                        if (!groupGuardPolicyService.checkAndEnforce(sender, update)
+                        if (!governanceContent.check(sender, update) && !groupGuardPolicyService.checkAndEnforce(sender, update)
                                 && !superAntiAdService.checkAndEnforce(sender, update)) {
                             checkModerationRules(sender, update);
                         }
@@ -320,6 +322,7 @@ public class CommonFunction {
                         }
                     }
                     if (quickModerationCommands.handle(sender, update.getMessage())
+                            || governanceCallbacks.command(sender, update.getMessage())
                             || groupContentModeration.enforceSlowMode(sender, update)) return;
                     antiFloodService.checkFlood(sender, update);
                     if (update.getMessage().hasText()) {
@@ -342,7 +345,7 @@ public class CommonFunction {
                         if (pendingVerificationGuard.check(sender, update)) {
                             return;
                         }
-                        if (groupGuardPolicyService.checkAndEnforce(sender, update)
+                        if (governanceContent.check(sender, update) || groupGuardPolicyService.checkAndEnforce(sender, update)
                                 || superAntiAdService.checkAndEnforce(sender, update)) {
                             return;
                         }
@@ -368,7 +371,7 @@ public class CommonFunction {
                     if (pendingVerificationGuard.check(sender, update)) {
                         return;
                     }
-                    if (groupGuardPolicyService.checkAndEnforce(sender, update)
+                    if (governanceContent.check(sender, update) || groupGuardPolicyService.checkAndEnforce(sender, update)
                             || superAntiAdService.checkAndEnforce(sender, update)) {
                         return;
                     }
@@ -481,7 +484,12 @@ public class CommonFunction {
                 }
 
                 if (update.hasCallbackQuery()) {
-                    botHelper.handleCallbackQuery(sender, update);
+                    String data = update.getCallbackQuery().getData();
+                    if (data != null && data.startsWith("gov:")) {
+                        governanceCallbacks.handle(sender, update);
+                    } else {
+                        botHelper.handleCallbackQuery(sender, update);
+                    }
                 }
             } catch (TelegramApiException e) {
                 throw new RuntimeException(e);

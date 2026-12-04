@@ -27,6 +27,8 @@ public class GroupCommands {
                 new BotCommand("testverify", "在私聊预览验证方式"),
                 new BotCommand("warnretry", "重试已达门槛的警告处罚（管理员）"),
                 new BotCommand("ban", "封禁成员，支持 10m、2h、1d"),
+                new BotCommand("tempban", "临时封禁成员，到期自动恢复"),
+                new BotCommand("governance", "设置日志频道及高级防垃圾（群主）"),
                 new BotCommand("dban", "删除原消息并封禁"),
                 new BotCommand("unban", "解除封禁"),
                 new BotCommand("mute", "禁言成员，支持 10m、2h、1d"),

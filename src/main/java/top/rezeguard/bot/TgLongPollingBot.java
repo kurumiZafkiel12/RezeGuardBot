@@ -9,6 +9,9 @@ import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
 
 @Component
 public class TgLongPollingBot extends TelegramLongPollingBot {
+    public TgLongPollingBot() {
+        super(TelegramOptions.create());
+    }
 
     private String botName;
     private String botToken;

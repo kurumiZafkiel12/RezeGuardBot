@@ -1,6 +1,7 @@
 package top.rezeguard.handleService;
 
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.telegram.telegrambots.meta.api.methods.groupadministration.BanChatMember;
 import org.telegram.telegrambots.meta.api.methods.groupadministration.GetChatMember;
 import org.telegram.telegrambots.meta.api.methods.groupadministration.RestrictChatMember;
@@ -32,7 +33,7 @@ import java.util.Set;
 
 @Service
 public class QuickModerationCommands {
-    private static final Set<String> TARGET_COMMANDS = Set.of("ban", "dban", "mute", "dmute", "unban", "unmute", "kick", "info");
+    private static final Set<String> TARGET_COMMANDS = Set.of("ban", "dban", "tempban", "mute", "dmute", "unban", "unmute", "kick", "info");
     private static final Set<String> LEGACY_MENTIONS = Set.of("ban", "mute", "unban", "unmute");
     private static final Set<String> GROUP_COMMANDS = Set.of("lockall", "unlockall", "slowmode", "bansticker", "unbansticker");
     private static final DateTimeFormatter JOIN_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss VV")
@@ -46,6 +47,7 @@ public class QuickModerationCommands {
     private final GlobalBanService globalBans;
     private final AuditLogService audit;
     private final TimerDelete timer;
+    @Autowired private ManagedSanctions sanctions;
 
     public QuickModerationCommands(CheckUser users, GroupControlStore controls, GroupChatLock chatLock,
                                    GroupGuardPolicyService guard, AdminModerationCommands warnings, BotRecordService records,
@@ -168,12 +170,14 @@ public class QuickModerationCommands {
         if ("unban".equals(command)) {
             if (!Boolean.TRUE.equals(sender.execute(UnbanChatMember.builder().chatId(group).userId(user)
                     .onlyIfBanned(true).build()))) return "Telegram 未确认解封。";
+            if (sanctions != null) sanctions.clear(group, user, false);
             record(message, user, "ADMIN_UNBAN", "解除封禁", evidence);
             return "已解除封禁，成员可以重新加入。";
         }
         if ("unmute".equals(command)) {
             if (!"restricted".equals(member.getStatus())) return "该成员当前没有单独的发言限制。";
             if (!restrict(sender, group, user, null, true)) return "Telegram 未确认解禁。";
+            if (sanctions != null) sanctions.clear(group, user, true);
             record(message, user, "ADMIN_UNMUTE", "解除发言限制", evidence);
             return "已解除单独的发言限制。";
         }
@@ -198,17 +202,22 @@ public class QuickModerationCommands {
         boolean hasDuration = option[0].matches("[0-9].*") || option[0].matches("[+-][0-9].*");
         boolean explicitPermanent = "perm".equalsIgnoreCase(option[0]);
         int duration = hasDuration ? durationSeconds(option[0]) : 0;
+        if ("tempban".equals(command) && !hasDuration) return "请指定临时封禁时长，例如 /tempban 10m。";
         String reason = hasDuration || explicitPermanent ? (option.length == 2 ? option[1] : "") : remaining;
         Integer until = duration == 0 ? null : Math.toIntExact(Instant.now().getEpochSecond() + duration);
         boolean mute = command.endsWith("mute");
         if (mute && !message.getChat().isSuperGroupChat()) return "成员禁言适用于超级群组。";
-        boolean applied = mute ? restrict(sender, group, user, until, false)
+        String action = mute ? "禁言" : "封禁";
+        String length = duration == 0 ? "永久" : duration + " 秒";
+        String detail = length + action + (reason.isBlank() ? "" : " · " + reason);
+        String auditAction = mute ? "ADMIN_MUTE" : "tempban".equals(command) ? "ADMIN_TEMPBAN" : "ADMIN_BAN";
+        boolean applied = sanctions != null ? sanctions.apply(sender, group, user, mute, until, auditAction,
+                "操作者 " + message.getFrom().getId() + " · " + detail, evidence)
+                : mute ? restrict(sender, group, user, until, false)
                 : Boolean.TRUE.equals(sender.execute(BanChatMember.builder().chatId(group).userId(user).untilDate(until).build()));
         if (!applied) return "Telegram 未确认处置。";
 
-        String action = mute ? "禁言" : "封禁";
-        String length = duration == 0 ? "永久" : duration + " 秒";
-        record(message, user, mute ? "ADMIN_MUTE" : "ADMIN_BAN", length + action + (reason.isBlank() ? "" : " · " + reason), evidence);
+        if (sanctions == null) record(message, user, auditAction, detail, evidence);
         if (!delete) return "已" + action + " · " + length;
         try {
             if (Boolean.TRUE.equals(sender.execute(new DeleteMessage(group, evidence)))) {

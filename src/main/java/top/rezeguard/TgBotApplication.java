@@ -31,6 +31,9 @@ import top.rezeguard.handleService.ReportInbox;
 import top.rezeguard.handleService.PunishmentReview;
 import top.rezeguard.handleService.ReviewNotifications;
 import top.rezeguard.handleService.JoinRequestInbox;
+import top.rezeguard.handleService.GovernanceContent;
+import top.rezeguard.handleService.GovernanceFeed;
+import top.rezeguard.handleService.ManagedSanctions;
 import javax.annotation.PostConstruct;
 import javax.annotation.PreDestroy;
 import java.util.Arrays;
@@ -67,6 +70,9 @@ public class TgBotApplication implements CommandLineRunner {
     @Autowired private GroupChatLock groupChatLock;
     @Autowired private AdminModerationCommands adminModerationCommands;
     @Autowired private SuperAntiAdService superAntiAdService;
+    @Autowired private GovernanceFeed governanceFeed;
+    @Autowired private GovernanceContent governanceContent;
+    @Autowired private ManagedSanctions managedSanctions;
 
     private final List<String> allowed_Update = Arrays.asList("message", "edited_message", "channel_post", "edited_channel_post", "inline_query", "chosen_inline_result", "callback_query", "shipping_query", "pre_checkout_query", "poll", "poll_answer", "my_chat_member", "chat_member", "chat_join_request");
 
@@ -99,6 +105,9 @@ public class TgBotApplication implements CommandLineRunner {
         groupChatLock.initialize();
         adminModerationCommands.initialize();
         superAntiAdService.initialize();
+        governanceFeed.initialize();
+        governanceContent.initialize();
+        managedSanctions.initialize();
         if ("longPolling".equals(BaseInfo.getBotMode())) {
             tgLongPollingBot.setBotToken(BaseInfo.getBotToken());
             BaseInfo.setTelegramBotIdentity(tgLongPollingBot.execute(new GetMe()));
@@ -109,6 +118,8 @@ public class TgBotApplication implements CommandLineRunner {
             highDefenseVerification.startRetries(tgLongPollingBot);
             antiRaidService.startRecovery(tgLongPollingBot);
             reviewNotifications.start(tgLongPollingBot);
+            governanceFeed.start(tgLongPollingBot);
+            managedSanctions.start(tgLongPollingBot);
             log.info("longPolling模式已启动");
         } else if ("webhook".equals(BaseInfo.getBotMode())) {
             tgWebhookBot.setBotToken(BaseInfo.getBotToken());
@@ -122,6 +133,8 @@ public class TgBotApplication implements CommandLineRunner {
             highDefenseVerification.startRetries(tgWebhookBot);
             antiRaidService.startRecovery(tgWebhookBot);
             reviewNotifications.start(tgWebhookBot);
+            governanceFeed.start(tgWebhookBot);
+            managedSanctions.start(tgWebhookBot);
             log.info("webhook模式已启动");
         } else {
             throw new Exception("请将配置填写完整");

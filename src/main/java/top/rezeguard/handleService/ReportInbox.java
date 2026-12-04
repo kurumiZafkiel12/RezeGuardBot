@@ -1,6 +1,7 @@
 package top.rezeguard.handleService;
 
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
@@ -27,6 +28,7 @@ public class ReportInbox {
     private final GroupInfoService groups;
     private final AuditLogService audit;
     private final TimerDelete timer;
+    @Autowired private ReportAlerts alerts;
     private final Object[] decisionLocks = IntStream.range(0, 64).mapToObj(i -> new Object()).toArray();
     private LocalDate lastCleanup;
 
@@ -52,7 +54,9 @@ public class ReportInbox {
         String input = command.getText();
         if (input == null || command.getFrom() == null) return false;
         String[] tokens = input.trim().split("\\s+", 2);
-        if (!"/report".equalsIgnoreCase(tokens[0]) && !("/report@" + botName).equalsIgnoreCase(tokens[0])) return false;
+        boolean mention = "@admin".equalsIgnoreCase(tokens[0]) && command.getReplyToMessage() != null;
+        if (!mention && !"/report".equalsIgnoreCase(tokens[0])
+                && !("/report@" + botName).equalsIgnoreCase(tokens[0])) return false;
         long group = command.getChatId(), reporter = command.getFrom().getId();
         GroupInfo settings = groups.selAllByGroupId(Long.toString(group));
         Message target = command.getReplyToMessage();
@@ -63,7 +67,7 @@ public class ReportInbox {
                 || (target.getFrom() != null && reporter == target.getFrom().getId() && target.getSenderChat() == null)) {
             response = "请以个人身份回复需要举报的其他成员消息，再发送 /report。";
         } else {
-            response = submit(group, reporter, target, tokens.length == 2 ? tokens[1] : "");
+            response = submit(sender, group, reporter, target, tokens.length == 2 ? tokens[1] : "");
         }
         SendMessage notice = SendMessage.builder().chatId(Long.toString(group)).text(response)
                 .replyToMessageId(command.getMessageId()).allowSendingWithoutReply(true).build();
@@ -72,7 +76,16 @@ public class ReportInbox {
         return true;
     }
 
-    private synchronized String submit(long group, long reporter, Message target, String reason) {
+    private String submit(AbsSender sender, long group, long reporter, Message target, String reason) {
+        Submission submission;
+        synchronized (this) {
+            submission = save(group, reporter, target, reason);
+        }
+        if (submission.notifyId != null && alerts != null) alerts.send(sender, group, submission.notifyId, target);
+        return submission.message;
+    }
+
+    private Submission save(long group, long reporter, Message target, String reason) {
         long now = now();
         LocalDate today = LocalDate.now();
         if (!today.equals(lastCleanup)) {
@@ -81,22 +94,25 @@ public class ReportInbox {
         }
         Integer recent = db.queryForObject("SELECT COUNT(*) FROM moderator_report_vote WHERE reporter=? AND created_at>=?",
                 Integer.class, reporter, now - 60);
-        if (recent != null && recent >= 3) return "举报太频繁，请稍后再试。";
+        if (recent != null && recent >= 3) return new Submission("举报太频繁，请稍后再试。", null);
         Long targetId = target.getSenderChat() != null ? target.getSenderChat().getId()
                 : target.getFrom() == null ? null : target.getFrom().getId();
         db.update("INSERT INTO moderator_report(group_id,message_id,target_id,state,created_at)"
                 + " VALUES(?,?,?,'pending',?) ON DUPLICATE KEY UPDATE id=id", group, target.getMessageId(), targetId, now);
         Report entry = findByMessage(group, target.getMessageId());
-        if (!"pending".equals(entry.state)) return "该消息的举报已经进入处理流程。";
+        if (!"pending".equals(entry.state)) return new Submission("该消息的举报已经进入处理流程。", null);
         String bounded = reason.codePoints().limit(200).collect(StringBuilder::new, StringBuilder::appendCodePoint,
                 StringBuilder::append).toString();
         int added = db.update("INSERT IGNORE INTO moderator_report_vote(report_id,reporter,reason,created_at)"
                 + " SELECT id,?,?,? FROM moderator_report WHERE id=? AND state='pending'", reporter, bounded, now, entry.id);
-        if (added == 0) return "你已经举报过，或该举报已进入处理流程。";
+        if (added == 0) return new Submission("你已经举报过，或该举报已进入处理流程。", null);
         audit.record(Long.toString(group), Long.toString(reporter), "REPORT_SUBMITTED",
                 "举报 #" + entry.id, null, target.getMessageId());
-        return "已提交举报 #" + entry.id + "，等待管理员处理。";
+        return new Submission("已提交举报 #" + entry.id + "，等待管理员处理。",
+                alerts != null && count(entry.id) == 1 ? entry.id : null);
     }
+
+    private record Submission(String message, Long notifyId) {}
 
     private Report findByMessage(long group, int message) {
         return db.queryForObject("SELECT id,message_id,target_id,state,actor FROM moderator_report"
@@ -104,7 +120,7 @@ public class ReportInbox {
     }
 
     public List<Report> list(long group, boolean closed, long before) {
-        String statuses = closed ? "('deleted','missing','dismissed')" : "('pending','deleting')";
+        String statuses = closed ? "('deleted','missing','dismissed','muted','banned')" : "('pending','deleting')";
         return db.query("SELECT id,message_id,target_id,state,actor FROM moderator_report WHERE group_id=?"
                 + " AND id<? AND state IN " + statuses + " ORDER BY id DESC LIMIT 9", this::read, group, before);
     }
@@ -134,6 +150,27 @@ public class ReportInbox {
     public String decide(AbsSender sender, long group, long id, long actor, boolean delete) {
         synchronized (decisionLocks[Math.floorMod(Long.hashCode(id), decisionLocks.length)]) {
             return decideLocked(sender, group, id, actor, delete);
+        }
+    }
+
+    String decideSanction(AbsSender sender, long group, long id, long actor, boolean mute,
+                          ManagedSanctions sanctions, top.rezeguard.utils.CheckUser users) throws TelegramApiException {
+        synchronized (decisionLocks[Math.floorMod(Long.hashCode(id), decisionLocks.length)]) {
+            Report report = find(group, id);
+            if (report == null || !"pending".equals(report.state)) return "找不到待处理的举报。";
+            String source = Long.toString(group);
+            if (report.target == null || report.target <= 0 || report.target == actor
+                    || users.isLiveGroupAdministrator(sender, source, report.target)) return "该目标无法处置。";
+            Integer until = mute ? Math.toIntExact(now() + 3600) : null;
+            if (!sanctions.apply(sender, source, report.target, mute, until, mute ? "REPORT_MUTE" : "REPORT_BAN",
+                    "举报 #" + id + " · 操作者 " + actor, report.message)) return "Telegram 未确认处置，可重试。";
+            String state = mute ? "muted" : "banned";
+            if (db.update("UPDATE moderator_report SET state=?,actor=?,updated_at=? WHERE group_id=? AND id=? AND state='pending'",
+                    state, actor, now(), group, id) != 1) return "该举报已被更新。";
+            String result = label(state);
+            audit.record(source, Long.toString(actor), "REPORT_DECIDED", "#" + id + " " + result, null, report.message);
+            notifyReporters(sender, id, result);
+            return result;
         }
     }
 
@@ -201,6 +238,8 @@ public class ReportInbox {
             case "deleted": return "目标消息已删除";
             case "missing": return "目标消息已不存在";
             case "dismissed": return "管理员已驳回";
+            case "muted": return "目标成员已禁言 1 小时";
+            case "banned": return "目标成员已封禁";
             default: return "待处理";
         }
     }

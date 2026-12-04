@@ -35,6 +35,7 @@ import java.util.Locale;
 @Slf4j
 @Service
 public class SuperAntiAdService {
+    @Autowired private ManagedSanctions managedSanctions;
     private static final int CUSTOM_EMOJI_SPAM_THRESHOLD = 5;
     private static final long MUTE_SECONDS = 3600L;
     private static final long REPEAT_WINDOW_MILLIS = 90_000L;
@@ -294,10 +295,8 @@ public class SuperAntiAdService {
 
         String actionNote = "已删除消息";
 
-        if (userId > 0 && "mute".equals(effectiveAction)
-                && restrictUser.restrictUser(sender, userId, groupId, MUTE_SECONDS)) {
+        if (userId > 0 && "mute".equals(effectiveAction) && muteForAd(sender, msg, groupId, userId, hit.reason)) {
             actionNote = "已删除消息并禁言 1 小时";
-            audit.record(groupId, Long.toString(userId), "ANTIAD_MUTE", hit.reason, null, msg.getMessageId());
         } else if (userId > 0 && "warn".equals(effectiveAction) && adminCommands != null) {
             String warnSummary = adminCommands.recordAutomatedWarning(sender, groupId, userId, hit.reason, msg.getMessageId());
             actionNote = "已删除消息并" + warnSummary;
@@ -322,6 +321,22 @@ public class SuperAntiAdService {
         }
         timerDelete.sendTimedMessage(sender, notice, 12);
         return true;
+    }
+
+    private boolean muteForAd(AbsSender sender, Message message, String group, long user, String reason) {
+        try {
+            if (managedSanctions != null) {
+                int until = Math.toIntExact(java.time.Instant.now().getEpochSecond() + MUTE_SECONDS);
+                return managedSanctions.apply(sender, group, user, true, until, "ANTIAD_MUTE", reason, message.getMessageId());
+            }
+            if (restrictUser.restrictUser(sender, user, group, MUTE_SECONDS)) {
+                audit.record(group, Long.toString(user), "ANTIAD_MUTE", reason, null, message.getMessageId());
+                return true;
+            }
+        } catch (TelegramApiException e) {
+            log.warn("广告禁言未获确认：group={}, user={}", group, user, e);
+        }
+        return false;
     }
 
     Hit inspectMessage(Message msg, AntiAdPolicy policy, String groupId, User from, boolean isChannelMask) {
