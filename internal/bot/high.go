@@ -80,26 +80,16 @@ func (s *Service) openHigh(ctx context.Context, user int64, payload string) erro
 	if v.Prompt != 0 {
 		return s.sendText(ctx, user, "请使用当前私聊里的验证题。")
 	}
-	a, b := 7+rand.IntN(18), 4+rand.IntN(12)
-	values := []int{a + b - 3, a + b - 1, a + b, a + b + 2, a + b + 4, a + b + 6}
-	rand.Shuffle(len(values), func(i, j int) { values[i], values[j] = values[j], values[i] })
-	rows := make([][]telego.InlineKeyboardButton, 2)
-	for i, value := range values {
-		rows[i/3] = append(rows[i/3], telego.InlineKeyboardButton{
-			Text: strconv.Itoa(value), CallbackData: fmt.Sprintf("rv:%d:%d", id, value),
-		})
-	}
-	msg, err := s.API.SendMessage(ctx, &telego.SendMessageParams{
-		ChatID: chat(user), Text: fmt.Sprintf("高防验证，有效期 120 秒。%d + %d = ?", a, b),
-		ReplyMarkup: &telego.InlineKeyboardMarkup{InlineKeyboard: rows},
-	})
+	code := 100000 + rand.IntN(900000)
+	markup := keypadButtons(func(value string) string { return fmt.Sprintf("hk:%d:%s", id, value) })
+	msg, err := s.sendKeypad(ctx, user, strconv.Itoa(code), "高防验证，有效期 120 秒。请依次输入图片中的数字。", markup)
 	if err != nil {
 		return err
 	}
 	if msg == nil || msg.MessageID == 0 {
 		return errors.New("private challenge message was not confirmed")
 	}
-	return s.Store.SaveChallenge(ctx, id, msg.MessageID, a+b, deadline(highChallenge))
+	return s.Store.SaveChallenge(ctx, id, msg.MessageID, code, deadline(highChallenge))
 }
 
 func (s *Service) timeoutHigh(ctx context.Context, v storage.Verification) error {

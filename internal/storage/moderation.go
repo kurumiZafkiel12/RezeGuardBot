@@ -1,0 +1,153 @@
+package storage
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+)
+
+type Controls struct {
+	Files    string
+	Slow     int
+	Revision int64
+	Cleanup  bool
+}
+type Profile struct {
+	Joined            string
+	Violations, Flood int
+	Trusted, Banned   bool
+	Audit             []string
+}
+type ChatLock struct {
+	Permissions []byte
+	State       string
+}
+
+var moderationSchema = []string{
+	`CREATE TABLE IF NOT EXISTS group_p0_controls(group_id BIGINT PRIMARY KEY,file_mode VARCHAR(12) NOT NULL DEFAULT 'off',slow_seconds INT NOT NULL DEFAULT 0,slow_revision BIGINT NOT NULL DEFAULT 0) ENGINE=InnoDB`,
+	`CREATE TABLE IF NOT EXISTS group_blocked_sticker_sets(group_id BIGINT NOT NULL,set_name VARCHAR(128) NOT NULL,PRIMARY KEY(group_id,set_name)) ENGINE=InnoDB`,
+	`CREATE TABLE IF NOT EXISTS group_p0_chat_lock(group_id BIGINT PRIMARY KEY,previous_permissions TEXT NOT NULL,state VARCHAR(16) NOT NULL) ENGINE=InnoDB`,
+	`CREATE TABLE IF NOT EXISTS governance_feed(group_id BIGINT PRIMARY KEY,channel_id BIGINT NOT NULL,cursor_id BIGINT NOT NULL DEFAULT 0) ENGINE=InnoDB`,
+}
+
+func (m MySQL) SetGroupOption(ctx context.Context, group int64, name, option, value string) error {
+	name = clip(name, 50)
+	var assign string
+	switch option {
+	case "cleanup":
+		assign = "clearInfoFlag"
+	case "reports":
+		assign = "reportFlag"
+	case "verification":
+		if value == "off" {
+			_, err := m.DB.ExecContext(ctx, "UPDATE groupinfo SET intoGroupCheckFlag='close' WHERE groupId=?", groupKey(group))
+			return err
+		}
+		_, err := m.DB.ExecContext(ctx, "INSERT INTO groupinfo(groupId,groupName,captchaMode,intoGroupCheckFlag) VALUES(?,?,?,'open') ON DUPLICATE KEY UPDATE captchaMode=?,intoGroupCheckFlag='open'", groupKey(group), name, value, value)
+		return err
+	default:
+		return errors.New("invalid group option")
+	}
+	_, err := m.DB.ExecContext(ctx, "INSERT INTO groupinfo(groupId,groupName,"+assign+") VALUES(?,?,?) ON DUPLICATE KEY UPDATE "+assign+"=?", groupKey(group), name, value, value)
+	return err
+}
+
+func (m MySQL) Controls(ctx context.Context, group int64) (Controls, error) {
+	var c Controls
+	c.Files = "off"
+	err := m.DB.QueryRowContext(ctx, "SELECT file_mode,slow_seconds,slow_revision FROM group_p0_controls WHERE group_id=?", group).Scan(&c.Files, &c.Slow, &c.Revision)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return c, err
+	}
+	// The dedicated Java cleanup switch is independent of the generic welcome setting.
+	err = m.DB.QueryRowContext(ctx, "SELECT clearInfoFlag='open' FROM groupinfo WHERE groupId=? LIMIT 1", groupKey(group)).Scan(&c.Cleanup)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return c, err
+}
+func (m MySQL) SetControls(ctx context.Context, group int64, files string, slow int) error {
+	if files != "" {
+		_, err := m.DB.ExecContext(ctx, "INSERT INTO group_p0_controls(group_id,file_mode) VALUES(?,?) ON DUPLICATE KEY UPDATE file_mode=?", group, files, files)
+		return err
+	}
+	_, err := m.DB.ExecContext(ctx, "INSERT INTO group_p0_controls(group_id,slow_seconds) VALUES(?,?) ON DUPLICATE KEY UPDATE slow_revision=IF(slow_seconds<>?,slow_revision+1,slow_revision),slow_seconds=?", group, slow, slow, slow)
+	return err
+}
+func (m MySQL) BlockedSticker(ctx context.Context, group int64, name string) (bool, error) {
+	var result bool
+	err := m.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM group_blocked_sticker_sets WHERE group_id=? AND set_name=?)", group, name).Scan(&result)
+	return result, err
+}
+func (m MySQL) SetSticker(ctx context.Context, group int64, name string, block bool) error {
+	stmt := "DELETE FROM group_blocked_sticker_sets WHERE group_id=? AND set_name=?"
+	if block {
+		stmt = "INSERT IGNORE INTO group_blocked_sticker_sets(group_id,set_name) VALUES(?,?)"
+	}
+	_, err := m.DB.ExecContext(ctx, stmt, group, name)
+	return err
+}
+func (m MySQL) ReadChatLock(ctx context.Context, group int64) (ChatLock, error) {
+	var lock ChatLock
+	err := m.DB.QueryRowContext(ctx, "SELECT previous_permissions,state FROM group_p0_chat_lock WHERE group_id=?", group).Scan(&lock.Permissions, &lock.State)
+	return lock, err
+}
+func (m MySQL) BeginChatLock(ctx context.Context, group int64, permissions []byte) error {
+	_, err := m.DB.ExecContext(ctx, "INSERT INTO group_p0_chat_lock(group_id,previous_permissions,state) VALUES(?,?,'pending')", group, permissions)
+	return err
+}
+func (m MySQL) SetChatLock(ctx context.Context, group int64, state string) error {
+	if state == "" {
+		_, err := m.DB.ExecContext(ctx, "DELETE FROM group_p0_chat_lock WHERE group_id=?", group)
+		return err
+	}
+	_, err := m.DB.ExecContext(ctx, "UPDATE group_p0_chat_lock SET state=? WHERE group_id=?", state, group)
+	return err
+}
+func (m MySQL) AuditAction(ctx context.Context, group, user int64, action, reason string) error {
+	tx, err := m.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := audit(ctx, tx, group, user, action, reason); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+func (m MySQL) Profile(ctx context.Context, group, user int64) (Profile, error) {
+	var p Profile
+	err := m.DB.QueryRowContext(ctx, "SELECT joinTimestamp,violationCount,floodCount FROM botrecord WHERE groupId=? AND userId=? ORDER BY rid DESC LIMIT 1", groupKey(group), groupKey(user)).Scan(&p.Joined, &p.Violations, &p.Flood)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return p, err
+	}
+	p.Trusted, err = m.Trusted(ctx, group, user)
+	if err != nil {
+		return p, err
+	}
+	err = m.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM globalban WHERE userId=?)", groupKey(user)).Scan(&p.Banned)
+	if err != nil && !optional(err) {
+		return p, err
+	}
+	rows, err := m.DB.QueryContext(ctx, "SELECT COALESCE(action,''),COALESCE(reason,'') FROM auditlog WHERE groupId=? AND userId=? ORDER BY rid DESC LIMIT 5", groupKey(group), groupKey(user))
+	if err != nil {
+		return p, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var action, reason string
+		if err := rows.Scan(&action, &reason); err != nil {
+			return p, err
+		}
+		p.Audit = append(p.Audit, fmt.Sprintf("%s · %s", action, clip(reason, 120)))
+	}
+	return p, rows.Err()
+}
+
+func (m MySQL) RememberGroupMember(ctx context.Context, group, user, at int64) error {
+	_, err := m.DB.ExecContext(ctx, `INSERT INTO botrecord(groupId,userId,joinTimestamp)
+	SELECT ?,?,? WHERE NOT EXISTS(SELECT 1 FROM botrecord WHERE groupId=? AND userId=?)`,
+		groupKey(group), groupKey(user), groupKey(at), groupKey(group), groupKey(user))
+	return err
+}

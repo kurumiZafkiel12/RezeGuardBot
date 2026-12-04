@@ -22,10 +22,11 @@ import (
 	"github.com/kurumiZafkiel12/RezeGuardBot/internal/config"
 	"github.com/kurumiZafkiel12/RezeGuardBot/internal/storage"
 	"github.com/mymmrac/telego"
+	"github.com/mymmrac/telego/telegoapi"
 	"github.com/redis/go-redis/v9"
 )
 
-var allowedUpdates = []string{"message", "edited_message", "chat_member", "callback_query"}
+var allowedUpdates = []string{"message", "edited_message", "chat_member", "callback_query", "chat_join_request"}
 
 func main() {
 	defaultPath := os.Getenv("REZE_CONFIG")
@@ -89,17 +90,15 @@ func run(ctx context.Context, log *slog.Logger, path, addr string, check bool) e
 	if err := db.PingContext(startup); err != nil {
 		return errors.New("MySQL connection failed")
 	}
-	if !check {
-		if err := repo.Initialize(startup); err != nil {
-			return errors.New("MySQL schema initialization failed")
-		}
-	}
 	if err := repo.CheckLegacy(startup); err != nil {
 		return errors.New("legacy MySQL schema check failed")
 	}
 	if check {
 		fmt.Println("storage checks passed")
 		return nil
+	}
+	if err := repo.Initialize(startup); err != nil {
+		return errors.New("MySQL schema initialization failed")
 	}
 	client := &http.Client{
 		Timeout:       35 * time.Second,
@@ -123,7 +122,20 @@ func run(ctx context.Context, log *slog.Logger, path, addr string, check bool) e
 	if err != nil || self == nil || self.ID == 0 || self.Username == "" {
 		return errors.New("Telegram getMe failed")
 	}
-	svc := &bot.Service{API: api, Store: repo, Sessions: storage.Redis{Client: cache},
+	cas := bot.CAS{Key: os.Getenv("REZE_CAS_API_KEY"), Client: &http.Client{
+		Timeout: 4 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}
+	if cas.Key != "" {
+		cas.URL = "https://api.cas.chat/check"
+	}
+	if local := os.Getenv("REZE_CAS_LOCAL_API"); local != "" {
+		u, err := url.Parse(local)
+		if err != nil || u.Scheme != "http" || u.User != nil || !net.ParseIP(u.Hostname()).IsLoopback() || u.Path != "/cas/check" || u.RawQuery != "" || u.Fragment != "" {
+			return errors.New("invalid local CAS test endpoint")
+		}
+		cas.URL, cas.Key = local, ""
+	}
+	svc := &bot.Service{API: api, Store: repo, Sessions: storage.Redis{Client: cache}, CAS: cas,
 		Config: cfg, Log: log, Username: self.Username, SelfID: self.ID}
 	if cfg.Bot.Mode == "webhook" {
 		return serveWebhook(ctx, startup, svc, addr)
@@ -177,6 +189,10 @@ func dispatch(ctx context.Context, svc *bot.Service, update telego.Update) error
 	defer cancel()
 	if err := svc.Handle(ctx, update); err != nil {
 		svc.Log.Warn("Telegram update failed", "update", update.UpdateID, "error_type", fmt.Sprintf("%T", err))
+		var telegram *telegoapi.Error
+		if errors.As(err, &telegram) && (telegram.ErrorCode == 400 || telegram.ErrorCode == 403) {
+			return nil
+		}
 		return err
 	}
 	return nil

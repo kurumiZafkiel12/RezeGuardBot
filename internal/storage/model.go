@@ -21,6 +21,7 @@ type Verification struct {
 
 type Case struct {
 	ID, Group, User, Until, Created int64
+	Actor                           int64
 	Source, Kind, Reason, Name      string
 	State                           string
 }
@@ -32,6 +33,56 @@ type Notice struct {
 }
 
 type Repository interface {
+	TextRules(context.Context, int64) (TextRules, error)
+	SetTextRule(context.Context, int64, TextRule, string) error
+	EnqueueEntry(context.Context, int, Entry) error
+	Entry(context.Context, int64) (Entry, error)
+	LatestEntry(context.Context, Entry) (int64, error)
+	DueEntries(context.Context, int64) ([]Entry, error)
+	SetEntry(context.Context, Entry, string, int64, int) error
+	ScreenEntry(context.Context, int64, int64) (bool, string, error)
+	RecordRemoval(context.Context, int64, int64, int64, int64, int64) error
+	DueAlerts(context.Context, int64) ([]RemovalAlert, error)
+	FinishAlert(context.Context, RemovalAlert, int64) error
+	Community(context.Context, int64) (Community, error)
+	SetCommunity(context.Context, int64, string, any, int) error
+	Resource(context.Context, int64, string) (Resource, error)
+	Resources(context.Context, int64) ([]string, error)
+	SetResource(context.Context, int64, string, *Resource) error
+	Timed(context.Context, int64) ([]TimedMessage, error)
+	TrackTimed(context.Context, int64, int, int64, bool) error
+	FinishTimed(context.Context, TimedMessage, int64) error
+	KnownMembers(context.Context, int64) ([]int64, error)
+	ReportEnabled(context.Context, int64) (bool, error)
+	OpenReport(context.Context, Report, int64, string, []int64) error
+	Report(context.Context, int64) (Report, error)
+	IsReportCard(context.Context, int64, int64, int) (bool, error)
+	ResolveReport(context.Context, Report, int64, string) error
+	ContentPolicy(context.Context, int64) (ContentPolicy, error)
+	MatrixRaid(context.Context, int64, int64) (bool, error)
+	ActiveRaid(context.Context, int64) (int64, error)
+	RememberGroupMember(context.Context, int64, int64, int64) error
+	SetContentOption(context.Context, int64, string, any) error
+	SetLogChannel(context.Context, int64, int64) error
+	PendingAudit(context.Context, int64) ([]AuditDelivery, error)
+	ClaimAudit(context.Context, AuditDelivery, int64) (bool, error)
+	FinishAudit(context.Context, AuditDelivery, int) error
+	IsAuditCard(context.Context, int64, int64, int) (bool, error)
+	DueBans(context.Context, int64) ([]Case, error)
+	ResolveSanction(context.Context, Case, string, string) error
+	DueLegacyBans(context.Context, int64) ([]LegacySanction, error)
+	MatchLegacyBan(context.Context, LegacySanction) (bool, error)
+	ForgetLegacyBan(context.Context, LegacySanction) error
+	Controls(context.Context, int64) (Controls, error)
+	SetControls(context.Context, int64, string, int) error
+	BlockedSticker(context.Context, int64, string) (bool, error)
+	SetSticker(context.Context, int64, string, bool) error
+	ReadChatLock(context.Context, int64) (ChatLock, error)
+	BeginChatLock(context.Context, int64, []byte) error
+	SetChatLock(context.Context, int64, string) error
+	AuditAction(context.Context, int64, int64, string, string) error
+	Profile(context.Context, int64, int64) (Profile, error)
+	SetGroupOption(context.Context, int64, string, string, string) error
 	Group(context.Context, int64) (Group, error)
 	Trusted(context.Context, int64, int64) (bool, error)
 	DryRun(context.Context, int64) (bool, error)
@@ -46,9 +97,15 @@ type Repository interface {
 	SavePrompt(context.Context, int64, int) error
 	SaveEntry(context.Context, int64, int) error
 	SaveChallenge(context.Context, int64, int, int, int64) error
+	Keypad(context.Context, int64) (string, int, error)
+	SetKeypad(context.Context, int64, string, int) error
 	BeginTimeout(context.Context, int64) error
 	FinishVerification(context.Context, int64, string) error
 	Penalize(context.Context, Case, int64, string) (Case, error)
+	ReserveSanction(context.Context, Case) (Case, error)
+	ConfirmSanction(context.Context, Case, string) error
+	CurrentSanction(context.Context, int64, int64) (Case, error)
+	StartApproval(context.Context, Case, int64) error
 	Case(context.Context, int64) (Case, error)
 	LatestCase(context.Context, int64, int64) (int64, error)
 	Supersede(context.Context, int64, int64, int64) error
@@ -61,6 +118,8 @@ type Repository interface {
 }
 
 type Sessions interface {
+	Matrix(context.Context, string, int64, int) ([]MatrixHit, error)
 	LegacyCaptcha(context.Context, int64, int64) (int, int, error)
 	Claim(context.Context, string, time.Duration) (bool, error)
+	Slow(context.Context, string, string, time.Duration) (bool, error)
 }

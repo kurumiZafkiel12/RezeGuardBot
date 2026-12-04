@@ -21,14 +21,21 @@ import (
 const ordinaryWindow = 90 * time.Second
 
 type Service struct {
-	API      *telego.Bot
-	Store    storage.Repository
-	Sessions storage.Sessions
-	Config   config.Config
-	Log      *slog.Logger
-	Username string
-	SelfID   int64
-	memberMu [64]sync.Mutex
+	CAS         CAS
+	API         *telego.Bot
+	Store       storage.Repository
+	Sessions    storage.Sessions
+	Config      config.Config
+	Log         *slog.Logger
+	Username    string
+	SelfID      int64
+	memberMu    [64]sync.Mutex
+	groupLockMu sync.Mutex
+	reportMu    sync.Mutex
+	scanSlots   chan struct{}
+	scanOnce    sync.Once
+	previewMu   sync.Mutex
+	previews    map[int64]previewSession
 }
 
 func chat(id int64) telego.ChatID { return telego.ChatID{ID: id} }
@@ -41,17 +48,36 @@ func (s *Service) lock(group, user int64) func() {
 
 func (s *Service) Handle(ctx context.Context, update telego.Update) error {
 	switch {
+	case update.ChatJoinRequest != nil:
+		return s.queueEntry(ctx, update)
 	case update.ChatMember != nil:
 		event := update.ChatMember
 		if event.Chat.Type != telego.ChatTypeSupergroup || !s.Config.AllowsGroup(strconv.FormatInt(event.Chat.ID, 10)) ||
 			event.NewChatMember == nil || event.OldChatMember == nil {
 			return nil
 		}
+		if err := s.observeRemoval(ctx, event); err != nil {
+			return err
+		}
 		switch {
 		case event.NewChatMember.MemberStatus() == telego.MemberStatusMember && !event.OldChatMember.MemberIsMember():
-			return s.join(ctx, event.Chat.ID, event.Date, event.NewChatMember.MemberUser())
-		case event.From.ID == s.SelfID && owns(storage.Case{Kind: "mute"}, event.NewChatMember):
-			return s.confirmTimeoutUpdate(ctx, event)
+			user := event.NewChatMember.MemberUser()
+			if !user.IsBot {
+				if err := s.Store.RememberGroupMember(ctx, event.Chat.ID, user.ID, event.Date); err != nil {
+					return err
+				}
+			}
+			if err := s.join(ctx, event.Chat.ID, event.Date, user); err != nil {
+				return err
+			}
+			return s.welcome(ctx, event.Chat.ID, event.Chat.Title, user)
+		case event.From.ID == s.SelfID:
+			if owns(storage.Case{Kind: "mute"}, event.NewChatMember) {
+				if err := s.confirmTimeoutUpdate(ctx, event); err != nil {
+					return err
+				}
+			}
+			return s.observeOwnSanction(ctx, event)
 		case event.From.ID != s.SelfID && event.NewChatMember.MemberStatus() != telego.MemberStatusMember:
 			return s.markExternalChange(ctx, event)
 		}
@@ -70,9 +96,17 @@ func (s *Service) join(ctx context.Context, group, joined int64, user telego.Use
 		return nil
 	}
 	defer s.lock(group, user.ID)()
-	policy, err := s.Store.Group(ctx, group)
-	if err != nil || !policy.Verify || (policy.Mode != "compute" && policy.Mode != "highDefense") {
+	if handled, err := s.raidJoin(ctx, group, joined, user); handled || err != nil {
 		return err
+	}
+	policy, err := s.Store.Group(ctx, group)
+	if err != nil || !policy.Verify {
+		return err
+	}
+	switch policy.Mode {
+	case "compute", "highDefense", "emoji", "joinChannel":
+	default:
+		return nil
 	}
 	if trusted, err := s.Store.Trusted(ctx, group, user.ID); err != nil || trusted {
 		return err
@@ -103,9 +137,21 @@ func (s *Service) join(ctx context.Context, group, joined int64, user telego.Use
 		return s.joinHigh(ctx, group, joined, user)
 	}
 	a, b := 2+rand.IntN(8), 2+rand.IntN(8)
+	answer := a + b
+	if policy.Mode == "emoji" {
+		answer = rand.IntN(len(verificationEmojis))
+	}
+	var channel *telego.ChatFullInfo
+	if policy.Mode == "joinChannel" {
+		channel, err = s.linkedChannel(ctx, group)
+		if err != nil {
+			s.Log.Warn("linked channel verification unavailable", "group", group)
+			return nil
+		}
+	}
 	v, began, err := s.Store.Begin(ctx, storage.Verification{
 		Group: group, User: user.ID, Joined: joined, Deadline: deadline(ordinaryWindow),
-		Mode: policy.Mode, Name: user.FirstName, Answer: a + b,
+		Mode: policy.Mode, Name: user.FirstName, Answer: answer,
 	})
 	if err != nil || !began {
 		return err
@@ -117,10 +163,18 @@ func (s *Service) join(ctx context.Context, group, joined int64, user telego.Use
 		buttons = append(buttons, telego.InlineKeyboardButton{Text: strconv.Itoa(choice),
 			CallbackData: fmt.Sprintf("rv:%d:%d", v.ID, choice)})
 	}
-	sent, err := s.API.SendMessage(ctx, &telego.SendMessageParams{
-		ChatID: chat(group), Text: fmt.Sprintf("%s，请在 90 秒内完成验证：%d + %d = ?", user.FirstName, a, b),
-		ReplyMarkup: keyboard(buttons...),
-	})
+	prompt := fmt.Sprintf("%s，请在 90 秒内完成验证：%d + %d = ?", user.FirstName, a, b)
+	markup := keyboard(buttons...)
+	if policy.Mode == "emoji" {
+		prompt = fmt.Sprintf("%s，请在 90 秒内点选「%s」。", user.FirstName, verificationEmojis[answer].Name)
+		markup = emojiButtons(func(value int) string { return fmt.Sprintf("rv:%d:%d", v.ID, value) })
+	}
+	if policy.Mode == "joinChannel" {
+		prompt = fmt.Sprintf("%s，请在 90 秒内关注关联频道并点击完成验证。", user.FirstName)
+		markup = keyboard(telego.InlineKeyboardButton{Text: "关注频道", URL: "https://t.me/" + channel.Username},
+			telego.InlineKeyboardButton{Text: "完成验证", CallbackData: fmt.Sprintf("rv:%d:%d", v.ID, answer)})
+	}
+	sent, err := s.API.SendMessage(ctx, &telego.SendMessageParams{ChatID: chat(group), Text: prompt, ReplyMarkup: markup})
 	if err != nil || sent == nil {
 		s.Log.Warn("verification prompt not confirmed", "group", group, "session", v.ID, "telegram_code", code(err))
 		return s.Store.FinishVerification(ctx, v.ID, "cancelled")
@@ -160,8 +214,21 @@ func (s *Service) verify(ctx context.Context, query *telego.CallbackQuery, id in
 	if !policy.Verify || policy.Mode != v.Mode {
 		return "本群验证设置已有变更。", nil
 	}
-	if answer != v.Answer {
+	if answer != v.Answer || (v.Mode == "highDefense" && v.Answer >= 100000) {
 		return "答案有误。", nil
+	}
+	if v.Mode == "joinChannel" {
+		channel, err := s.linkedChannel(ctx, v.Group)
+		if err != nil {
+			return "目前无法核验关联频道。", nil
+		}
+		member, err := s.member(ctx, channel.ID, v.User)
+		if err != nil {
+			return "", err
+		}
+		if !member.MemberIsMember() {
+			return "请先关注本群关联频道。", nil
+		}
 	}
 	if v.Mode == "highDefense" {
 		current, err := s.member(ctx, v.Group, v.User)
@@ -280,6 +347,15 @@ func (s *Service) message(ctx context.Context, msg *telego.Message, edited bool)
 		if err := s.Store.RememberPrivate(ctx, msg.From.ID); err != nil {
 			return err
 		}
+		if strings.TrimSpace(msg.Text) == "/preview" {
+			return s.previewMenu(ctx, msg.From.ID)
+		}
+		if raw, ok := strings.CutPrefix(strings.TrimSpace(msg.Text), "/start p2rules_"); ok {
+			return s.privateRules(ctx, msg.From.ID, raw)
+		}
+		if raw, ok := strings.CutPrefix(strings.TrimSpace(msg.Text), "/rules "); ok {
+			return s.privateRules(ctx, msg.From.ID, raw)
+		}
 		if payload, ok := strings.CutPrefix(strings.TrimSpace(msg.Text), "/start appeal_"); ok {
 			id, err := strconv.ParseInt(payload, 10, 64)
 			if err != nil || id <= 0 {
@@ -303,6 +379,20 @@ func (s *Service) message(ctx context.Context, msg *telego.Message, edited bool)
 	if msg.Chat.Type != telego.ChatTypeSupergroup || !s.Config.AllowsGroup(strconv.FormatInt(group, 10)) {
 		return nil
 	}
+	if !edited {
+		if handled, err := s.communityMessage(ctx, msg); handled || err != nil {
+			return err
+		}
+		if handled, err := s.report(ctx, msg); handled || err != nil {
+			return err
+		}
+		if handled, err := s.command(ctx, msg); handled || err != nil {
+			return err
+		}
+	}
+	if handled, err := s.enforceControls(ctx, msg, edited); handled || err != nil {
+		return err
+	}
 	body := msg.Text
 	if body == "" {
 		body = msg.Caption
@@ -320,6 +410,12 @@ func (s *Service) moderate(ctx context.Context, msg *telego.Message, edited bool
 	}
 	trusted, err := s.Store.Trusted(ctx, group, user)
 	if err != nil || trusted {
+		return err
+	}
+	if handled, err := s.contentModeration(ctx, msg, body, edited); handled || err != nil {
+		return err
+	}
+	if handled, err := s.localRules(ctx, msg, body, edited); handled || err != nil {
 		return err
 	}
 	action, reason, err := s.Store.AdMatch(ctx, group, body, false)
@@ -359,22 +455,13 @@ func (s *Service) moderate(ctx context.Context, msg *telego.Message, edited bool
 	default:
 		return nil
 	}
-	c := storage.Case{Group: group, User: user, Created: time.Now().Unix(), Source: fmt.Sprintf("ad:%d", msg.MessageID),
-		Kind: action, Name: msg.From.FirstName, Reason: reason}
+	var until int64
 	if action == "mute" {
-		c.Until = time.Now().Add(time.Hour).Unix()
-		err = s.mute(ctx, group, user, c.Until, false)
-	} else {
-		err = s.API.BanChatMember(ctx, &telego.BanChatMemberParams{ChatID: chat(group), UserID: user})
+		until = time.Now().Add(time.Hour).Unix()
 	}
-	if err != nil {
-		return err
-	}
-	label := "禁言 1 小时"
-	if action == "ban" {
-		label = "封禁"
-	}
-	if _, err := s.Store.Penalize(ctx, c, 0, fmt.Sprintf("%s 因%s已被%s。", c.Name, reason, label)); err != nil {
+	c := storage.Case{Group: group, User: user, Created: time.Now().Unix(), Until: until,
+		Source: fmt.Sprintf("ad:%d", msg.MessageID), Kind: action, Name: msg.From.FirstName, Reason: reason}
+	if err := s.applySanction(ctx, c); err != nil {
 		return err
 	}
 	_ = s.API.DeleteMessage(ctx, &telego.DeleteMessageParams{ChatID: chat(group), MessageID: msg.MessageID})
@@ -382,6 +469,9 @@ func (s *Service) moderate(ctx context.Context, msg *telego.Message, edited bool
 }
 
 func (s *Service) callback(ctx context.Context, q *telego.CallbackQuery) error {
+	if strings.HasPrefix(q.Data, "pv:") {
+		return s.previewCallback(ctx, q)
+	}
 	if q.Message == nil {
 		return nil
 	}
@@ -395,6 +485,11 @@ func (s *Service) callback(ctx context.Context, q *telego.CallbackQuery) error {
 	}
 	var response string
 	switch parts[0] {
+	case "hk":
+		if len(parts) != 3 {
+			return nil
+		}
+		response, err = s.highKey(ctx, q, id, parts[2])
 	case "rv":
 		if len(parts) != 3 {
 			return nil
@@ -412,6 +507,21 @@ func (s *Service) callback(ctx context.Context, q *telego.CallbackQuery) error {
 			return nil
 		}
 		response, err = s.decide(ctx, q, id, parts[0] == "ry")
+	case "ru":
+		if len(parts) != 2 {
+			return nil
+		}
+		response, err = s.undoAudit(ctx, q, id)
+	case "rr":
+		if len(parts) != 3 {
+			return nil
+		}
+		response, err = s.decideReport(ctx, q, id, parts[2])
+	case "re":
+		if len(parts) != 3 {
+			return nil
+		}
+		response, err = s.entryAnswer(ctx, q, id, parts[2])
 	default:
 		return nil
 	}
@@ -537,7 +647,7 @@ func (s *Service) decide(ctx context.Context, q *telego.CallbackQuery, id int64,
 	if err != nil {
 		return "", err
 	}
-	if c.State != "appealed" {
+	if c.State != "appealed" && (c.State != "approving" || c.Actor != actor || !allow) {
 		return "该案件已处理或处罚已被替换。", nil
 	}
 	if c.Until > 0 && c.Until <= time.Now().Unix() {
@@ -556,18 +666,20 @@ func (s *Service) decide(ctx context.Context, q *telego.CallbackQuery, id int64,
 		if latest != c.ID || !owns(c, now) {
 			return "处罚状态已变化，请人工复核。", nil
 		}
-		if c.Kind == "mute" {
-			err = s.mute(ctx, c.Group, c.User, 0, true)
-			result = "申诉已通过，已恢复发言并清零违规和刷屏计数。"
-		} else {
-			err = s.API.UnbanChatMember(ctx, &telego.UnbanChatMemberParams{ChatID: chat(c.Group), UserID: c.User, OnlyIfBanned: true})
-			result = "申诉已通过，已解除封禁并清零违规和刷屏计数。"
+		if c.State == "appealed" {
+			if err := s.Store.StartApproval(ctx, c, actor); err != nil {
+				return "", err
+			}
 		}
+		err = s.releaseTelegram(ctx, c)
+		result = approvalNotice(c)
 		if err != nil {
 			return "Telegram 未确认解除处罚，请稍后重试。", nil
 		}
 	}
-	if err := s.Store.Decide(ctx, c, actor, allow, result); err != nil {
+	final, cancel := context.WithTimeout(context.WithoutCancel(ctx), 4*time.Second)
+	defer cancel()
+	if err := s.Store.Decide(final, c, actor, allow, result); err != nil {
 		return "", err
 	}
 	_, _ = s.API.EditMessageReplyMarkup(ctx, &telego.EditMessageReplyMarkupParams{
@@ -627,6 +739,8 @@ func (s *Service) RunJobs(ctx context.Context) {
 
 func (s *Service) tick(ctx context.Context) {
 	now := time.Now().Unix()
+	s.entryJobs(ctx, now)
+	s.sanctionJobs(ctx, now)
 	due, err := s.Store.Due(ctx, now)
 	if err != nil {
 		s.Log.Warn("verification queue lookup failed", "error_type", fmt.Sprintf("%T", err))
@@ -647,6 +761,7 @@ func (s *Service) tick(ctx context.Context) {
 		s.deliver(call, n)
 		cancel()
 	}
+	s.cleanupTimed(ctx, now)
 }
 
 func (s *Service) deliver(ctx context.Context, n storage.Notice) {
@@ -654,8 +769,27 @@ func (s *Service) deliver(ctx context.Context, n storage.Notice) {
 	if err != nil || !claimed {
 		return
 	}
+	allowed, err := s.noticeRecipient(ctx, n)
+	if err != nil || !allowed {
+		next := int64(0)
+		if err != nil {
+			next = time.Now().Unix() + 30
+		}
+		final, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer cancel()
+		if err := s.Store.FinishNotice(final, n, next, 0); err != nil {
+			s.Log.Warn("notice routing result not saved", "case", n.Case)
+		}
+		return
+	}
 	msg := &telego.SendMessageParams{ChatID: chat(n.Chat), Text: n.Text}
 	switch n.Event {
+	case "report":
+		msg.ReplyMarkup = keyboard(
+			telego.InlineKeyboardButton{Text: "删消息", CallbackData: fmt.Sprintf("rr:%d:delete", n.Case)},
+			telego.InlineKeyboardButton{Text: "禁言 1h", CallbackData: fmt.Sprintf("rr:%d:mute", n.Case)},
+			telego.InlineKeyboardButton{Text: "封禁", CallbackData: fmt.Sprintf("rr:%d:ban", n.Case)},
+			telego.InlineKeyboardButton{Text: "忽略", CallbackData: fmt.Sprintf("rr:%d:dismiss", n.Case)})
 	case "penalty":
 		msg.ReplyMarkup = keyboard(telego.InlineKeyboardButton{Text: "🛡️ 申诉", URL: fmt.Sprintf("https://t.me/%s?start=appeal_%d", s.Username, n.Case)})
 	case "appeal":
@@ -685,6 +819,35 @@ func (s *Service) deliver(ctx context.Context, n storage.Notice) {
 	}
 }
 
+func (s *Service) noticeRecipient(ctx context.Context, n storage.Notice) (bool, error) {
+	var group int64
+	switch n.Event {
+	case "appeal":
+		c, err := s.Store.Case(ctx, n.Case)
+		if err != nil || c.State != "appealed" {
+			return false, err
+		}
+		group = c.Group
+	case "report":
+		r, err := s.Store.Report(ctx, n.Case)
+		if err != nil || r.State != "pending" {
+			return false, err
+		}
+		group = r.Group
+	default:
+		return true, nil
+	}
+	if n.Chat < 0 {
+		channel, err := s.Store.LogChannel(ctx, group)
+		return channel == n.Chat, err
+	}
+	member, err := s.member(ctx, group, n.Chat)
+	if err != nil {
+		return false, err
+	}
+	return canDecide(member) || n.Event == "report" && permitted(member, "/files"), nil
+}
+
 func (s *Service) sendText(ctx context.Context, id int64, text string) error {
 	_, err := s.API.SendMessage(ctx, &telego.SendMessageParams{ChatID: chat(id), Text: text})
 	return err
@@ -701,13 +864,17 @@ func (s *Service) member(ctx context.Context, group, user int64) (telego.ChatMem
 func (s *Service) mute(ctx context.Context, group, user, until int64, allowed bool) error {
 	return s.API.RestrictChatMember(ctx, &telego.RestrictChatMemberParams{
 		ChatID: chat(group), UserID: user, UntilDate: until, UseIndependentChatPermissions: true,
-		Permissions: telego.ChatPermissions{
-			CanSendMessages: &allowed, CanSendAudios: &allowed, CanSendDocuments: &allowed, CanSendPhotos: &allowed,
-			CanSendVideos: &allowed, CanSendVideoNotes: &allowed, CanSendVoiceNotes: &allowed, CanSendPolls: &allowed,
-			CanSendOtherMessages: &allowed, CanAddWebPagePreviews: &allowed, CanChangeInfo: &allowed, CanInviteUsers: &allowed,
-			CanPinMessages: &allowed, CanManageTopics: &allowed, CanReactToMessages: &allowed, CanEditTag: &allowed,
-		},
+		Permissions: sendPermissions(allowed),
 	})
+}
+
+func sendPermissions(allowed bool) telego.ChatPermissions {
+	return telego.ChatPermissions{
+		CanSendMessages: &allowed, CanSendAudios: &allowed, CanSendDocuments: &allowed, CanSendPhotos: &allowed,
+		CanSendVideos: &allowed, CanSendVideoNotes: &allowed, CanSendVoiceNotes: &allowed, CanSendPolls: &allowed,
+		CanSendOtherMessages: &allowed, CanAddWebPagePreviews: &allowed, CanChangeInfo: &allowed, CanInviteUsers: &allowed,
+		CanPinMessages: &allowed, CanManageTopics: &allowed, CanReactToMessages: &allowed, CanEditTag: &allowed,
+	}
 }
 
 func canDecide(m telego.ChatMember) bool {

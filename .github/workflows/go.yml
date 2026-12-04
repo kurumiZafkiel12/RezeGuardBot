@@ -1,0 +1,25 @@
+name: Go verification
+
+on:
+  push:
+    branches: [go-rewrite, main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    container: golang:1.27.4-bookworm
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: go mod verify
+      - run: go vet ./...
+      - run: go test -race -count=1 ./...
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: docker build --tag rezeguardbot:verify .
+      - run: test "$(docker run --rm rezeguardbot:verify -version)" = 0.0.1
+      - run: MYSQL_ROOT_PASSWORD="$(openssl rand -hex 16)" docker compose config --quiet

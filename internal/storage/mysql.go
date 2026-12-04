@@ -16,7 +16,7 @@ import (
 type MySQL struct{ DB *sql.DB }
 
 const verifyFields = "id,group_id,user_id,joined_at,deadline,mute_until,mode,display_name,state,answer,prompt_id,entry_id"
-const caseFields = "id,group_id,user_id,until_at,created_at,source_key,kind,reason,display_name,state"
+const caseFields = "id,group_id,user_id,until_at,created_at,source_key,kind,reason,display_name,state,COALESCE(actor,0)"
 
 func (m MySQL) CheckLegacy(ctx context.Context) error {
 	// Check the exact legacy objects that are read or written, before accepting updates.
@@ -63,7 +63,21 @@ func (m MySQL) Initialize(ctx context.Context) error {
 			return err
 		}
 	}
-	return nil
+	schema := append(append([]string(nil), moderationSchema...), sanctionSchema...)
+	schema = append(schema, reportSchema...)
+	schema = append(schema, communitySchema...)
+	schema = append(schema, entrySchema...)
+	schema = append(schema, textRuleSchema...)
+	schema = append(schema, raidSchema...)
+	for _, ddl := range schema {
+		if _, err := m.DB.ExecContext(ctx, ddl); err != nil {
+			return err
+		}
+	}
+	if _, err := m.DB.ExecContext(ctx, contentSchema); err != nil {
+		return err
+	}
+	return m.migrateQueues(ctx)
 }
 
 func (m MySQL) Group(ctx context.Context, id int64) (Group, error) {
@@ -147,7 +161,7 @@ func (m MySQL) AdMatch(ctx context.Context, group int64, text string, bio bool) 
 }
 
 func (m MySQL) Supersede(ctx context.Context, group, user, eventAt int64) error {
-	_, err := m.DB.ExecContext(ctx, "UPDATE reze_case SET state='superseded' WHERE group_id=? AND user_id=? AND created_at<=? AND state IN ('open','appealed')",
+	_, err := m.DB.ExecContext(ctx, "UPDATE reze_case SET state='superseded' WHERE group_id=? AND user_id=? AND created_at<=? AND state IN ('applying','open','appealed','approving','rejected')",
 		group, user, eventAt)
 	return err
 }
@@ -238,6 +252,20 @@ func (m MySQL) SaveChallenge(ctx context.Context, id int64, msg, answer int, dea
 	return changed(res, err)
 }
 
+func (m MySQL) Keypad(ctx context.Context, id int64) (string, int, error) {
+	var guess string
+	var attempts int
+	err := m.DB.QueryRowContext(ctx, "SELECT guess,attempts FROM reze_high_keypad WHERE verification_id=?", id).Scan(&guess, &attempts)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return guess, attempts, err
+}
+func (m MySQL) SetKeypad(ctx context.Context, id int64, guess string, attempts int) error {
+	_, err := m.DB.ExecContext(ctx, "INSERT INTO reze_high_keypad(verification_id,guess,attempts) VALUES(?,?,?) ON DUPLICATE KEY UPDATE guess=?,attempts=?", id, guess, attempts, guess, attempts)
+	return err
+}
+
 func (m MySQL) FinishVerification(ctx context.Context, id int64, state string) error {
 	res, err := m.DB.ExecContext(ctx, "UPDATE reze_verify SET state=? WHERE id=? AND state IN ('pending','applying')", state, id)
 	return changed(res, err)
@@ -250,7 +278,7 @@ func (m MySQL) BeginTimeout(ctx context.Context, id int64) error {
 
 func readCase(row scanner) (Case, error) {
 	var c Case
-	err := row.Scan(&c.ID, &c.Group, &c.User, &c.Until, &c.Created, &c.Source, &c.Kind, &c.Reason, &c.Name, &c.State)
+	err := row.Scan(&c.ID, &c.Group, &c.User, &c.Until, &c.Created, &c.Source, &c.Kind, &c.Reason, &c.Name, &c.State, &c.Actor)
 	return c, err
 }
 
@@ -286,7 +314,7 @@ func (m MySQL) Penalize(ctx context.Context, c Case, verification int64, notice 
 	if err != nil {
 		return c, err
 	}
-	if err := audit(ctx, tx, c.Group, c.User, "GO_"+strings.ToUpper(c.Kind), c.Reason); err != nil {
+	if err := auditRef(ctx, tx, c.Group, c.User, "GO_"+strings.ToUpper(c.Kind), c.Reason, fmt.Sprintf("go-case:%d", c.ID)); err != nil {
 		return c, err
 	}
 	if err := enqueue(ctx, tx, c.ID, c.Group, "penalty", notice); err != nil {
@@ -331,10 +359,12 @@ func (m MySQL) Decide(ctx context.Context, c Case, actor int64, allow bool, body
 	}
 	defer tx.Rollback()
 	state := "rejected"
+	previous := "appealed"
 	if allow {
 		state = "approved"
+		previous = "approving"
 	}
-	res, err := tx.ExecContext(ctx, "UPDATE reze_case SET state=?,actor=? WHERE id=? AND state='appealed'", state, actor, c.ID)
+	res, err := tx.ExecContext(ctx, "UPDATE reze_case SET state=?,actor=? WHERE id=? AND state=?", state, actor, c.ID, previous)
 	if err := changed(res, err); err != nil {
 		return err
 	}
@@ -408,9 +438,7 @@ func enqueue(ctx context.Context, tx *sql.Tx, id, chat int64, kind, body string)
 }
 
 func audit(ctx context.Context, tx *sql.Tx, group, user int64, action, detail string) error {
-	_, err := tx.ExecContext(ctx, "INSERT INTO auditlog(groupId,userId,action,reason,createTime) VALUES(?,?,?,?,?)",
-		groupKey(group), groupKey(user), action, clip(detail, 500), time.Now().Format("2006-01-02 15:04:05"))
-	return err
+	return auditRef(ctx, tx, group, user, action, detail, "")
 }
 
 func changed(res sql.Result, err error) error {
