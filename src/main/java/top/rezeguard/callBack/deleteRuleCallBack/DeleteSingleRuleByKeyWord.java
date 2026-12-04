@@ -53,10 +53,14 @@ public class DeleteSingleRuleByKeyWord {
                             Arrays.stream(content.split("\\n{2,}"))
                                     .map(String::trim)
                                     .forEach(i -> {
-                                        String[] parts = i.split(" \\| ");
-                                        deleteGropuRuleMap.addRuleToGroup(deleteRuleCacheMap.getGroupIdForUser(userId), parts[0], parts[1]);
+                                        String[] parts = i.split(" \\| ", 2);
+                                        if (parts.length == 2 && parts[0].length() >= 5) {
+                                            deleteGropuRuleMap.addRuleToGroup(deleteRuleCacheMap.getGroupIdForUser(userId), parts[0], parts[1]);
+                                        }
                                     });
-                            keywordsFormat.setReplyText("⚠️当前页面最多显示匹配到的八条规则");
+                            keywordsFormat.setReplyText(top.rezeguard.utils.ManagementMenu.header("规则设置",
+                                    addRuleCacheMap.getGroupNameForUser(userId), addRuleCacheMap.getGroupIdForUser(userId))
+                                    + "当前页面最多显示匹配到的八条规则。");
                             for (Map.Entry<String, String> entry : deleteGropuRuleMap.getAllRulesFromGroupId(deleteRuleCacheMap.getGroupIdForUser(userId)).getUuidToRuleMap().entrySet()) {
                                 if (entry.getValue().split("===")[0].contains(userMessage)) {
                                     keywordsButtons.add(entry.getValue().split("===")[0] + "##" + entry.getKey().substring(0, 5));

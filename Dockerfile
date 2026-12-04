@@ -1,17 +1,22 @@
+# syntax=docker/dockerfile:1
 # 使用Maven + Eclipse Temurin 17基础镜像进行构建
 FROM maven:3.9.14-eclipse-temurin-17 AS build
 
 # 设置工作目录
 WORKDIR /app
 
-# 复制pom.xml
+# 限制构建期 Maven 内存，避免低配 VPS 触发 swap 卡顿
+ENV MAVEN_OPTS="-Xms128m -Xmx384m"
+
+# 先复制 pom.xml 并缓存依赖（pom.xml 未改动时后续升级直接秒过）
 COPY pom.xml .
+RUN --mount=type=cache,target=/root/.m2 mvn -B -q dependency:go-offline || true
 
 # 复制源代码
 COPY src/ src/
 
-# 执行Maven构建
-RUN mvn clean package
+# 执行 Maven 打包（测试已在开发机/CI 全量验证，容器构建跳过测试并复用 .m2 缓存）
+RUN --mount=type=cache,target=/root/.m2 mvn -B -DskipTests -Dmaven.test.skip=true package
 
 # 使用Eclipse Temurin 17运行时镜像
 FROM eclipse-temurin:17-jre-jammy

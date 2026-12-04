@@ -74,6 +74,15 @@ public class AddAutoReplyRule {
                                 }
                                 Object response = sendContent.createResponseMessage(update, new KeywordsFormat(waitRule), "html");
                                 transferResponse(sender, response);
+                            } else {
+                                KeywordsFormat failure = new KeywordsFormat();
+                                failure.setReplyText(top.rezeguard.utils.ManagementMenu.header("规则设置",
+                                        addRuleCacheMap.getGroupNameForUser(userId), addRuleCacheMap.getGroupIdForUser(userId))
+                                        + "保存失败，请重试。规则尚未添加。");
+                                failure.setKeywordsButtons(java.util.List.of("返回规则设置##backToAutoReply"));
+                                SendMessage response = (SendMessage) sendContent.createResponseMessage(update, failure, "html");
+                                int messageId = sender.execute(response).getMessageId();
+                                addRuleCacheMap.setSettingsMessage(update.getMessage().getFrom().getId(), messageId);
                             }
                         }
                     }
@@ -84,7 +93,9 @@ public class AddAutoReplyRule {
                 KeywordsFormat keywordsFormat = new KeywordsFormat();
                 keywordsButtons.add("🔎查看使用文档$$https://github.com/kurumiZafkiel12/RezeGuardBot");
                 keywordsButtons.add("◀️返回上一级##backToAutoReply");
-                keywordsFormat.setReplyText("⚡️<b>规则不合法，请重新添加！</b>⚡️\n当前群组：<b>" + addRuleCacheMap.getGroupNameForUser(userId) + "</b>\n当前群组ID：<b>" + addRuleCacheMap.getGroupIdForUser(userId) + "</b>\n当前可输入状态：<b>" + addRuleCacheMap.getKeywordsFlagForUser(userId) + "</b>️");
+                keywordsFormat.setReplyText(top.rezeguard.utils.ManagementMenu.header("规则设置",
+                        addRuleCacheMap.getGroupNameForUser(userId), addRuleCacheMap.getGroupIdForUser(userId))
+                        + "规则不合法，请重新添加。");
                 keywordsFormat.setKeywordsButtons(keywordsButtons);
                 SendMessage response = (SendMessage) sendContent.createResponseMessage(update, keywordsFormat, "html");
                 int messageId = sender.execute(response).getMessageId();

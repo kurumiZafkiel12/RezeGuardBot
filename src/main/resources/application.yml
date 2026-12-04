@@ -17,4 +17,4 @@ logging:
 
 mybatis:
   type-aliases-package: top.rezeguard.entity
-  mapper-locations: classpath:top/rezeguardbot/mapper/*.xml
+  mapper-locations: classpath:top/rezeguard/mapper/*.xml

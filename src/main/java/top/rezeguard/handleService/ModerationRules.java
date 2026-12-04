@@ -4,6 +4,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.telegram.telegrambots.meta.api.methods.updatingmessages.DeleteMessage;
 import org.telegram.telegrambots.meta.api.objects.Message;
@@ -44,6 +45,9 @@ public class ModerationRules {
     private final AuditLogService audit;
     private final AuditStatus status;
     private final CheckUser users;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private GroupGuardPolicyService guardPolicy;
+    @Autowired private ModerationDryRun dryRun;
 
     public ModerationRules(JdbcTemplate db, StringRedisTemplate redis, AuditLogService audit, AuditStatus status, CheckUser users) {
         this.db = db;
@@ -109,6 +113,7 @@ public class ModerationRules {
         Message message = update.getMessage();
         if (message.getFrom() == null) return false;
         String group = message.getChatId().toString();
+        if (guardPolicy != null && guardPolicy.isTrusted(group, message.getFrom().getId())) return false;
         String body = normalize(message.hasText() ? message.getText() : message.getCaption());
         if (body.isEmpty()) return false;
         Policy policy = policy(group);
@@ -145,6 +150,10 @@ public class ModerationRules {
         if (policy.observe) {
             observed(group, user, message.getMessageId(), match);
             return false;
+        }
+        if (dryRun != null && dryRun.preview(message, "文字规则 · " + match, "删除消息")) {
+            status.record(group, AuditStatus.Outcome.OBSERVED);
+            return true;
         }
         try {
             if (Boolean.TRUE.equals(sender.execute(new DeleteMessage(group, message.getMessageId())))) {
@@ -201,7 +210,7 @@ public class ModerationRules {
 
     private static String firstMatch(List<Rule> rules, String text, List<String> domains, List<String> accounts) {
         for (Rule rule : rules) {
-            boolean hit = "phrase".equals(rule.kind) && text.contains(rule.value);
+            boolean hit = "phrase".equals(rule.kind) && top.rezeguard.utils.TextNormalizer.containsPhrase(text, rule.value);
             if ("domain".equals(rule.kind)) {
                 hit = domains.stream().anyMatch(domain -> hostMatches(domain, rule.value) && !allowedHost(rules, domain));
             } else if ("account".equals(rule.kind)) {
@@ -265,8 +274,7 @@ public class ModerationRules {
     }
 
     static String normalize(String value) {
-        return value == null ? "" : Normalizer.normalize(value, Normalizer.Form.NFKC).toLowerCase(Locale.ROOT)
-                .replaceAll("\\p{Cf}", "").replaceAll("[\\s\\p{Z}]+", " ").trim();
+        return top.rezeguard.utils.TextNormalizer.normalize(value);
     }
 
     static String validate(String kind, String raw) {

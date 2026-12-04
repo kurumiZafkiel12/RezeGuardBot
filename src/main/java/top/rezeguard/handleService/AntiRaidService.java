@@ -86,10 +86,24 @@ public class AntiRaidService {
             Integer count = db.queryForObject("SELECT COUNT(*) FROM raid_join WHERE group_id=? AND joined_at>=?",
                     Integer.class, group, now - policy[0]);
             if (count == null || count < policy[1]) return;
+            beginRaid(sender, group, now, "短时集中入群");
+        }
+    }
+
+    void triggerForMatrix(AbsSender sender, long group) {
+        synchronized (lock(group)) {
+            GroupInfo settings = groups.selAllByGroupId(Long.toString(group));
+            if (settings == null || !"open".equals(settings.getAntiraidflag())) return;
+            long now = now();
+            if (activeUntil(group) <= now) beginRaid(sender, group, now, "跨账号重复广告");
+        }
+    }
+
+    private void beginRaid(AbsSender sender, long group, long now, String reason) {
             long end = now + RAID_SECONDS;
             db.update("INSERT INTO raid_incident(group_id,ends_at) VALUES(?,?) ON DUPLICATE KEY UPDATE"
                     + " ends_at=?,invite_url=NULL,cleared_at=0", group, end, end);
-            audit.record(Long.toString(group), null, "RAID_TRIGGERED", "短时集中入群，保护已开启", null, null);
+            audit.record(Long.toString(group), null, "RAID_TRIGGERED", reason + "，保护已开启", null, null);
             try {
                 CreateChatInviteLink link = CreateChatInviteLink.builder().chatId(Long.toString(group))
                         .name("Reze Anti-Raid").createsJoinRequest(true).expireDate(Math.toIntExact(end)).build();
@@ -100,7 +114,7 @@ public class AntiRaidService {
             }
             try {
                 sender.execute(SendMessage.builder().chatId(Long.toString(group))
-                    .text("检测到集中入群，已开启临时保护。管理员可在蕾塞私聊的「Anti-Raid」查看和结束本轮。")
+                    .text("检测到" + reason + "，已开启临时保护。管理员可在蕾塞私聊的「Anti-Raid」查看和结束本轮。")
                     .replyMarkup(new InlineKeyboardMarkup(
                             List.of(List.of(InlineKeyboardButton.builder()
                                     .text("打开私聊群设置").url("https://t.me/" + BaseInfo.getBotName() + "?start=_groupId" + group).build()))))
@@ -108,7 +122,6 @@ public class AntiRaidService {
             } catch (TelegramApiException e) {
                 log.warn("Anti-Raid 提示发送失败：group={}", group, e);
             }
-        }
     }
 
     static int[] policy(String value) {

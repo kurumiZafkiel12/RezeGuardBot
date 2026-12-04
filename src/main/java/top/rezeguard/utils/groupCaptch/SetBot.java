@@ -32,7 +32,10 @@ public class SetBot {
             groupInfo.setOwnerandanonymousadmins(checkUser.fetchHighAdminList(sender, update));
             groupInfo.setGroupname(update.getMessage().getChat().getTitle());
             groupInfo.setSettingtimestamp(String.valueOf(System.currentTimeMillis()));
-            groupInfoService.updateSelectiveByChatId(groupInfo, chatId);
+            if (!groupInfoService.updateSelectiveByChatId(groupInfo, chatId)) {
+                groupInfo.setGroupid(chatId);
+                groupInfoService.addGroup(groupInfo, update.getMessage().getChat().isSuperGroupChat());
+            }
             botHelper.sendAdminButton(sender, update);
             sender.execute(new DeleteMessage(chatId, update.getMessage().getMessageId()));
             return true;

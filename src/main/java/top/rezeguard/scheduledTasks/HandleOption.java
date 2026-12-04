@@ -1,19 +1,19 @@
 package top.rezeguard.scheduledTasks;
 
 
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
+import org.springframework.util.StringUtils;
 import org.telegram.telegrambots.meta.bots.AbsSender;
 import top.rezeguard.entity.GroupInfoWithBLOBs;
 import top.rezeguard.entity.KeywordsFormat;
 import top.rezeguard.sqlService.GroupInfoService;
 
-import java.util.Arrays;
-import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.stream.Collectors;
 
+@Slf4j
 @Component
 public class HandleOption {
 
@@ -25,48 +25,56 @@ public class HandleOption {
 
     public void ruleHandle(AbsSender sender, String groupId, String groupName, String keyWords) {
         schedulerService.clearAllJobs(groupId, groupName);
+        if (!StringUtils.hasText(keyWords)) {
+            return;
+        }
         GroupInfoWithBLOBs groupInfoWithBLOBs = groupInfoService.selAllByGroupId(groupId);
-        Map<String, Object> map = new ConcurrentHashMap<>();
-        map.put("sender", sender);
-        map.put("groupId", groupId);
-        map.put("groupName", groupName);
-        List<KeywordsFormat> keywordsFormatList = Arrays.stream(keyWords.split("\\n{2,}"))
-                .map(String::trim)
-                .map(KeywordsFormat::new)
-                .collect(Collectors.toList());
-        for (int i = 0; i < keywordsFormatList.size(); i++) {
-            Map<String, String> currentMap = keywordsFormatList.get(i).getRuleMap();
-            if (currentMap.containsKey("crontabOption")) {
-                if (keywordsFormatList.get(i).getVideoUrl() != null) {
-                    map.put("videoUrl", keywordsFormatList.get(i).getVideoUrl());
-                } else if (keywordsFormatList.get(i).getPhotoUrl() != null) {
-                    map.put("photoUrl", keywordsFormatList.get(i).getPhotoUrl());
-                }
-                map.put("keyButtons", keywordsFormatList.get(i).getKeywordsButtons());
-                String[] content = currentMap.get("crontabOption").split("、");
-                map.put("text", content[1]);
-                map.put("delMessageTime", Integer.parseInt(content[2]));
-                if (content.length == 3) {
-                    if ("AllowMedia".equalsIgnoreCase(content[0]) && "open".equals(groupInfoWithBLOBs.getNightmodeflag())) {
-                        schedulerService.updateTrigger(keywordsFormatList.get(i).getReplyText(), AllowMedia.class, content[0] + "job" + "_" + groupId + "_" + i, content[0] + "group" + "_" + groupId + "_" + i, map);
-                    } else if ("ForBidMedia".equalsIgnoreCase(content[0]) && "open".equals(groupInfoWithBLOBs.getNightmodeflag())) {
-                        schedulerService.updateTrigger(keywordsFormatList.get(i).getReplyText(), ForBidMedia.class, content[0] + "job" + "_" + groupId + "_" + i, content[0] + "group" + "_" + groupId + "_" + i, map);
-                    } else if ("OnlySendMessage".equalsIgnoreCase(content[0]) && "open".equals(groupInfoWithBLOBs.getCrontabflag())) {
-                        schedulerService.updateTrigger(keywordsFormatList.get(i).getReplyText(), OnlySendMessage.class, content[0] + "job" + "_" + groupId + "_" + i, content[0] + "group" + "_" + groupId + "_" + i, map);
-                    } else if ("SendWordCloud".equalsIgnoreCase(content[0]) && "open".equals(groupInfoWithBLOBs.getCrontabflag())) {
-                        schedulerService.updateTrigger(keywordsFormatList.get(i).getReplyText(), SendWordCloud.class, content[0] + "job" + "_" + groupId + "_" + i, content[0] + "group" + "_" + groupId + "_" + i, map);
+        if (groupInfoWithBLOBs == null) {
+            return;
+        }
+        String[] rawRules = keyWords.split("\\n{2,}");
+        for (int i = 0; i < rawRules.length; i++) {
+            String rawRule = rawRules[i].trim();
+            if (rawRule.isEmpty()) {
+                continue;
+            }
+            try {
+                KeywordsFormat rule = new KeywordsFormat(rawRule);
+                Map<String, String> currentMap = rule.getRuleMap();
+                if (currentMap.containsKey("crontabOption")) {
+                    Map<String, Object> jobMap = new ConcurrentHashMap<>();
+                    jobMap.put("sender", sender);
+                    jobMap.put("groupId", groupId);
+                    jobMap.put("groupName", groupName);
+                    if (rule.getVideoUrl() != null) {
+                        jobMap.put("videoUrl", rule.getVideoUrl());
+                    } else if (rule.getPhotoUrl() != null) {
+                        jobMap.put("photoUrl", rule.getPhotoUrl());
                     }
-                } else if (content.length == 4) {
-                    if ("AllowMedia".equalsIgnoreCase(content[0]) && "open".equals(groupInfoWithBLOBs.getNightmodeflag())) {
-                        schedulerService.updateTrigger(keywordsFormatList.get(i).getReplyText(), AllowMedia.class, content[0] + "job" + "_" + groupId + "_" + i, content[0] + "group" + "_" + groupId + "_" + i, map, content[3]);
-                    } else if ("ForBidMedia".equalsIgnoreCase(content[0]) && "open".equals(groupInfoWithBLOBs.getNightmodeflag())) {
-                        schedulerService.updateTrigger(keywordsFormatList.get(i).getReplyText(), ForBidMedia.class, content[0] + "job" + "_" + groupId + "_" + i, content[0] + "group" + "_" + groupId + "_" + i, map, content[3]);
-                    } else if ("OnlySendMessage".equalsIgnoreCase(content[0]) && "open".equals(groupInfoWithBLOBs.getCrontabflag())) {
-                        schedulerService.updateTrigger(keywordsFormatList.get(i).getReplyText(), OnlySendMessage.class, content[0] + "job" + "_" + groupId + "_" + i, content[0] + "group" + "_" + groupId + "_" + i, map, content[3]);
-                    } else if ("SendWordCloud".equalsIgnoreCase(content[0]) && "open".equals(groupInfoWithBLOBs.getCrontabflag())) {
-                        schedulerService.updateTrigger(keywordsFormatList.get(i).getReplyText(), SendWordCloud.class, content[0] + "job" + "_" + groupId + "_" + i, content[0] + "group" + "_" + groupId + "_" + i, map, content[3]);
+                    jobMap.put("keyButtons", rule.getKeywordsButtons());
+                    String[] content = currentMap.get("crontabOption").split("、");
+                    jobMap.put("text", content[1]);
+                    jobMap.put("delMessageTime", Integer.parseInt(content[2]));
+                    if (content.length == 3) {
+                        if ("AllowMedia".equalsIgnoreCase(content[0]) && "open".equals(groupInfoWithBLOBs.getNightmodeflag())) {
+                            schedulerService.updateTrigger(rule.getReplyText(), AllowMedia.class, content[0] + "job" + "_" + groupId + "_" + i, content[0] + "group" + "_" + groupId + "_" + i, jobMap);
+                        } else if ("ForBidMedia".equalsIgnoreCase(content[0]) && "open".equals(groupInfoWithBLOBs.getNightmodeflag())) {
+                            schedulerService.updateTrigger(rule.getReplyText(), ForBidMedia.class, content[0] + "job" + "_" + groupId + "_" + i, content[0] + "group" + "_" + groupId + "_" + i, jobMap);
+                        } else if ("OnlySendMessage".equalsIgnoreCase(content[0]) && "open".equals(groupInfoWithBLOBs.getCrontabflag())) {
+                            schedulerService.updateTrigger(rule.getReplyText(), OnlySendMessage.class, content[0] + "job" + "_" + groupId + "_" + i, content[0] + "group" + "_" + groupId + "_" + i, jobMap);
+                        }
+                    } else if (content.length == 4) {
+                        if ("AllowMedia".equalsIgnoreCase(content[0]) && "open".equals(groupInfoWithBLOBs.getNightmodeflag())) {
+                            schedulerService.updateTrigger(rule.getReplyText(), AllowMedia.class, content[0] + "job" + "_" + groupId + "_" + i, content[0] + "group" + "_" + groupId + "_" + i, jobMap, content[3]);
+                        } else if ("ForBidMedia".equalsIgnoreCase(content[0]) && "open".equals(groupInfoWithBLOBs.getNightmodeflag())) {
+                            schedulerService.updateTrigger(rule.getReplyText(), ForBidMedia.class, content[0] + "job" + "_" + groupId + "_" + i, content[0] + "group" + "_" + groupId + "_" + i, jobMap, content[3]);
+                        } else if ("OnlySendMessage".equalsIgnoreCase(content[0]) && "open".equals(groupInfoWithBLOBs.getCrontabflag())) {
+                            schedulerService.updateTrigger(rule.getReplyText(), OnlySendMessage.class, content[0] + "job" + "_" + groupId + "_" + i, content[0] + "group" + "_" + groupId + "_" + i, jobMap, content[3]);
+                        }
                     }
                 }
+            } catch (Exception e) {
+                log.warn("Failed to schedule rule index={} for groupId={}, skipping broken rule", i, groupId, e);
             }
         }
     }

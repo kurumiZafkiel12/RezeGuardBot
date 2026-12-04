@@ -150,4 +150,10 @@ public class BaseInfo {
         return getConfigValue("botConfig","path");
     }
 
+    public static String getWebhookSecret() {
+        String configured = System.getenv("REZE_WEBHOOK_SECRET");
+        return configured != null && !configured.isBlank()
+                ? configured : getConfigValue("botConfig", "secretToken");
+    }
+
 }

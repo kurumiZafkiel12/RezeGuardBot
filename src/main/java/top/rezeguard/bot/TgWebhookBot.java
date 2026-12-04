@@ -10,6 +10,9 @@ import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
 
 @Component
 public class TgWebhookBot extends TelegramWebhookBot {
+    public TgWebhookBot() {
+        super(TelegramOptions.create());
+    }
 
     private String botName;
 

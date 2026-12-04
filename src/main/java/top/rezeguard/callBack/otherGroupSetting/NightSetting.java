@@ -36,101 +36,77 @@ public class NightSetting {
     private HandleOption handleOption;
 
     public void hadleCallBack(AbsSender sender, Update update) throws TelegramApiException {
-        String userId = update.getCallbackQuery().getFrom().getId().toString();
-        GroupInfoWithBLOBs groupInfoWithBLOBs = groupInfoService.selAllByGroupId(addRuleCacheMap.getGroupIdForUser(userId));
-        List<String> keywordsButtons = new ArrayList<>();
-        KeywordsFormat keywordsFormat = new KeywordsFormat();
-        keywordsButtons.add("✳️临时开启夜间值守模式##openCanSendMediaFlag%%❎临时关闭夜间值守模式##closeCanSendMediaFlag");
-        keywordsButtons.add("👑打开/关闭夜间值守任务##changeNightModeFlag");
-        keywordsButtons.add("返回##otherGroupSetting");
-        keywordsFormat.setReplyText("当前群组：<b>" + addRuleCacheMap.getGroupNameForUser(userId) + "</b>\n当前群组ID：<b>" + addRuleCacheMap.getGroupIdForUser(userId) + "</b>\n当前夜间值守模式状态：<b>" + groupInfoWithBLOBs.getCansendmediaflag() + "</b>\n当前夜间值守任务状态：<b>" + groupInfoWithBLOBs.getNightmodeflag() + "</b>\n<b>⚠️夜间值守任务开关是针对具体的定时任务，如果你想立即打开/关闭夜间值守，请点击第一排的两个临时开关按钮！" + "</b>\n⚡️请选择一个操作!⚡️");
-        keywordsFormat.setKeywordsButtons(keywordsButtons);
-        sender.execute(sendContent.editResponseMessage(update, keywordsFormat, "html"));
+        render(sender, update, "");
     }
 
     public void openCanSendMediaFlag(AbsSender sender, Update update) throws TelegramApiException {
         String userId = update.getCallbackQuery().getFrom().getId().toString();
-        GroupInfoWithBLOBs groupInfoWithBLOBs = groupInfoService.selAllByGroupId(addRuleCacheMap.getGroupIdForUser(userId));
-        GroupInfoWithBLOBs groupInfoWithBLOBs1 = new GroupInfoWithBLOBs();
-        String text = "";
-        String canSendMediaFlag = groupInfoWithBLOBs.getCansendmediaflag();
-        if ("close".equals(canSendMediaFlag)) {
-            groupInfoWithBLOBs1.setCansendmediaflag("open");
-            if (groupInfoService.updateSelectiveByChatId(groupInfoWithBLOBs1, addRuleCacheMap.getGroupIdForUser(userId))) {
-                text += "✅夜间值守模式已打开\n";
-                canSendMediaFlag = "open";
-            }
-        } else {
-            text += "✅夜间值守模式已为开启状态\n";
+        String groupId = addRuleCacheMap.getGroupIdForUser(userId);
+        GroupInfoWithBLOBs current = groupInfoService.selAllByGroupId(groupId);
+        String text = "✅夜间值守模式已为开启状态";
+        if ("close".equals(current.getCansendmediaflag())) {
+            GroupInfoWithBLOBs change = new GroupInfoWithBLOBs();
+            change.setCansendmediaflag("open");
+            text = groupInfoService.updateSelectiveByChatId(change, groupId) ? "✅夜间值守模式已打开" : "保存失败，请重试。";
         }
-        List<String> keywordsButtons = new ArrayList<>();
-        KeywordsFormat keywordsFormat = new KeywordsFormat();
-        keywordsButtons.add("✳️临时开启夜间值守模式##openCanSendMediaFlag%%❎临时关闭夜间值守模式##closeCanSendMediaFlag");
-        keywordsButtons.add("👑打开/关闭夜间值守任务##changeNightModeFlag");
-        keywordsButtons.add("返回##otherGroupSetting");
-        keywordsFormat.setReplyText(text + "当前群组：<b>" + addRuleCacheMap.getGroupNameForUser(userId) + "</b>\n当前群组ID：<b>" + addRuleCacheMap.getGroupIdForUser(userId) + "</b>\n当前夜间值守模式状态：<b>" + canSendMediaFlag + "</b>\n当前夜间值守任务状态：<b>" + groupInfoWithBLOBs.getNightmodeflag() + "</b>\n<b>⚠️夜间值守任务开关是针对具体的定时任务，如果你想立即打开/关闭夜间值守，请点击第一排的两个临时开关按钮！" + "</b>\n⚡️请选择一个操作!⚡️");
-        keywordsFormat.setKeywordsButtons(keywordsButtons);
-        sender.execute(sendContent.editResponseMessage(update, keywordsFormat, "html"));
+        render(sender, update, text);
     }
-
 
     public void closeCanSendMediaFlag(AbsSender sender, Update update) throws TelegramApiException {
         String userId = update.getCallbackQuery().getFrom().getId().toString();
-        GroupInfoWithBLOBs groupInfoWithBLOBs = groupInfoService.selAllByGroupId(addRuleCacheMap.getGroupIdForUser(userId));
-        GroupInfoWithBLOBs groupInfoWithBLOBs1 = new GroupInfoWithBLOBs();
-        String text = "";
-        String canSendMediaFlag = groupInfoWithBLOBs.getCansendmediaflag();
-        if ("open".equals(canSendMediaFlag)) {
-            groupInfoWithBLOBs1.setCansendmediaflag("close");
-            if (groupInfoService.updateSelectiveByChatId(groupInfoWithBLOBs1, addRuleCacheMap.getGroupIdForUser(userId))) {
-                text += "❗️夜间值守模式已关闭\n";
-                canSendMediaFlag = "close";
-            }
-        } else {
-            text += "❗️夜间值守模式已为关闭状态\n";
+        String groupId = addRuleCacheMap.getGroupIdForUser(userId);
+        GroupInfoWithBLOBs current = groupInfoService.selAllByGroupId(groupId);
+        String text = "❗️夜间值守模式已为关闭状态";
+        if ("open".equals(current.getCansendmediaflag())) {
+            GroupInfoWithBLOBs change = new GroupInfoWithBLOBs();
+            change.setCansendmediaflag("close");
+            text = groupInfoService.updateSelectiveByChatId(change, groupId) ? "❗️夜间值守模式已关闭" : "保存失败，请重试。";
         }
-        List<String> keywordsButtons = new ArrayList<>();
-        KeywordsFormat keywordsFormat = new KeywordsFormat();
-        keywordsButtons.add("✳️临时开启夜间值守模式##openCanSendMediaFlag%%❎临时关闭夜间值守模式##closeCanSendMediaFlag");
-        keywordsButtons.add("👑打开/关闭夜间值守任务##changeNightModeFlag");
-        keywordsButtons.add("返回##otherGroupSetting");
-        keywordsFormat.setReplyText(text + "当前群组：<b>" + addRuleCacheMap.getGroupNameForUser(userId) + "</b>\n当前群组ID：<b>" + addRuleCacheMap.getGroupIdForUser(userId) + "</b>\n当前夜间值守模式状态：<b>" + canSendMediaFlag + "</b>\n当前夜间值守任务状态：<b>" + groupInfoWithBLOBs.getNightmodeflag() + "</b>\n<b>⚠️夜间值守任务开关是针对具体的定时任务，如果你想立即打开/关闭夜间值守，请点击第一排的两个临时开关按钮！" + "</b>\n⚡️请选择一个操作!⚡️");
-        keywordsFormat.setKeywordsButtons(keywordsButtons);
-        sender.execute(sendContent.editResponseMessage(update, keywordsFormat, "html"));
+        render(sender, update, text);
     }
 
     public void changeNightModeFlag(AbsSender sender, Update update) throws TelegramApiException {
         String userId = update.getCallbackQuery().getFrom().getId().toString();
-        GroupInfoWithBLOBs groupInfoWithBLOBs = groupInfoService.selAllByGroupId(addRuleCacheMap.getGroupIdForUser(userId));
-        String groupName = groupInfoWithBLOBs.getGroupname();
-        String keyWords = groupInfoWithBLOBs.getKeywords();
-        String nightFlag = "";
-        String text = "";
-        GroupInfoWithBLOBs groupInfoWithBLOBs1 = new GroupInfoWithBLOBs();
-        if ("close".equals(groupInfoWithBLOBs.getNightmodeflag())) {
-            groupInfoWithBLOBs1.setNightmodeflag("open");
-            if (groupInfoService.updateSelectiveByChatId(groupInfoWithBLOBs1, addRuleCacheMap.getGroupIdForUser(userId))) {
-                nightFlag = "open";
-                text = "✅夜间值守模式已打开";
+        String groupId = addRuleCacheMap.getGroupIdForUser(userId);
+        GroupInfoWithBLOBs current = groupInfoService.selAllByGroupId(groupId);
+        String groupName = current.getGroupname();
+        String keyWords = current.getKeywords();
+        String text = "保存失败，请重试。";
+        GroupInfoWithBLOBs change = new GroupInfoWithBLOBs();
+        if ("close".equals(current.getNightmodeflag())) {
+            change.setNightmodeflag("open");
+            if (groupInfoService.updateSelectiveByChatId(change, groupId)) {
+                text = "✅夜间值守任务已打开";
                 if (StringUtils.hasText(keyWords)) {
-                    handleOption.ruleHandle(sender, addRuleCacheMap.getGroupIdForUser(userId), groupName, keyWords);
+                    handleOption.ruleHandle(sender, groupId, groupName, keyWords);
                 }
             }
         } else {
-            groupInfoWithBLOBs1.setNightmodeflag("close");
-            if (groupInfoService.updateSelectiveByChatId(groupInfoWithBLOBs1, addRuleCacheMap.getGroupIdForUser(userId))) {
-                nightFlag = "close";
-                text = "❗夜间值守模式已关闭";
-                schedulerService.clearJobsWithGroupPrefix("AllowMediajob_" + groupInfoWithBLOBs.getGroupid());
-                schedulerService.clearJobsWithGroupPrefix("ForBidMediajob_" + groupInfoWithBLOBs.getGroupid());
+            change.setNightmodeflag("close");
+            if (groupInfoService.updateSelectiveByChatId(change, groupId)) {
+                text = "❗夜间值守任务已关闭";
+                schedulerService.clearJobsWithGroupPrefix("AllowMediajob_" + current.getGroupid());
+                schedulerService.clearJobsWithGroupPrefix("ForBidMediajob_" + current.getGroupid());
             }
         }
+        render(sender, update, text);
+    }
+
+    private void render(AbsSender sender, Update update, String feedback) throws TelegramApiException {
+        String userId = update.getCallbackQuery().getFrom().getId().toString();
+        String groupId = addRuleCacheMap.getGroupIdForUser(userId);
+        GroupInfoWithBLOBs current = groupInfoService.selAllByGroupId(groupId);
         List<String> keywordsButtons = new ArrayList<>();
         KeywordsFormat keywordsFormat = new KeywordsFormat();
-        keywordsButtons.add("✳️临时开启夜间值守模式##openCanSendMediaFlag%%❎临时关闭夜间值守模式##closeCanSendMediaFlag");
-        keywordsButtons.add("👑打开/关闭夜间值守任务##changeNightModeFlag");
-        keywordsButtons.add("返回##otherGroupSetting");
-        keywordsFormat.setReplyText(text + "\n当前群组：<b>" + addRuleCacheMap.getGroupNameForUser(userId) + "</b>\n当前群组ID：<b>" + addRuleCacheMap.getGroupIdForUser(userId) + "</b>\n当前夜间值守模式状态：<b>" + groupInfoWithBLOBs.getCansendmediaflag() + "</b>\n当前夜间值守任务状态：<b>" + nightFlag + "</b>\n<b>⚠️夜间值守任务开关是针对具体的定时任务，如果你想立即打开/关闭夜间值守，请点击第一排的两个临时开关按钮！" + "</b>\n⚡️请选择一个操作!⚡️");
+        keywordsButtons.add("✳️ 临时开启夜间值守模式##openCanSendMediaFlag%%❎ 临时关闭夜间值守模式##closeCanSendMediaFlag");
+        keywordsButtons.add("👑 打开/关闭夜间值守任务##changeNightModeFlag");
+        keywordsButtons.add("◀️ 返回##otherGroupSetting");
+        keywordsFormat.setReplyText(top.rezeguard.utils.ManagementMenu.header("夜间值守设置",
+                addRuleCacheMap.getGroupNameForUser(userId), groupId)
+                + "夜间值守模式：" + top.rezeguard.utils.ManagementMenu.flag(current.getCansendmediaflag())
+                + "\n夜间值守任务：" + top.rezeguard.utils.ManagementMenu.flag(current.getNightmodeflag())
+                + "\n⚠️夜间值守任务开关针对定时任务；如需立即生效请使用上方临时开关。"
+                + (feedback.isEmpty() ? "" : "\n" + feedback));
         keywordsFormat.setKeywordsButtons(keywordsButtons);
         sender.execute(sendContent.editResponseMessage(update, keywordsFormat, "html"));
     }

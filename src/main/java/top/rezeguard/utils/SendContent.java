@@ -36,7 +36,7 @@ public class SendContent {
 
     public SendMessage permissionSetup(Update update, String text, boolean needsDelete, boolean needsRestrict) {
         SendMessage message = messageText(update, text);
-        InlineKeyboardButton authorize = InlineKeyboardButton.builder().text("授权机器人")
+        InlineKeyboardButton authorize = InlineKeyboardButton.builder().text("选择本群并授权")
                 .url(permissionSetupUrl(BaseInfo.getBotName(), needsDelete, needsRestrict)).build();
         message.setReplyMarkup(new InlineKeyboardMarkup(Collections.singletonList(Collections.singletonList(authorize))));
         return message;

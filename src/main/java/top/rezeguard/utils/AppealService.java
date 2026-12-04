@@ -1,184 +1,84 @@
 package top.rezeguard.utils;
 
-import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.telegram.telegrambots.meta.api.methods.AnswerCallbackQuery;
-import org.telegram.telegrambots.meta.api.methods.ParseMode;
 import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
-import org.telegram.telegrambots.meta.api.methods.updatingmessages.EditMessageText;
 import org.telegram.telegrambots.meta.api.objects.CallbackQuery;
-import org.telegram.telegrambots.meta.api.objects.Update;
-import org.telegram.telegrambots.meta.api.objects.chatmember.ChatMember;
-import org.telegram.telegrambots.meta.api.objects.replykeyboard.InlineKeyboardMarkup;
-import org.telegram.telegrambots.meta.api.objects.replykeyboard.buttons.InlineKeyboardButton;
+import org.telegram.telegrambots.meta.api.objects.Message;
 import org.telegram.telegrambots.meta.bots.AbsSender;
 import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
-import top.rezeguard.entity.BotRecord;
-import top.rezeguard.sqlService.AuditLogService;
-import top.rezeguard.sqlService.BotRecordService;
-import top.rezeguard.utils.groupCaptch.RestrictOrUnrestrictUser;
+import top.rezeguard.handleService.PunishmentReview;
 
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
-import java.util.concurrent.ConcurrentHashMap;
 
-/**
- * AI 处罚申诉闭环:
- * 被处罚用户点"申诉"→ 群内生成管理员裁决消息 → 管理员点同意(解禁+计数清零)或拒绝。
- * 申诉通过会同时清零 violationcount/normalcount,否则永久禁言闸门会继续拦截。
- */
-@Slf4j
 @Component
 public class AppealService {
+    private final PunishmentReview reviews;
 
-    private static final long APPEAL_EXPIRE_MILLIS = 15 * 60 * 1000L;
-    private static final int APPEAL_MESSAGE_TTL_SECONDS = 900;
-
-    /**
-     * key: groupId_userId -> 提交时间戳,防止重复刷申诉按钮。
-     */
-    private final ConcurrentHashMap<String, Long> pendingAppeals = new ConcurrentHashMap<>();
-
-    @Autowired
-    private BotRecordService botRecordService;
-
-    @Autowired
-    private RestrictOrUnrestrictUser restrictOrUnrestrictUser;
-
-    @Autowired
-    private AuditLogService auditLogService;
-
-    @Autowired
-    private TimerDelete timerDelete;
-
-    @Autowired
-    private AdminList adminList;
-
-    /**
-     * 处理 "appealReq_<gid>_<uid>" 回调:任何群成员可点击,生成管理员裁决消息。
-     */
-    public void handleAppealReq(AbsSender sender, Update update, AnswerCallbackQuery answer) throws TelegramApiException {
-        CallbackQuery callbackQuery = update.getCallbackQuery();
-        String[] parts = callbackQuery.getData().split("_", 3);
-        if (parts.length < 3) {
-            answer.setText("无效的申诉数据");
-            sender.execute(answer);
-            return;
-        }
-        String groupId = parts[1];
-        String userId = parts[2];
-        String key = groupId + "_" + userId;
-        Long since = pendingAppeals.get(key);
-        if (since != null && System.currentTimeMillis() - since < APPEAL_EXPIRE_MILLIS) {
-            answer.setText("该用户已有待处理的申诉,请等待管理员处理");
-            sender.execute(answer);
-            return;
-        }
-        pendingAppeals.put(key, System.currentTimeMillis());
-
-        BotRecord record = botRecordService.selBotRecordByGidAndUid(groupId, userId);
-        int violationCount = (record == null || record.getViolationcount() == null) ? 0 : record.getViolationcount();
-        int normalCount = (record == null || record.getNormalcount() == null) ? 0 : record.getNormalcount();
-        String firstName = callbackQuery.getFrom().getFirstName();
-        String userName = callbackQuery.getFrom().getUserName();
-
-        String text = "🛡️ <b>申诉请求</b>\n" +
-                String.format("用户 <b><a href=\"tg://user?id=%s\">%s</a></b> 对AI审核处罚提出申诉。\n", userId, firstName) +
-                String.format("<b>违规用户UserID为：<a href=\"tg://user?id=%s\">%s</a></b>\n", userId, userId) +
-                String.format("违规计数:%d 次 | 正常计数:%d 次\n", violationCount, normalCount) +
-                (userName == null || userName.isEmpty() ? "" : "用户名:@" + userName + "\n") +
-                "请管理员核对后在下方选择处理结果(本消息15分钟后自动清理)。";
-
-        InlineKeyboardButton approve = InlineKeyboardButton.builder()
-                .text("✅同意申诉")
-                .callbackData("adminAppealYes_" + groupId + "_" + userId)
-                .build();
-        InlineKeyboardButton reject = InlineKeyboardButton.builder()
-                .text("❌拒绝申诉")
-                .callbackData("adminAppealNo_" + groupId + "_" + userId)
-                .build();
-
-        SendMessage appealMessage = new SendMessage();
-        appealMessage.setChatId(groupId);
-        appealMessage.setText(text);
-        appealMessage.setParseMode(ParseMode.HTML);
-        appealMessage.setReplyMarkup(InlineKeyboardMarkup.builder()
-                .keyboard(Collections.singletonList(Collections.singletonList(approve)))
-                .keyboardRow(List.of(reject))
-                .build());
-        timerDelete.sendTimedMessage(sender, appealMessage, APPEAL_MESSAGE_TTL_SECONDS);
-
-        auditLogService.record(groupId, userId, "APPEAL_SUBMITTED", "用户提交申诉", null, null);
-        answer.setText("申诉已提交,等待管理员处理");
-        sender.execute(answer);
+    public AppealService(PunishmentReview reviews) {
+        this.reviews = reviews;
     }
 
-    /**
-     * 处理 "adminAppealYes_<gid>_<uid>":仅管理员可操作,解禁 + 计数清零。
-     */
-    public void handleAppealYes(AbsSender sender, Update update, AnswerCallbackQuery answer) throws TelegramApiException {
-        if (!isAdminCallback(sender, update, answer)) {
-            return;
-        }
-        String[] parts = update.getCallbackQuery().getData().split("_", 3);
-        String groupId = parts[1];
-        String userId = parts[2];
+    public boolean command(AbsSender sender, Message message) throws TelegramApiException {
+        String[] parts = message.getText().strip().split("\\s+", 4);
+        boolean mine = "/mycases".equalsIgnoreCase(parts[0]);
+        if (!mine && !"/appeal".equalsIgnoreCase(parts[0])) return false;
+        if (!message.getChat().isUserChat() || !message.getChatId().equals(message.getFrom().getId())) return false;
 
-        restrictOrUnrestrictUser.unrestrictUser(sender, Long.valueOf(userId), groupId);
-        BotRecord zeroRecord = new BotRecord();
-        zeroRecord.setViolationcount(0);
-        zeroRecord.setNormalcount(0);
-        botRecordService.updateRecordByGidAndUid(groupId, userId, zeroRecord);
-        pendingAppeals.remove(groupId + "_" + userId);
-
-        auditLogService.record(groupId, userId, "APPEAL_APPROVED", "管理员同意申诉,解禁并清零计数", null, null);
-        editAppealMessage(sender, update, "✅ 申诉通过:已解除发言限制,违规计数已清零。");
-        answer.setText("已解禁并清零违规计数");
-        sender.execute(answer);
-    }
-
-    /**
-     * 处理 "adminAppealNo_<gid>_<uid>":仅管理员可操作,维持处罚。
-     */
-    public void handleAppealNo(AbsSender sender, Update update, AnswerCallbackQuery answer) throws TelegramApiException {
-        if (!isAdminCallback(sender, update, answer)) {
-            return;
-        }
-        String[] parts = update.getCallbackQuery().getData().split("_", 3);
-        String groupId = parts[1];
-        String userId = parts[2];
-        pendingAppeals.remove(groupId + "_" + userId);
-
-        auditLogService.record(groupId, userId, "APPEAL_REJECTED", "管理员拒绝申诉,维持处罚", null, null);
-        editAppealMessage(sender, update, "❌ 申诉被拒绝:维持原处罚决定。");
-        answer.setText("已拒绝申诉");
-        sender.execute(answer);
-    }
-
-    private boolean isAdminCallback(AbsSender sender, Update update, AnswerCallbackQuery answer) throws TelegramApiException {
-        CallbackQuery callbackQuery = update.getCallbackQuery();
-        String chatId = callbackQuery.getMessage().getChatId().toString();
-        for (ChatMember admin : adminList.getAdmins(sender, chatId)) {
-            if ("GroupAnonymousBot".equals(callbackQuery.getFrom().getUserName())
-                    || admin.getUser().getId().equals(callbackQuery.getFrom().getId())) {
-                return true;
+        long user = message.getFrom().getId();
+        String text;
+        if (parts.length < 2 || !parts[1].matches("-[1-9][0-9]{0,17}")) {
+            text = "请输入群组 ID，例如 /mycases -1001234567890。";
+        } else if (mine) {
+            List<PunishmentReview.Case> cases = reviews.mine(parts[1], user);
+            if (cases.isEmpty()) {
+                text = "该群没有你的近期处罚记录。";
+            } else {
+                StringBuilder summary = new StringBuilder("我的近期处置 · ").append(parts[1]);
+                for (PunishmentReview.Case entry : cases) {
+                    summary.append("\n#").append(entry.id).append(" · ").append(PunishmentReview.label(entry.action))
+                            .append(" · ").append(entry.status()).append(" · ").append(entry.created);
+                }
+                summary.append("\n\n申诉方式：/appeal ").append(parts[1]).append(" 案件编号 理由");
+                text = summary.toString();
             }
+        } else if (parts.length < 4 || !parts[2].matches("#?[1-9][0-9]{0,18}")) {
+            text = "请发送 /appeal 群组ID 案件编号 理由。";
+        } else if (parts[3].codePointCount(0, parts[3].length()) > 300) {
+            text = "申诉理由最多 300 字。";
+        } else {
+            Long id = parseId(parts[2]);
+            text = id != null && reviews.appeal(parts[1], id, user, parts[3])
+                    ? "申诉已提交。用 /mycases 查看复核结果。"
+                    : "此案件无法提交申诉。请用 /mycases 查看可申诉记录。";
         }
-        answer.setText("❌你无权执行该操作！");
-        sender.execute(answer);
-        return false;
+        sender.execute(SendMessage.builder().chatId(Long.toString(user)).text(text).build());
+        return true;
     }
 
-    private void editAppealMessage(AbsSender sender, Update update, String newText) throws TelegramApiException {
-        CallbackQuery callbackQuery = update.getCallbackQuery();
-        EditMessageText edit = new EditMessageText();
-        edit.setChatId(callbackQuery.getMessage().getChatId().toString());
-        edit.setMessageId(callbackQuery.getMessage().getMessageId());
-        edit.setText(newText);
-        edit.setParseMode(ParseMode.HTML);
-        edit.setReplyMarkup(new InlineKeyboardMarkup(new ArrayList<>()));
-        sender.execute(edit);
+    public boolean handleLegacy(AbsSender sender, CallbackQuery query, AnswerCallbackQuery answer)
+            throws TelegramApiException {
+        String[] parts = query.getData().split("_", -1);
+        boolean request = "appealReq".equals(parts[0]);
+        if (!request && !"adminAppealYes".equals(parts[0]) && !"adminAppealNo".equals(parts[0])) return false;
+        if (parts.length != 3 || query.getMessage() == null
+                || !parts[1].equals(query.getMessage().getChatId().toString())
+                || (request && !parts[2].equals(query.getFrom().getId().toString()))) {
+            answer.setText("此申诉入口无效。");
+        } else if (request) {
+            answer.setText("请在 Reze 私聊发送 /mycases " + parts[1] + "，选择具体处罚后重新提交。");
+        } else {
+            answer.setText("旧审批按钮已停用。请在群管工作台打开「处罚复核」。");
+        }
+        sender.execute(answer);
+        return true;
+    }
+
+    private Long parseId(String raw) {
+        try {
+            return Long.valueOf(raw.startsWith("#") ? raw.substring(1) : raw);
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 }

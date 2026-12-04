@@ -10,10 +10,17 @@ import java.util.regex.PatternSyntaxException;
 @Component
 public class ReplyLegal {
 
+    private static final Pattern MULTI_NEWLINE = Pattern.compile("\\R{2,}");
+
+    private boolean seconds(String value) {
+        try { return value.matches("[0-9]+") && Integer.parseInt(value) >= 0; }
+        catch (NumberFormatException e) { return false; }
+    }
+
     public boolean validateRule(String input) {
-        if (input.contains(" | ")) return false;
-        String[] mainParts = input.split("===");
-        if (mainParts.length != 2) return false;
+        if (input == null || input.contains(" | ") || MULTI_NEWLINE.matcher(input).find()) return false;
+        String[] mainParts = input.split("===", -1);
+        if (mainParts.length != 2 || mainParts[0].trim().isEmpty()) return false;
 
         try {
             Pattern.compile(mainParts[0]);
@@ -21,34 +28,56 @@ public class ReplyLegal {
             return false;
         }
 
-        String[] conditions = mainParts[1].split("&&");
+        String[] conditions = mainParts[1].split("&&", -1);
         if (conditions.length < 1 || conditions.length > 4) return false;
 
         // 验证消息部分
         if (conditions[0].isEmpty()) return false;
 
+        for (String condition : conditions) if (condition.isEmpty()) return false;
+        // KeywordsFormat consumes EVERY segment, including the reply text.
+        // Keep that legacy meaning, but validate reserved prefixes before any write.
+        for (int i = 0; i < conditions.length; i++) {
+            String condition = conditions[i];
+            if (condition.startsWith("del=")) {
+                if (!condition.matches("del=x=[0-9]+、y=[0-9]+")) return false;
+                String[] times = condition.substring(6).split("、y=", -1);
+                if (!seconds(times[0]) || !seconds(times[1])) return false;
+            }
+            if (condition.startsWith("crontab=")) {
+                try { new CronExpression(conditions[0]); }
+                catch (Exception e) { return false; }
+                String[] time = condition.substring(8).split("、", -1);
+                if (time.length < 3 || time.length > 4
+                        || !Arrays.asList("onlysendmessage", "sendwordcloud", "allowmedia", "forbidmedia")
+                            .contains(time[0].toLowerCase(java.util.Locale.ROOT))
+                        || time[1].trim().isEmpty() || !seconds(time[2])) return false;
+            }
+            if (condition.startsWith("welcome=") && !seconds(condition.substring(8))) return false;
+            if (condition.startsWith("intoGroupBan=") && !seconds(condition.substring(13))) return false;
+        }
         boolean hasBtns = false, hasPhoto = false, hasVideo = false;
 
-        for (int i = 1; i < conditions.length; i++) {
-            if (conditions[i].startsWith("btns=") && (conditions[i].contains("$$") || conditions[i].contains("##"))) {
+        for (int i = 0; i < conditions.length; i++) {
+            if (conditions[i].startsWith("btns=")) {
                 hasBtns = true;
-                String[] buttonsLines = conditions[i].split("\\$\\$\\$");
+                String[] buttonsLines = conditions[i].substring(5).split("\\$\\$\\$", -1);
                 for (String buttonLine : buttonsLines) {
-                    String[] buttons = buttonLine.split("%%");
+                    String[] buttons = buttonLine.split("%%", -1);
                     for (String button : buttons) {
-                        String[] buttonParts = button.split("\\$\\$|##");
+                        String[] buttonParts = button.split(button.contains("$$") ? "\\$\\$" : "##", -1);
                         if (buttonParts.length != 2) return false;
                         if (buttonParts[0].trim().isEmpty() || buttonParts[1].trim().isEmpty()) return false;
                     }
                 }
             } else if (conditions[i].startsWith("photo=")) {
                 hasPhoto = true;
-                String photoLink = conditions[i].substring(6).trim();
-                if (!photoLink.startsWith("https://")) return false; // 检查链接有效性
+                String photoLink = conditions[i].substring(6);
+                if (!photoLink.startsWith("https://") || photoLink.trim().length() <= "https://".length()) return false; // 检查链接有效性
             } else if (conditions[i].startsWith("video=")) {
                 hasVideo = true;
-                String videoLink = conditions[i].substring(6).trim();
-                if (!videoLink.startsWith("https://")) return false; // 检查链接有效性
+                String videoLink = conditions[i].substring(6);
+                if (!videoLink.startsWith("https://") || videoLink.trim().length() <= "https://".length()) return false; // 检查链接有效性
             }
         }
 
@@ -74,7 +103,10 @@ public class ReplyLegal {
                         return false;
                     }
                     String[] timeLegal = botActionParts[1].split("、");
-                    return timeLegal.length >= 3 && timeLegal.length <= 4;
+                    return timeLegal.length >= 3 && timeLegal.length <= 4
+                            && Arrays.asList("onlysendmessage", "sendwordcloud", "allowmedia", "forbidmedia")
+                                .contains(timeLegal[0].toLowerCase(java.util.Locale.ROOT))
+                            && !timeLegal[1].trim().isEmpty() && seconds(timeLegal[2]);
                 }
                 return true;
             } else if (botActionParts.length == 2) {

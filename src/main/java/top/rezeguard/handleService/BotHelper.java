@@ -6,8 +6,10 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.util.HtmlUtils;
 import org.telegram.telegrambots.meta.api.methods.AnswerCallbackQuery;
 import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
+import org.telegram.telegrambots.meta.api.methods.groupadministration.GetChat;
 import org.telegram.telegrambots.meta.api.methods.groupadministration.GetChatMember;
 import org.telegram.telegrambots.meta.api.methods.updatingmessages.EditMessageText;
+import org.telegram.telegrambots.meta.api.methods.updatingmessages.EditMessageReplyMarkup;
 import org.telegram.telegrambots.meta.api.objects.chatmember.ChatMemberAdministrator;
 import org.telegram.telegrambots.meta.api.objects.chatmember.ChatMemberOwner;
 import org.telegram.telegrambots.meta.api.objects.replykeyboard.InlineKeyboardMarkup;
@@ -85,6 +87,12 @@ public class BotHelper {
     private SendContent sendContent;
 
     @Autowired
+    private top.rezeguard.utils.CheckUser checkUser;
+
+    @Autowired(required = false)
+    private VerificationPreviewService verificationPreviewService;
+
+    @Autowired
     private CommonCallBack commonCallBack;
 
     @Autowired
@@ -109,18 +117,18 @@ public class BotHelper {
     private SetGroupSettingView setGroupSettingView;
 
     @Autowired
-    private AdminList adminList;
-
-    @Autowired
     private CaptchaManagerCacheMap captchaManagerCacheMap;
 
     @Autowired
     private AppealService appealService;
 
+    @Autowired private PunishmentReviewMenu punishmentReviewMenu;
+
     @Autowired
     private AntiRaidService antiRaidService;
 
     @Autowired private ModerationConsole moderationConsole;
+    @Autowired private JoinRequestMenu joinRequestMenu;
 
     @Autowired
     private EmojiCaptchaService emojiCaptchaService;
@@ -136,6 +144,10 @@ public class BotHelper {
 
     private static final int GROUPS_PER_PAGE = 8;
 
+    // Home/list navigation never grants settings authority. Only a rendered list is cleaned.
+    private final java.util.Map<Long, Integer> navigation = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Map<Long, Integer> groupLists = new java.util.concurrent.ConcurrentHashMap<>();
+
     public void sendPrivateHome(AbsSender sender, Update update) throws TelegramApiException {
         List<String> buttons = new ArrayList<>();
         long user = update.hasCallbackQuery() ? update.getCallbackQuery().getFrom().getId() : update.getMessage().getFrom().getId();
@@ -144,22 +156,26 @@ public class BotHelper {
             buttons.add("继续验证 · " + highDefenseVerification.groupName(group).replace("%", "％")
                     .replace("#", "＃").replace("$", "＄") + "$$" + HighDefenseVerification.entryUrl(group, user));
         }
-        buttons.add("管理群组##manageGroups:0");
+        buttons.add("⚙️ 管理群组##manageGroups:0");
         if (BaseInfo.canJoinGroups()) {
-            buttons.add("添加到群组$$https://t.me/" + BaseInfo.getBotName() + "?startgroup=start");
+            buttons.add("➕ 添加到群组并设为管理员$$" + SendContent.permissionSetupUrl(BaseInfo.getBotName(), true, true));
         }
-        buttons.add("关闭##close");
+        buttons.add("✖️ 关闭##close");
         KeywordsFormat home = new KeywordsFormat();
         home.setKeywordsButtons(buttons);
         home.setReplyText(BaseInfo.canJoinGroups()
                 ? "选择要管理的群组，或把蕾塞添加到新群组。"
                 : "选择要管理的群组。若要添加到新群组，请让 Bot 所有者在 @BotFather 启用加群权限。");
         if (!pending.isEmpty()) home.setReplyText("你有待完成的入群验证。请选择对应的群。");
+        int id;
         if (update.hasCallbackQuery()) {
             sender.execute(sendContent.editResponseMessage(update, home, "def"));
+            id = update.getCallbackQuery().getMessage().getMessageId();
         } else {
-            sender.execute((SendMessage) sendContent.createResponseMessage(update, home, "def"));
+            id = sender.execute((SendMessage) sendContent.createResponseMessage(update, home, "def")).getMessageId();
         }
+        navigation.put(user, id);
+        groupLists.remove(user);
     }
 
     private ChatMember getMember(AbsSender sender, String groupId, long userId) throws TelegramApiException {
@@ -176,10 +192,14 @@ public class BotHelper {
                 && Arrays.asList(group.getOwnerandanonymousadmins().split("\\|")).contains(Long.toString(userId));
     }
 
+    long botId() {
+        return BaseInfo.getBotId();
+    }
+
     public void sendGroupStart(AbsSender sender, Update update, GroupInfo group) throws TelegramApiException {
         String groupId = update.getMessage().getChatId().toString();
         long userId = update.getMessage().getFrom().getId();
-        ChatMember bot = getMember(sender, groupId, BaseInfo.getBotId());
+        ChatMember bot = getMember(sender, groupId, botId());
         boolean anonymousAdmin = update.getMessage().getSenderChat() != null
                 && update.getMessage().getChatId().equals(update.getMessage().getSenderChat().getId());
         ChatMember user = null;
@@ -197,9 +217,11 @@ public class BotHelper {
             sender.execute(sendContent.messageText(update, "群设置由群主或匿名管理员管理。"));
             return;
         }
+        String groupTitle = update.getMessage().getChat().getTitle();
+        String targetLabel = StringUtils.hasText(groupTitle) ? "「" + groupTitle + "」" : "本群";
         if (!(bot instanceof ChatMemberAdministrator)) {
             sender.execute(sendContent.permissionSetup(update,
-                    "需要管理员权限才能管理消息。请选择本群并确认授权。", true, true));
+                    "需要管理员权限才能管理消息。受 Telegram 限制，点击下方按钮后需在弹窗中选择本群" + targetLabel + "确认授权（也可直接在群资料 → 管理员中手动授权）。", true, true));
             return;
         }
         ChatMemberAdministrator admin = (ChatMemberAdministrator) bot;
@@ -210,13 +232,21 @@ public class BotHelper {
             if (needsDelete) missing.add("删除消息");
             if (needsRestrict) missing.add("限制成员");
             sender.execute(sendContent.permissionSetup(update,
-                    "还缺少「" + String.join("」「", missing) + "」权限。请选择本群并确认授权。",
+                    "还缺少「" + String.join("」「", missing) + "」权限。点击下方按钮后请在弹窗中选择本群" + targetLabel + "确认授权（也可直接在群资料 → 管理员中开启）。",
                     needsDelete, needsRestrict));
         } else if (isBound(group, userId) || (anonymousAdmin && group != null
                 && StringUtils.hasText(group.getOwnerandanonymousadmins()))) {
             sendAdminButton(sender, update);
         } else {
-            sender.execute(sendContent.messageText(update, "权限已就绪。请发送 /setbot 绑定群组并打开设置。"));
+            GroupInfoWithBLOBs binding = new GroupInfoWithBLOBs();
+            binding.setOwnerandanonymousadmins(checkUser.fetchHighAdminList(sender, update));
+            binding.setGroupname(groupTitle);
+            binding.setSettingtimestamp(String.valueOf(System.currentTimeMillis()));
+            if (!groupInfoService.updateSelectiveByChatId(binding, groupId)) {
+                binding.setGroupid(groupId);
+                groupInfoService.addGroup(binding, update.getMessage().getChat().isSuperGroupChat());
+            }
+            sendAdminButton(sender, update);
         }
     }
 
@@ -251,20 +281,50 @@ public class BotHelper {
             return;
         }
 
+        // Invalidate before changing context: a failed Telegram render must not
+        // authorize the previous group's message against the new group.
+        Integer previous = addRuleCacheMap.getSettingsMessage(userId);
+        if (previous != null) exitSettingsIfActive(userId, previous);
+        Integer list = groupLists.remove(userId);
+        navigation.remove(userId);
         String user = Long.toString(userId);
         String groupName = StringUtils.hasText(group.getGroupname()) ? group.getGroupname() : groupId;
         addRuleCacheMap.updateUserMapping(user, groupId, groupName,
                 "notallow", "open".equals(group.getAiflag()) ? "open" : "close",
                 "open".equals(group.getCrontabflag()) ? "open" : "close");
         deleteRuleCacheMap.updateUserMapping(user, groupId, groupName, "notdelete");
+        // A fresh message is the context generation token. Reusing a message
+        // across groups would let an already queued legacy callback target B.
+        try {
+            addRuleCacheMap.setSettingsMessage(userId, renderGroupSettings(sender, update, user, true));
+            GroupInfoWithBLOBs refreshTs = new GroupInfoWithBLOBs();
+            refreshTs.setSettingtimestamp(String.valueOf(System.currentTimeMillis()));
+            groupInfoService.updateSelectiveByChatId(refreshTs, groupId);
+        } catch (TelegramApiException e) {
+            addRuleCacheMap.clearMappingsForUser(user);
+            deleteRuleCacheMap.clearMappingsForUser(user);
+            throw e;
+        } finally {
+            Integer active = addRuleCacheMap.getSettingsMessage(userId);
+            clearOldKeyboard(sender, userId, previous, active);
+            if (!java.util.Objects.equals(previous, list)) clearOldKeyboard(sender, userId, list, active);
+        }
         if (fromButton) {
-            renderGroupSettings(sender, update, user);
-            addRuleCacheMap.setSettingsMessage(userId, update.getCallbackQuery().getMessage().getMessageId());
             AnswerCallbackQuery answer = new AnswerCallbackQuery();
             answer.setCallbackQueryId(update.getCallbackQuery().getId());
+            answer.setText("已打开群设置，请使用新菜单。");
             sender.execute(answer);
-        } else {
-            addRuleCacheMap.setSettingsMessage(userId, renderGroupSettings(sender, update, user));
+        }
+    }
+
+    private void clearOldKeyboard(AbsSender sender, long user, Integer old, Integer active) {
+        if (old == null || old.equals(active)) return;
+        EditMessageReplyMarkup cleanup = new EditMessageReplyMarkup();
+        cleanup.setChatId(Long.toString(user));
+        cleanup.setMessageId(old);
+        cleanup.setReplyMarkup(new InlineKeyboardMarkup(Collections.emptyList()));
+        try { sender.execute(cleanup); } catch (TelegramApiException ignored) {
+            // Cosmetic only: authority was already revoked.
         }
     }
 
@@ -290,6 +350,9 @@ public class BotHelper {
                 : "选择要管理的群组。");
         message.setReplyMarkup(new InlineKeyboardMarkup(rows));
         sender.execute(message);
+        long user = callback.getFrom().getId();
+        navigation.put(user, message.getMessageId());
+        groupLists.put(user, message.getMessageId());
     }
 
     private InlineKeyboardButton button(String label, String callback) {
@@ -311,21 +374,24 @@ public class BotHelper {
 
 
     private Integer renderGroupSettings(AbsSender sender, Update update, String userId) throws TelegramApiException {
+        return renderGroupSettings(sender, update, userId, false);
+    }
+
+    private Integer renderGroupSettings(AbsSender sender, Update update, String userId, boolean fresh) throws TelegramApiException {
 
         List<String> keywordsButtons = new ArrayList<>();
         KeywordsFormat keywordsFormat = new KeywordsFormat();
-        keywordsButtons.add("📝规则设置##autoReply%%⚙️群组设置##groupSetting");
-        keywordsButtons.add("🕐打开/关闭定时发送消息##cronOption%%🔮打开/关闭AI##aiOption");
-        keywordsButtons.add("🌊防刷屏模式##antiFlood%%💎其他群组设置##otherGroupSetting");
-        keywordsButtons.add("防护概览##protectionOverview%%群管工作台##mod:desk");
-        keywordsButtons.add("返回群组列表##manageGroups:0");
-        keywordsButtons.add("关闭##closeMenu");
-        String groupName = HtmlUtils.htmlEscape(addRuleCacheMap.getGroupNameForUser(userId));
-        keywordsFormat.setReplyText("正在设置 <b>" + groupName + "</b>\n"
-                + "定时消息：" + ("open".equals(addRuleCacheMap.getCrontabFlagForUser(userId)) ? "已开启" : "已关闭") + "\n"
-                + "AI 审核：" + ("open".equals(addRuleCacheMap.getAiFlagForUser(userId)) ? "已开启" : "已关闭"));
+        keywordsButtons.add("📝 规则设置##autoReply%%⚙️ 群组设置##groupSetting");
+        keywordsButtons.add("🕐 打开/关闭定时发送消息##cronOption");
+        keywordsButtons.add("🌊 防刷屏模式##antiFlood%%💎 其他群组设置##otherGroupSetting");
+        keywordsButtons.add("🛡️ 防护概览##protectionOverview%%🧰 群管工作台##mod:desk");
+        keywordsButtons.add("◀️ 返回群组列表##manageGroups:0");
+        keywordsButtons.add("✖️ 关闭##closeMenu");
+        keywordsFormat.setReplyText(top.rezeguard.utils.ManagementMenu.header("群设置",
+                addRuleCacheMap.getGroupNameForUser(userId), addRuleCacheMap.getGroupIdForUser(userId))
+                + "定时消息：" + top.rezeguard.utils.ManagementMenu.flag(addRuleCacheMap.getCrontabFlagForUser(userId)));
         keywordsFormat.setKeywordsButtons(keywordsButtons);
-        if (update.hasCallbackQuery()) {
+        if (update.hasCallbackQuery() && !fresh) {
             sender.execute(sendContent.editResponseMessage(update, keywordsFormat, "html"));
             return update.getCallbackQuery().getMessage().getMessageId();
         }
@@ -345,12 +411,53 @@ public class BotHelper {
             deletion = "查询失败";
         }
         KeywordsFormat view = new KeywordsFormat();
-        view.setReplyText("审核状态\nAI 审核：" + (settings != null && "open".equals(settings.getAiflag()) ? "开启" : "关闭")
-                + "\nBot 删除消息权限：" + deletion
-                + "\n文字模型：" + BaseInfo.getOpenAIModel()
-                + "\n\n本次运行累计（按批或按删除请求）\n" + auditStatus.describe(groupId));
-        view.setKeywordsButtons(Collections.singletonList("返回防护概览##protectionOverview"));
+        view.setReplyText("审核状态\nBot 删除消息权限：" + deletion
+                + "\n\n本次运行累计（本地规则与删除请求）\n" + auditStatus.describe(groupId));
+        view.setKeywordsButtons(Collections.singletonList("◀️ 返回防护概览##protectionOverview"));
         sender.execute(sendContent.editResponseMessage(update, view, "def"));
+    }
+
+    private static final String ENABLE_STARTER_PROTECTION = "enableStarterProtection";
+
+    private String enableStarterProtection(AbsSender sender, Update update, long userId) throws TelegramApiException {
+        String groupId = addRuleCacheMap.getGroupIdForUser(Long.toString(userId));
+        GroupInfo group = groupInfoService.selAllByGroupId(groupId);
+        if (group == null) return "群设置已失效。";
+        boolean supergroup;
+        try {
+            supergroup = sender.execute(GetChat.builder().chatId(groupId).build()).isSuperGroupChat();
+        } catch (TelegramApiException e) {
+            return "暂时无法核验群组，请重试。";
+        }
+        Long botId = BaseInfo.getBotId();
+        if (botId == null || !checkUser.hasLivePermission(sender, groupId, botId,
+                CheckUser.Permission.DELETE_MESSAGES)) {
+            return "请先给 Reze 删除消息权限。";
+        }
+        if (supergroup && !checkUser.hasLivePermission(sender, groupId, botId,
+                CheckUser.Permission.RESTRICT_MEMBERS)) {
+            return "请先给 Reze 限制成员权限。";
+        }
+        GroupInfoWithBLOBs patch = new GroupInfoWithBLOBs();
+        if (!"open".equals(group.getAntifloodflag())) patch.setAntifloodflag("open");
+        if (!AntiFlood.validSetting(group.getAntifloodsetting())) {
+            patch.setAntifloodsetting(GroupInfoService.DEFAULT_FLOOD_SETTING);
+        }
+        if (supergroup && !"open".equals(group.getIntogroupcheckflag())) {
+            patch.setCaptchamode(HighDefenseVerification.MODE);
+            patch.setIntogroupcheckflag("open");
+        }
+        if (patch.getAntifloodflag() == null && patch.getAntifloodsetting() == null
+                && patch.getIntogroupcheckflag() == null) {
+            return supergroup ? "基础防护已开启。" : "防刷屏已开启。高防验证需要超级群组。";
+        }
+        if (!groupInfoService.updateSelectiveByChatId(patch, groupId)) return "保存失败，请重试。";
+        if (auditLogs != null) {
+            auditLogs.record(groupId, Long.toString(userId), "STARTER_PROTECTION_SETTINGS",
+                    supergroup ? "开启基础防护" : "开启防刷屏", null, null);
+        }
+        showProtectionOverview(sender, update, userId);
+        return supergroup ? "基础防护已开启。" : "防刷屏已开启。高防验证需要超级群组。";
     }
 
     private void showProtectionOverview(AbsSender sender, Update update, long userId) throws TelegramApiException {
@@ -369,9 +476,16 @@ public class BotHelper {
         KeywordsFormat view = new KeywordsFormat();
         view.setReplyText("防护概览 · " + group.getGroupname() + "\n" + permissions
                 + "\n\n入群验证：" + flag(group.getIntogroupcheckflag()) + " · 防刷屏：" + flag(group.getAntifloodflag())
-                + "\nAI 文字审核：" + flag(group.getAiflag()) + " · Anti-Raid：" + flag(group.getAntiraidflag())
-                + "\nCAS 公库：" + flag(group.getCascheckflag()) + " · 跨群封禁：" + flag(group.getGlobalbanflag()));
-        view.setKeywordsButtons(List.of("审核状态##auditStatus%%近期处置##auditHistory", "群管工作台##mod:desk%%返回群设置##backMainMenu"));
+                + "\nAnti-Raid：" + flag(group.getAntiraidflag()) + " · CAS 公库：" + flag(group.getCascheckflag())
+                + "\n跨群封禁：" + flag(group.getGlobalbanflag()));
+        List<String> buttons = new ArrayList<>();
+        if (!"open".equals(group.getAntifloodflag()) || !AntiFlood.validSetting(group.getAntifloodsetting())
+                || !"open".equals(group.getIntogroupcheckflag())) {
+            buttons.add("一键开启基础防护##" + ENABLE_STARTER_PROTECTION);
+        }
+        buttons.add("📊 审核状态##auditStatus%%📜 近期处置##auditHistory");
+        buttons.add("🧰 群管工作台##mod:desk%%◀️ 返回群设置##backMainMenu");
+        view.setKeywordsButtons(buttons);
         sender.execute(sendContent.editResponseMessage(update, view, "def"));
     }
 
@@ -413,14 +527,14 @@ public class BotHelper {
             if (entry.getUserid() != null) text.append("\n成员 ID ").append(entry.getUserid());
             if (entry.getMessageId() != null) text.append(" · 消息 ID ").append(entry.getMessageId());
             if (entry.getAction() != null && entry.getReason() != null
-                    && List.of("RULE_OBSERVED", "RULE_DELETE", "RULE_FAILED").contains(entry.getAction())) {
+                    && List.of("RULE_OBSERVED", "RULE_DELETE", "RULE_FAILED", "MOD_DRY_RUN").contains(entry.getAction())) {
                 text.append("\n").append(entry.getReason());
             }
         }
         KeywordsFormat view = new KeywordsFormat();
         view.setReplyText(text.toString());
-        view.setKeywordsButtons(List.of("全部##auditHistory%%AI 审核##auditHistoryAi",
-                "反垃圾##auditHistorySpam%%举报##auditHistoryReport%%申诉##auditHistoryAppeal", "返回防护概览##protectionOverview"));
+        view.setKeywordsButtons(List.of("全部##auditHistory%%反垃圾##auditHistorySpam",
+                "举报##auditHistoryReport%%申诉##auditHistoryAppeal", "返回防护概览##protectionOverview"));
         sender.execute(sendContent.editResponseMessage(update, view, "def"));
     }
 
@@ -443,6 +557,8 @@ public class BotHelper {
             case "RULE_DELETE": return "文字规则删除消息";
             case "RULE_FAILED": return "文字规则删除失败";
             case "RULE_OBSERVED": return "观察模式命中";
+            case "MOD_DRY_RUN": return "试运行命中";
+            case "MOD_DRY_RUN_SETTINGS": return "修改试运行设置";
             case "APPEAL_SUBMITTED": return "提交申诉";
             case "APPEAL_APPROVED": return "申诉通过";
             case "APPEAL_REJECTED": return "申诉驳回";
@@ -483,12 +599,44 @@ public class BotHelper {
 
     public boolean handleModerationCommand(AbsSender sender, Update update) throws TelegramApiException {
         Message message = update.getMessage();
+        if (appealService != null && appealService.command(sender, message)) return true;
         String input = message.getText().trim();
         String command = input.split("\\s+", 2)[0].toLowerCase(java.util.Locale.ROOT);
-        if (!List.of("/myreports", "/ruleadd", "/ruledel", "/ruletest").contains(command)) return false;
+        if ("/reviewcases".equals(command)) {
+            String[] parts = input.split("\\s+", 2);
+            if (!message.getChat().isUserChat() || !message.getChatId().equals(message.getFrom().getId())) return false;
+            if (parts.length != 2 || !parts[1].matches("-[1-9][0-9]{0,17}")) {
+                sender.execute(SendMessage.builder().chatId(message.getChatId().toString())
+                        .text("请在私聊发送 /reviewcases 群组ID（例如 /reviewcases -1001234567890）。").build());
+            } else {
+                punishmentReviewMenu.open(sender, message.getFrom().getId(), parts[1]);
+            }
+            return true;
+        }
+        if ("/joinrequests".equals(command)) {
+            String[] parts = input.split("\\s+", 2);
+            if (parts.length != 2 || !parts[1].matches("-[1-9][0-9]{0,17}")) {
+                sender.execute(SendMessage.builder().chatId(message.getChatId().toString())
+                        .text("请在私聊发送 /joinrequests 群组ID（例如 /joinrequests -1001234567890）。").build());
+            } else {
+                joinRequestMenu.open(sender, message.getFrom().getId(), Long.parseLong(parts[1]));
+            }
+            return true;
+        }
+        if (!List.of("/myreports", "/ruleadd", "/ruledel", "/ruletest", "/exportcfg", "/copycfg",
+                "/adadd", "/addel", "/adlist").contains(command)) return false;
         long user = message.getFrom().getId();
         String group = !"/myreports".equals(command) && canUseSettings(sender, user)
                 ? addRuleCacheMap.getGroupIdForUser(Long.toString(user)) : null;
+        if ("/copycfg".equals(command) && group != null) {
+            String[] copyParts = input.split("\\s+", 2);
+            if (copyParts.length < 2 || !copyParts[1].trim().matches("-?[0-9]{5,20}")
+                    || !hasLiveGroupAccess(sender, copyParts[1].trim(), user)) {
+                sender.execute(SendMessage.builder().chatId(Long.toString(user))
+                        .text("请填写你有管理权限的源群组 ID，例如：/copycfg -1001234567890").build());
+                return true;
+            }
+        }
         return moderationConsole.command(sender, update, group, user, input);
     }
 
@@ -496,6 +644,14 @@ public class BotHelper {
         CallbackQuery callbackQuery = update.getCallbackQuery();
         String callbackData = callbackQuery.getData();
         if (callbackData == null || callbackData.isEmpty()) return;
+        if (callbackData.startsWith(PunishmentReviewMenu.PREFIX)) {
+            punishmentReviewMenu.handle(sender, callbackQuery);
+            return;
+        }
+        if (callbackData.startsWith(JoinRequestMenu.PREFIX)) {
+            joinRequestMenu.handle(sender, callbackQuery);
+            return;
+        }
 
         if (callbackData.startsWith(HighDefenseVerification.CALLBACK)) {
             highDefenseVerification.callback(sender, callbackQuery);
@@ -504,16 +660,31 @@ public class BotHelper {
 
         AnswerCallbackQuery answer = new AnswerCallbackQuery();
         answer.setCallbackQueryId(callbackQuery.getId());
+        if (appealService != null && appealService.handleLegacy(sender, callbackQuery, answer)) return;
         long userId = callbackQuery.getFrom().getId();
         boolean privateChat = callbackQuery.getMessage() != null
                 && callbackQuery.getFrom().getId().equals(callbackQuery.getMessage().getChatId());
+        if (privateChat && ("privateHome".equals(callbackData) || callbackData.startsWith("manageGroups:")
+                || callbackData.startsWith("openBoundGroup:") || "closeMenu".equals(callbackData))) {
+            Integer id = callbackQuery.getMessage().getMessageId();
+            boolean current = id.equals(addRuleCacheMap.getSettingsMessage(userId));
+            boolean nav = !"closeMenu".equals(callbackData) && id.equals(navigation.get(userId));
+            if (!current && !nav) {
+                answer.setText("这条菜单已失效，请从 /start 重新打开群设置。");
+                sender.execute(answer);
+                return;
+            }
+        }
         if (privateChat && ("privateHome".equals(callbackData) || callbackData.matches("manageGroups:[0-9]{1,9}"))) {
+            int id = callbackQuery.getMessage().getMessageId();
+            exitSettingsIfActive(userId, id);
+            navigation.remove(userId, id);
+            groupLists.remove(userId, id);
             if ("privateHome".equals(callbackData)) {
                 sendPrivateHome(sender, update);
             } else {
                 showBoundGroups(sender, update, Integer.parseInt(callbackData.substring("manageGroups:".length())));
             }
-            exitSettingsIfActive(userId, callbackQuery.getMessage().getMessageId());
             sender.execute(answer);
             return;
         }
@@ -526,6 +697,11 @@ public class BotHelper {
             if (privateChat && exitSettings) {
                 exitSettingsIfActive(userId, callbackQuery.getMessage().getMessageId());
             }
+            if (privateChat && !exitSettings) {
+                Integer id = callbackQuery.getMessage().getMessageId();
+                navigation.remove(userId, id);
+                groupLists.remove(userId, id);
+            }
             boolean closed = timerDelete.closePrivateMenu(sender, update);
             String confirmation = exitSettings ? "已退出群设置" : "菜单已关闭";
             answer.setText(closed ? confirmation : "这条菜单暂时无法关闭");
@@ -534,6 +710,18 @@ public class BotHelper {
         }
         if ("answerReplyhandle".equals(callbackData)) {
             followChannelVerificationl.answerReplyhandle(sender, update);
+            return;
+        }
+
+        // Public verification/moderation buttons authorize in their own handlers.
+        // Every other callback belongs to the active private settings message.
+        boolean publicAction = callbackData.startsWith("emojiCaptcha_")
+                || callbackData.startsWith("adminUnrestrict") || callbackData.startsWith("adminUnBan")
+                || callbackData.startsWith("adminUnmute")
+                || callbackData.startsWith("raidOff_");
+        if (!publicAction && (!privateChat || addRuleCacheMap.getSettingsMessage(userId) == null)) {
+            answer.setText("请从私聊的群设置打开此页。");
+            sender.execute(answer);
             return;
         }
 
@@ -554,7 +742,8 @@ public class BotHelper {
             return;
         }
 
-        if (("protectionOverview".equals(callbackData) || "auditStatus".equals(callbackData)
+        if (("protectionOverview".equals(callbackData) || ENABLE_STARTER_PROTECTION.equals(callbackData)
+                || "auditStatus".equals(callbackData)
                 || callbackData.startsWith("auditHistory") || callbackData.startsWith("mod:")) && (!privateChat || activeMessage == null)) {
             answer.setText("请从私聊的群设置打开此页。");
             sender.execute(answer);
@@ -582,6 +771,13 @@ public class BotHelper {
             case "changeGroupCheckFlag":
                 setGroupSettingView.changeGroupCheckFlag(sender, update);
                 break;
+            case "previewVerifyMenu":
+                if (verificationPreviewService != null) {
+                    String uid = Long.toString(userId);
+                    verificationPreviewService.showPreviewMenu(sender, update,
+                            addRuleCacheMap.getGroupNameForUser(uid), addRuleCacheMap.getGroupIdForUser(uid));
+                }
+                break;
             case "changeToJoinChannel":
                 setGroupSettingView.changeToJoinChannel(sender, update);
                 break;
@@ -604,8 +800,9 @@ public class BotHelper {
                 nightSetting.hadleCallBack(sender, update);
                 break;
             case "spamChannelBot":
-                nightModeAndReport.spamChannelBot(sender, update);
-                break;
+                answer.setText("频道身份封禁入口已停用。");
+                sender.execute(answer);
+                return;
             case "setFloodTime":
                 setFloodTime.haddle(sender, update, false);
                 break;
@@ -658,11 +855,17 @@ public class BotHelper {
                 setDeleteView.deleteRuleView(sender, update);
                 break;
             case "backToAutoReply":
+                deleteRuleCacheMap.updateUserMapping(Long.toString(userId), addRuleCacheMap.getGroupIdForUser(Long.toString(userId)),
+                        addRuleCacheMap.getGroupNameForUser(Long.toString(userId)), "notdelete");
                 setAutoReplyMenu.backToAutoReply(sender, update);
                 break;
             case "deleteBackToAutoReply":
                 setDeleteView.deleteBackToAutoReply(sender, update);
                 break;
+            case ENABLE_STARTER_PROTECTION:
+                answer.setText(enableStarterProtection(sender, update, userId));
+                sender.execute(answer);
+                return;
             case "protectionOverview":
                 showProtectionOverview(sender, update, userId);
                 break;
@@ -678,9 +881,6 @@ public class BotHelper {
                 break;
             case "backMainMenu":
                 renderGroupSettings(sender, update, Long.toString(userId));
-                break;
-            case "aiOption":
-                commonCallBack.aiOption(sender, update);
                 break;
             case "cronOption":
                 commonCallBack.cronOption(sender, update);
@@ -706,55 +906,38 @@ public class BotHelper {
             return;
         }
 
-        if (callbackData.startsWith("adminUnrestrict")) {
-
-            for (ChatMember admin : adminList.getAdmins(sender, callbackQuery.getMessage().getChatId().toString())) {
-                if ("GroupAnonymousBot".equals(callbackQuery.getFrom().getUserName()) || admin.getUser().getId().equals(callbackQuery.getFrom().getId())) {
-                    adminAllow.allow(sender, Long.valueOf(callbackData.substring(15)), callbackQuery.getMessage().getChatId().toString(), captchaManagerCacheMap.getMessageIdForUser(callbackData.substring(15), callbackQuery.getMessage().getChatId().toString()), answer, true);
-                    return;
-                }
+        if (callbackData.startsWith("adminUnrestrict") || callbackData.startsWith("adminUnBan")
+                || callbackData.startsWith("adminUnmute")) {
+            if (!(callbackQuery.getMessage() instanceof Message) || callbackQuery.getMessage().getChatId() >= 0L) {
+                answer.setText("请使用原群内的管理按钮。");
+                sender.execute(answer);
+                return;
             }
-            answer.setText("❌你无权执行该操作！");
-            sender.execute(answer);
-            return;
-        }
-
-        if (callbackData.startsWith("adminUnBan")) {
-            for (ChatMember admin : adminList.getAdmins(sender, callbackQuery.getMessage().getChatId().toString())) {
-                if ("GroupAnonymousBot".equals(callbackQuery.getFrom().getUserName()) || admin.getUser().getId().equals(callbackQuery.getFrom().getId())) {
-                    adminAllow.allowUnBan(sender, Long.valueOf(callbackData.substring(10)), callbackQuery.getMessage().getChatId().toString(), captchaManagerCacheMap.getMessageIdForUser(callbackData.substring(10), callbackQuery.getMessage().getChatId().toString()), answer);
-                    return;
-                }
+            String chatId = callbackQuery.getMessage().getChatId().toString();
+            if (!checkUser.hasLivePermission(sender, chatId, userId,
+                    top.rezeguard.utils.CheckUser.Permission.RESTRICT_MEMBERS)) {
+                answer.setText("当前身份没有限制成员权限。");
+                sender.execute(answer);
+                return;
             }
-            answer.setText("❌你无权执行该操作！");
-            sender.execute(answer);
-            return;
-        }
-
-        if (callbackData.startsWith("adminUnmute")) {
-            for (ChatMember admin : adminList.getAdmins(sender, callbackQuery.getMessage().getChatId().toString())) {
-                if ("GroupAnonymousBot".equals(callbackQuery.getFrom().getUserName()) || admin.getUser().getId().equals(callbackQuery.getFrom().getId())) {
-                    adminAllow.allow(sender, Long.valueOf(callbackData.substring(11)), callbackQuery.getMessage().getChatId().toString(), captchaManagerCacheMap.getMessageIdForUser(callbackData.substring(11), callbackQuery.getMessage().getChatId().toString()), answer, false);
-                    return;
+            if (callbackData.startsWith("adminUnrestrict")) {
+                String targetUid = callbackData.substring(15);
+                Integer trackedMsgId = captchaManagerCacheMap.getMessageIdForUser(targetUid, chatId);
+                Integer originalMsgId = callbackQuery.getMessage().getMessageId();
+                adminAllow.allow(sender, Long.valueOf(targetUid), chatId,
+                        trackedMsgId != null ? trackedMsgId : originalMsgId, answer, true);
+                if (trackedMsgId != null && !trackedMsgId.equals(originalMsgId)) {
+                    timerDelete.deleteByMessageIdImmediately(sender, chatId, originalMsgId);
                 }
+            } else if (callbackData.startsWith("adminUnBan")) {
+                String targetUid = callbackData.substring(10);
+                adminAllow.allowUnBan(sender, Long.valueOf(targetUid), chatId,
+                        captchaManagerCacheMap.getMessageIdForUser(targetUid, chatId), answer);
+            } else {
+                String targetUid = callbackData.substring(11);
+                adminAllow.allow(sender, Long.valueOf(targetUid), chatId,
+                        captchaManagerCacheMap.getMessageIdForUser(targetUid, chatId), answer, false);
             }
-            answer.setText("❌你无权执行该操作！");
-            sender.execute(answer);
-            return;
-        }
-
-        if (callbackData.startsWith("appealReq_")) {
-            appealService.handleAppealReq(sender, update, answer);
-            return;
-        }
-
-        if (callbackData.startsWith("adminAppealYes_")) {
-            appealService.handleAppealYes(sender, update, answer);
-            return;
-        }
-
-        if (callbackData.startsWith("adminAppealNo_")) {
-            appealService.handleAppealNo(sender, update, answer);
             return;
         }
 
@@ -765,6 +948,20 @@ public class BotHelper {
 
         if (callbackData.startsWith("emojiCaptcha_")) {
             emojiCaptchaService.handleEmojiClick(sender, update, answer);
+            return;
+        }
+
+        if (callbackData.startsWith("previewVerifyMode:") && verificationPreviewService != null) {
+            String uid = Long.toString(userId);
+            verificationPreviewService.showModePreview(sender, update,
+                    callbackData.substring("previewVerifyMode:".length()),
+                    addRuleCacheMap.getGroupNameForUser(uid), addRuleCacheMap.getGroupIdForUser(uid));
+            sender.execute(answer);
+            return;
+        }
+
+        if (callbackData.startsWith("previewVerifyAns:") && verificationPreviewService != null) {
+            verificationPreviewService.handlePreviewAnswer(sender, update, answer, callbackData);
             return;
         }
 
@@ -785,19 +982,24 @@ public class BotHelper {
             if (chatId == null || deleteGropuRuleMap.getAllRulesFromGroupId(chatId) == null) return;
             String longUuid = deleteGropuRuleMap.getAllRulesFromGroupId(chatId).getShortUuidToFullUuidMap().get(callbackData);
             if (longUuid != null && callbackData.equals(longUuid.substring(0, 5))) {
+                String originalRule = deleteGropuRuleMap.getAllRulesFromGroupId(chatId).getUuidToRuleMap().get(longUuid);
                 DeleteGropuRuleMapEntity deleteGropuRuleMapEntity = new DeleteGropuRuleMapEntity(deleteGropuRuleMap);
                 GroupInfoWithBLOBs groupInfoWithBLOBs = new GroupInfoWithBLOBs();
                 groupInfoWithBLOBs.setKeywords(deleteGropuRuleMapEntity.removeRuleAndAssembleString(chatId, longUuid).trim());
                 if (groupInfoService.updateSelectiveByChatId(groupInfoWithBLOBs, chatId)) {
-                    GroupInfoWithBLOBs groupInfoWithBLOBs2 = groupInfoService.selAllByGroupId(addRuleCacheMap.getGroupIdForUser(update.getCallbackQuery().getFrom().getId().toString()));
-                    String groupName = groupInfoWithBLOBs2.getGroupname();
-                    String keyWords = groupInfoWithBLOBs2.getKeywords();
-                    if (StringUtils.hasText(keyWords)) {
-                        handleOption.ruleHandle(sender, addRuleCacheMap.getGroupIdForUser(update.getCallbackQuery().getFrom().getId().toString()), groupName, keyWords);
-                    }
+                    GroupInfoWithBLOBs groupInfoWithBLOBs2 = groupInfoService.selAllByGroupId(chatId);
+                    String groupName = groupInfoWithBLOBs2 == null ? chatId : groupInfoWithBLOBs2.getGroupname();
+                    String keyWords = groupInfoWithBLOBs2 == null ? "" : groupInfoWithBLOBs2.getKeywords();
+                    handleOption.ruleHandle(sender, chatId, groupName, keyWords);
                     setDeleteView.deleteRuleSuccessCallBack(sender, update);
+                } else {
+                    if (originalRule != null) {
+                        deleteGropuRuleMap.addRuleToGroup(chatId, longUuid, originalRule);
+                    }
+                    setDeleteView.deleteRuleFailureCallBack(sender, update);
+                    answer.setText("删除失败，请重试。");
                 }
-
+                sender.execute(answer);
             }
         }
     }

@@ -20,8 +20,6 @@ import org.telegram.telegrambots.meta.bots.AbsSender;
 import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
 import top.rezeguard.sqlService.GroupInfoService;
 import top.rezeguard.utils.CheckUser;
-import top.rezeguard.utils.aiMessageCheck.AiTextBatch;
-import top.rezeguard.utils.aiMessageCheck.AiCheckMessage;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -42,8 +40,6 @@ class CommonFunctionContactModerationTest {
     @Mock private CheckUser checkUser;
     @Mock private ThreadPoolTaskExecutor threadPoolTaskExecutor;
     @Mock private GroupInfoService groupInfoService;
-    @Mock private AiCheckMessage aiCheckMessage;
-    @Mock private AiTextBatch aiTextBatch;
     @InjectMocks private CommonFunction commonFunction;
 
     @Test
@@ -190,7 +186,7 @@ class CommonFunctionContactModerationTest {
         verify(checkUser).isGroupAdmin(sender, update);
         verify(sender).execute(deletion());
         verifyNoMoreInteractions(sender, checkUser);
-        verifyNoInteractions(groupInfoService, aiCheckMessage, aiTextBatch);
+        verifyNoInteractions(groupInfoService);
     }
 
     @Test
@@ -200,7 +196,7 @@ class CommonFunctionContactModerationTest {
 
         runGroupModerationTask(update);
 
-        verifyNoInteractions(sender, checkUser, groupInfoService, aiCheckMessage, aiTextBatch);
+        verifyNoInteractions(sender, checkUser, groupInfoService);
     }
 
     private void runGroupModerationTask(Update update) {
@@ -209,7 +205,7 @@ class CommonFunctionContactModerationTest {
         commonFunction.mainFunc(sender, update);
         clearInvocations(groupInfoService); // Routing checks the group mode before dispatch.
         ArgumentCaptor<Runnable> tasks = ArgumentCaptor.forClass(Runnable.class);
-        verify(threadPoolTaskExecutor, times(3)).execute(tasks.capture());
+        verify(threadPoolTaskExecutor, times(2)).execute(tasks.capture());
         tasks.getAllValues().get(0).run();
     }
 

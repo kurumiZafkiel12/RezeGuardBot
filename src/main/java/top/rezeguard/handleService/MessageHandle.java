@@ -11,6 +11,7 @@ import org.telegram.telegrambots.meta.api.objects.Update;
 import org.telegram.telegrambots.meta.bots.AbsSender;
 import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
 import top.rezeguard.entity.KeywordsFormat;
+import top.rezeguard.utils.CheckUser;
 import top.rezeguard.utils.SendContent;
 import top.rezeguard.utils.TimerDelete;
 
@@ -28,6 +29,8 @@ public class MessageHandle {
     private SendContent sendContent;
 
     @Autowired private ModerationRules moderationRules;
+    @Autowired private ModerationDryRun dryRun;
+    @Autowired private CheckUser checkUser;
 
     public boolean processUserMessage(AbsSender sender, Update update, List<KeywordsFormat> keywordsList) throws TelegramApiException {
         Message message = update.getMessage();
@@ -38,7 +41,8 @@ public class MessageHandle {
             update.getMessage().getReplyMarkup().getKeyboard().forEach(i-> buttonBuilder.append(i.get(0).getText()).append("\n"));
         }
         String buttonText = "" + buttonBuilder;
-        Long userId = update.getMessage().getFrom().getId();
+        Long userId = message.getFrom() == null ? null : message.getFrom().getId();
+        if (userId == null || message.getSenderChat() != null) return false;
 
         // 如果消息文本为null，直接返回，不做处理
         if (!StringUtils.hasText(messageText) && !StringUtils.hasText(buttonText)) {
@@ -61,12 +65,20 @@ public class MessageHandle {
                     }
                     int deleteAfterXSeconds = Integer.parseInt(currentMap.get("DeleteAfterXSeconds"));
 
+                    if (dryRun != null && dryRun.enabled(group)) {
+                        if (!checkUser.isGroupAdmin(sender, update)) {
+                            String action = deleteAfterXSeconds == 0 ? "删除消息" : deleteAfterXSeconds + " 秒后删除消息";
+                            dryRun.record(group, userId, message.getMessageId(), "旧关键词删除规则", action);
+                        }
+                        return true;
+                    }
                     if (deleteAfterXSeconds == 0) {
                         // 立即删除
                         timerDelete.deleteMessageImmediately(sender, update);
                     } else {
                         // 使用timer删除
-                        timerDelete.deleteMessageAfterDelay(sender, update, deleteAfterXSeconds);
+                        timerDelete.deleteMessageAfterDelay(sender, update, deleteAfterXSeconds,
+                                () -> dryRun != null && dryRun.preview(message, "旧关键词删除规则", "删除已排程的消息"));
                     }
 
                     if (currentMap.containsKey("DeleteReplyAfterYSeconds")) {
@@ -83,8 +95,7 @@ public class MessageHandle {
                     }
                     return true;
                 }
-            } // 可以判断后续逻辑，比如是否ban或者禁言
-            else {
+            } else if (!update.hasEditedMessage()) {
                 if (pattern.matcher(messageText).find() || (StringUtils.hasText(buttonText) && pattern.matcher(buttonText).find())) {
                     Object response = sendContent.replyToUser(update, keywordFormat, "html");
                     if (response instanceof SendMessage) {
