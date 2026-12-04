@@ -55,6 +55,7 @@ class Telegram:
         self.profiles = {}
         self.bios = {}
         self.rate_limit_once = set()
+        self.fail_ban_once = set()
         self.cas = {}
         self.blocked_fragment = None
         self.lock = threading.Lock()
@@ -62,6 +63,10 @@ class Telegram:
 
     def result(self, method, body):
         with self.lock:
+            if method == "banchatmember" and (int(body["chat_id"]), int(body["user_id"])) in self.fail_ban_once:
+                self.fail_ban_once.remove((int(body["chat_id"]), int(body["user_id"])))
+                self.calls.append(("failedbanchatmember", body))
+                return ApiError(500, "Mock temporary ban failure", {})
             if method == "sendmessage" and self.blocked_fragment and self.blocked_fragment in body["text"]:
                 self.calls.append(("failedsendmessage", body))
                 return None
@@ -171,11 +176,11 @@ class Telegram:
 
             def send_json(self, status, payload):
                 response = json.dumps(payload).encode()
-                self.send_response(status)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(response)))
-                self.end_headers()
                 try:
+                    self.send_response(status)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(response)))
+                    self.end_headers()
                     self.wfile.write(response)
                 except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
                     pass
@@ -204,12 +209,15 @@ class Acceptance:
         self.port = args.webhook_port if mode == "webhook" else args.webhook_port + 1
         self.ids = count(100)
 
-    def mysql(self, query, database=True, check=True):
+    def mysql_command(self, database=True):
         command = [self.args.mysql, "--protocol=TCP", "-h", "127.0.0.1", "-P", str(self.args.mysql_port),
                    "-u", "root", "--default-character-set=utf8mb4", "-BN"]
         if database:
             command.append(self.schema)
-        result = subprocess.run(command, input=query, encoding="utf-8", capture_output=True)
+        return command
+
+    def mysql(self, query, database=True, check=True):
+        result = subprocess.run(self.mysql_command(database), input=query, encoding="utf-8", capture_output=True)
         if check and result.returncode:
             raise RuntimeError(result.stderr.strip())
         return result
@@ -262,6 +270,11 @@ class Acceptance:
         self.sql(f"INSERT INTO groupinfo(groupId,groupName,reportFlag,clearInfoFlag,antiRaidFlag) VALUES"
                  f"('{self.group}','Acceptance','open','open','open'),('{self.decoy}','Decoy','open','close','close');"
                  f"INSERT INTO auditlog(groupId,action) VALUES('{self.group}','BEFORE_BINDING')")
+        self.sql("CREATE TABLE governance_feed (group_id BIGINT PRIMARY KEY, channel_id BIGINT NOT NULL,"
+                 " cursor_id BIGINT NOT NULL) ENGINE=InnoDB;"
+                 f"INSERT INTO auditlog(groupId,action) VALUES('{self.decoy}','MIGRATION_DELIVERED');"
+                 f"INSERT INTO governance_feed VALUES({self.decoy},{CHANNEL},LAST_INSERT_ID());"
+                 f"INSERT INTO auditlog(groupId,action) VALUES('{self.decoy}','MIGRATION_PENDING')")
         if self.args.p2:
             self.sql("INSERT INTO groupinfo(groupId,groupName,intoGroupUserNameCheckFlag,keyWords) VALUES"
                      f"('{self.gate_group}','Entry','open','p2 | ^BannedNick$===Name rejected&&intoGroupBan=20'),"
@@ -329,18 +342,19 @@ class Acceptance:
             else:
                 raise AssertionError("Webhook accepted a missing secret")
 
+        wait_for(lambda: self.telegram.sent("MIGRATION_PENDING"), "previously queued audit migrated")
+        assert not self.telegram.sent("MIGRATION_DELIVERED"), "migration must not replay the old cursor"
         assert "已设置日志频道" in self.command(10, f"/governance channel {CHANNEL}")["text"]
         original = self.sql(f"SELECT cursor_id FROM governance_feed WHERE group_id={self.group}")
-        self.sql(f"INSERT INTO auditlog(groupId,action) VALUES ('{self.group}','CURSOR_A'),"
-                 f"('{self.decoy}','DECOY'),('{self.group}','CURSOR_B')")
+        self.enqueue_audits("CURSOR_A", "CURSOR_B")
+        self.sql(f"INSERT INTO auditlog(groupId,action) VALUES ('{self.gate_group}','DECOY')")
         wait_for(lambda: self.telegram.sent("CURSOR_B"), "feed did not deliver 2 new entries")
         assert self.telegram.sent("CURSOR_A")
         assert int(self.sql(f"SELECT cursor_id FROM governance_feed WHERE group_id={self.group}")) > int(original)
         assert not self.telegram.sent("BEFORE_BINDING") and not self.telegram.sent("DECOY")
         with self.telegram.lock:
             self.telegram.blocked_fragment = "CURSOR_RETRY"
-        self.sql(f"INSERT INTO auditlog(groupId,action) VALUES ('{self.group}','CURSOR_RETRY'),"
-                 f"('{self.group}','AFTER_RETRY')")
+        self.enqueue_audits("CURSOR_RETRY", "AFTER_RETRY")
         wait_for(lambda: self.telegram.matches("failedsendmessage"), "expected temporary audit delivery failure")
         assert not self.telegram.sent("AFTER_RETRY")
         retry_id = int(self.sql("SELECT rid FROM auditlog WHERE action='CURSOR_RETRY'"))
@@ -349,6 +363,8 @@ class Acceptance:
             self.telegram.blocked_fragment = None
         wait_for(lambda: self.telegram.sent("AFTER_RETRY"), "cursor did not resume after delivery recovered")
         assert self.telegram.sent("CURSOR_RETRY")
+        self.verify_late_audit_commit()
+        self.verify_report_retry()
 
         assert "已封禁" in self.command(11, "/tempban 60s", 201)["text"]
         assert "已封禁" in self.command(12, "/tempban 60s", 202)["text"]
@@ -469,6 +485,57 @@ class Acceptance:
         self.verify_deleted_cleanup()
         print(f"PASS {self.mode}: entry gate, Bio, welcome/rules, notes, admin alerts, deleted-account cleanup", flush=True)
 
+    def audit_queue_insert(self):
+        return ("INSERT INTO governance_audit_delivery(audit_id,group_id,channel_id)"
+                f" SELECT LAST_INSERT_ID(),group_id,channel_id FROM governance_feed WHERE group_id={self.group};")
+
+    def enqueue_audits(self, *actions):
+        rows = "".join(f"INSERT INTO auditlog(groupId,action) VALUES('{self.group}','{action}');"
+                       + self.audit_queue_insert() for action in actions)
+        self.sql("START TRANSACTION;" + rows + "COMMIT;")
+
+    def verify_late_audit_commit(self):
+        command = self.mysql_command() + ["--unbuffered"]
+        with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              text=True, encoding="utf-8") as earlier:
+            try:
+                earlier.stdin.write("START TRANSACTION;\n"
+                                    f"INSERT INTO auditlog(groupId,action) VALUES('{self.group}','LATE_COMMIT');\n"
+                                    "SELECT LAST_INSERT_ID();\n")
+                earlier.stdin.flush()
+                lower_id = int(earlier.stdout.readline())
+                self.enqueue_audits("EARLY_COMMIT")
+                wait_for(lambda: self.telegram.sent("EARLY_COMMIT"), "higher audit ID delivered first")
+                wait_for(lambda: int(self.sql(f"SELECT cursor_id FROM governance_feed WHERE group_id={self.group}")) > lower_id,
+                         "higher audit delivery confirmed before the lower ID committed")
+                assert not self.telegram.sent("LATE_COMMIT")
+                earlier.stdin.write(self.audit_queue_insert() + "\nCOMMIT;\n")
+                earlier.stdin.close()
+                assert earlier.wait(timeout=8) == 0
+            finally:
+                if earlier.poll() is None:
+                    earlier.kill()
+        wait_for(lambda: self.telegram.sent("LATE_COMMIT"), "lower audit ID delivered after late commit")
+        wait_for(lambda: self.sql(f"SELECT COUNT(*) FROM governance_audit_delivery WHERE audit_id={lower_id}") == "0",
+                 "lower audit delivery confirmed")
+
+    def verify_report_retry(self):
+        with self.telegram.lock:
+            self.telegram.blocked_fragment = "原消息 ID 9088"
+        target = message(9088, self.group, 620, text="try again")
+        self.update("message", message(88, self.group, 621, text="/report", reply_to_message=target))
+        wait_for(lambda: len([body for body in self.telegram.matches("failedsendmessage")
+                              if "9088" in body["text"]]) >= 2, "initial channel and owner sends failed")
+        with self.telegram.lock:
+            self.telegram.blocked_fragment = None
+        notification = wait_for(lambda: self.telegram.sent("原消息 ID 9088"), "actionable report automatically retried")
+        assert "删消息" in self.buttons(notification)
+        wait_for(lambda: self.sql(f"SELECT n.state FROM moderator_report_notice n JOIN moderator_report r ON r.id=n.report_id"
+                                  f" WHERE r.group_id={self.group} AND r.message_id=9088") == "sent", "report marked sent")
+        assert self.sql(f"SELECT COUNT(*) FROM moderator_report_vote v JOIN moderator_report r ON r.id=v.report_id"
+                        f" WHERE r.group_id={self.group} AND r.message_id=9088") == "1"
+        assert "驳回" in self.click("retried-notice", self.buttons(notification)["忽略"]["callback_data"])
+
     def verify_gate(self):
         group = self.gate_group
         assert "已保存" in self.command(401, "/community entry on", where=group)["text"]
@@ -547,6 +614,7 @@ class Acceptance:
         group = self.gate_group
         with self.telegram.lock:
             self.telegram.bios.update({450: "个人介绍", 451: "带你赚U", 452: "带你赚U"})
+            self.telegram.fail_ban_once.add((group, 451))
         assert "已保存" in self.command(450, "/community bio on", where=group)["text"]
         self.say(451, 450, "日常话题", where=group)
         wait_for(lambda: self.telegram.matches("getchat", chat_id=450), "clean Bio sampled")
@@ -555,8 +623,15 @@ class Acceptance:
         self.sql(f"INSERT INTO group_trusted_users(group_id,user_id,added_by,created_at) VALUES({group},452,{OWNER},0)")
         self.say(453, 452, "受信任成员的发言", where=group)
         self.say(454, 451, "普通消息，但资料有广告", where=group)
-        wait_for(lambda: self.telegram.matches("banchatmember", user_id=451), "Bio advertising member banned")
+        wait_for(lambda: self.telegram.matches("failedbanchatmember", user_id=451), "first Bio ban was rejected")
         assert self.telegram.matches("deletemessage", message_id=454)
+        for identifier in (455, 456, 457):
+            if self.telegram.matches("banchatmember", user_id=451):
+                break
+            time.sleep(0.4)
+            self.say(identifier, 451, "继续发言，等待重试封禁", where=group)
+        wait_for(lambda: self.telegram.matches("banchatmember", user_id=451), "cached positive Bio retried despite previous failure")
+        assert len(self.telegram.matches("getchat", chat_id=451)) == 1
         assert not self.telegram.matches("getchat", chat_id=452)
         assert len(self.telegram.matches("getchat", chat_id=450)) == 1
         assert self.sql(f"SELECT COUNT(*) FROM auditlog WHERE groupId='{group}' AND action='BIO_AD_BAN'") == "1"
@@ -573,20 +648,17 @@ class Acceptance:
             self.telegram.member_status[(group, 804)] = "administrator"
             self.telegram.rate_limit_once.add((group, 801))
         self.say(460, OWNER, "/zombies", where=group)
-        preview = wait_for(lambda: self.telegram.sent("符合 Deleted Account", where=group), "deleted-account preview")
+        preview = wait_for(lambda: self.telegram.sent("符合 Deleted Account", where=OWNER), "private deleted-account preview")
         assert "801, 802" in preview["text"] and all(str(identifier) not in preview["text"] for identifier in (803, 804, 805))
+        assert not self.telegram.sent("符合 Deleted Account", where=group) and preview.get("reply_markup") is None
         assert not self.telegram.matches("unbanchatmember", chat_id=group)
         requests = self.telegram.matches("getchatmember", chat_id=group, user_id=801)
         assert len(requests) >= 2 and requests[1]["_time"] - requests[0]["_time"] >= 0.9
-        callback = self.buttons(preview)["确认移除本批候选"]["callback_data"]
-        assert "其他管理员" in self.click("zombies-spoof", callback, actor=804, where=group, message_id=preview["_mock_message_id"])
         with self.telegram.lock:
-            self.telegram.profiles[802]["first_name"] = "Restored account"
-        assert "已确认" in self.click("zombies-confirm", callback, where=group, message_id=preview["_mock_message_id"])
-        wait_for(lambda: self.telegram.sent("已确认移除 1 个候选", where=group), "deleted-account cleanup result")
-        actions = self.telegram.matches("unbanchatmember", chat_id=group)
-        assert len(actions) == 1 and int(actions[0]["user_id"]) == 801 and actions[0]["only_if_banned"] is False
-        assert self.telegram.member_status[group, 801] == "left" and not self.telegram.matches("banchatmember", chat_id=group)
+            self.telegram.sanctions[group, 801] = ("kicked", 0)
+        assert "已停用" in self.click("zombies-old-button", "p2z:legacy", where=group)
+        assert not self.telegram.matches("unbanchatmember", chat_id=group)
+        assert self.telegram.sanctions[group, 801] == ("kicked", 0) and not self.telegram.matches("banchatmember", chat_id=group)
 
 
 def main():

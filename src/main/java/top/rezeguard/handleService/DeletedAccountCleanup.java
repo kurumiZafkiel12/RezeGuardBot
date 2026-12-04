@@ -6,7 +6,6 @@ import org.springframework.scheduling.TaskScheduler;
 import org.springframework.stereotype.Service;
 import org.telegram.telegrambots.meta.api.methods.AnswerCallbackQuery;
 import org.telegram.telegrambots.meta.api.methods.groupadministration.GetChatMember;
-import org.telegram.telegrambots.meta.api.methods.groupadministration.UnbanChatMember;
 import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
 import org.telegram.telegrambots.meta.api.objects.ChatMemberUpdated;
 import org.telegram.telegrambots.meta.api.objects.Message;
@@ -16,15 +15,12 @@ import org.telegram.telegrambots.meta.api.objects.chatmember.ChatMember;
 import org.telegram.telegrambots.meta.bots.AbsSender;
 import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
 import org.telegram.telegrambots.meta.exceptions.TelegramApiRequestException;
-import top.rezeguard.sqlService.AuditLogService;
 import top.rezeguard.utils.CheckUser;
 
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
-import java.util.UUID;
 
 @Slf4j
 @Service
@@ -35,17 +31,13 @@ public class DeletedAccountCleanup {
     private final TaskScheduler scheduler;
     private final CheckUser permissions;
     private final GroupGuardPolicyService guard;
-    private final AuditLogService audit;
-    private final AdminActionAlerts adminAlerts;
 
     public DeletedAccountCleanup(JdbcTemplate db, TaskScheduler scheduler, CheckUser permissions,
-                                 GroupGuardPolicyService guard, AuditLogService audit, AdminActionAlerts adminAlerts) {
+                                 GroupGuardPolicyService guard) {
         this.db = db;
         this.scheduler = scheduler;
         this.permissions = permissions;
         this.guard = guard;
-        this.audit = audit;
-        this.adminAlerts = adminAlerts;
     }
 
     public void initialize() {
@@ -94,7 +86,7 @@ public class DeletedAccountCleanup {
             return true;
         }
         if (!message.getChat().isSuperGroupChat()) {
-            send(sender, group, "注销成员清理适用于超级群组。");
+            send(sender, group, "疑似注销账号扫描适用于超级群组。");
             return true;
         }
         if (parts.length != 1 && !(parts.length == 3 && "after".equals(parts[1]) && parts[2].matches("[0-9]{1,18}"))) {
@@ -105,7 +97,7 @@ public class DeletedAccountCleanup {
         String status;
         synchronized (jobs) {
             if (jobs.containsKey(group) || jobs.size() >= 8) {
-                status = "已有扫描或清理任务，请稍后再试。";
+                status = "已有扫描任务，请稍后再试。";
             } else {
                 var ids = db.queryForList("SELECT user_id FROM ("
                                 + " SELECT user_id FROM group_observed_member WHERE group_id=? AND user_id>?"
@@ -118,7 +110,7 @@ public class DeletedAccountCleanup {
                 } else {
                     long next = ids.size() > PAGE_SIZE ? ids.get(PAGE_SIZE - 1) : 0;
                     jobs.put(group, new Job(group, actor, List.copyOf(ids.subList(0, Math.min(PAGE_SIZE, ids.size()))), next));
-                    status = "正在限速扫描本批已知成员，完成后会发确认按钮。";
+                    status = "正在限速扫描本批已知成员，结果会私聊发给你。";
                 }
             }
         }
@@ -127,52 +119,28 @@ public class DeletedAccountCleanup {
     }
 
     public void callback(AbsSender sender, Update update) throws TelegramApiException {
-        var query = update.getCallbackQuery();
-        String reply = "按钮已过期或属于其他管理员。";
-        if (query.getMessage() != null && query.getFrom() != null) {
-            long group = query.getMessage().getChatId();
-            long actor = query.getFrom().getId();
-            synchronized (jobs) {
-                Job job = jobs.get(group);
-                if (job != null && job.actor == actor && job.stage == Stage.CONFIRM && job.nextAt > millis()
-                        && Objects.equals(query.getMessage().getMessageId(), job.confirmation)
-                        && query.getData().equals("p2z:" + job.token)) {
-                    if (permissions.hasLivePermission(sender, Long.toString(group), actor, CheckUser.Permission.RESTRICT_MEMBERS)) {
-                        job.stage = Stage.CLEAN;
-                        job.index = 0;
-                        job.nextAt = millis();
-                        reply = "已确认，正在逐个复核并移除。";
-                    } else {
-                        reply = "当前账号无处置成员权限。";
-                    }
-                }
-            }
-        }
-        sender.execute(AnswerCallbackQuery.builder().callbackQueryId(query.getId()).text(reply).showAlert(true).build());
+        sender.execute(AnswerCallbackQuery.builder().callbackQueryId(update.getCallbackQuery().getId())
+                .text("旧清理按钮已停用。请用 /zombies 重新扫描，再在群成员列表核对。").showAlert(true).build());
     }
 
     private void tick(AbsSender sender) {
         Job job = null;
         synchronized (jobs) {
             long time = millis();
-            jobs.values().removeIf(value -> value.stage == Stage.CONFIRM && value.nextAt <= time);
             for (Job candidate : jobs.values()) {
-                if (candidate.stage != Stage.CONFIRM && candidate.nextAt <= time
-                        && (job == null || candidate.nextAt < job.nextAt)) job = candidate;
+                if (candidate.nextAt <= time && (job == null || candidate.nextAt < job.nextAt)) job = candidate;
             }
         }
         if (job == null) return;
         try {
-            if (job.stage == Stage.SCAN) scan(sender, job);
-            else clean(sender, job);
+            scan(sender, job);
             job.failures = 0;
         } catch (TelegramApiRequestException e) {
             Integer retry = e.getParameters() == null ? null : e.getParameters().getRetryAfter();
             if (Integer.valueOf(429).equals(e.getErrorCode())) {
                 long release = millis() + 1000L * (retry == null ? 5 : Math.max(1, retry));
                 synchronized (jobs) {
-                    jobs.values().stream().filter(value -> value.stage != Stage.CONFIRM)
-                            .forEach(value -> value.nextAt = Math.max(value.nextAt, release));
+                    jobs.values().forEach(value -> value.nextAt = Math.max(value.nextAt, release));
                 }
                 return;
             }
@@ -189,54 +157,26 @@ public class DeletedAccountCleanup {
             step(job);
             return;
         }
-        String result = "扫描了 " + job.ids.size() + " 个已知成员 ID。";
+        if (!permissions.hasLivePermission(sender, Long.toString(job.group), job.actor, CheckUser.Permission.RESTRICT_MEMBERS)) {
+            remove(job);
+            return;
+        }
+        String result = "群 " + job.group + " · 扫描了 " + job.ids.size() + " 个已知成员 ID。";
         if (job.skipped > 0) result += " 有 " + job.skipped + " 个无法核验。";
         if (job.matches.isEmpty()) {
-            send(sender, job.group, result + " 未发现疑似注销账号。" + next(job));
-            remove(job);
-            return;
-        }
-        Message notice = sender.execute(SendMessage.builder().chatId(Long.toString(job.group))
-                .text(result + "\n符合 Deleted Account 特征的候选有 " + job.matches.size()
-                        + " 个。显示名可被仿冒，请核对后确认。\n"
-                        + String.join(", ", job.matches.stream().map(String::valueOf).toList()) + next(job))
-                .replyMarkup(GovernanceCallbacks.buttons(List.of(
-                        GovernanceCallbacks.callback("确认移除本批候选", "p2z:" + job.token)))).build());
-        if (notice == null) {
-            remove(job);
-            return;
-        }
-        synchronized (jobs) {
-            job.confirmation = notice.getMessageId();
-            job.nextAt = millis() + 300_000;
-            job.stage = Stage.CONFIRM;
-        }
-    }
-
-    private void clean(AbsSender sender, Job job) throws TelegramApiException {
-        if (job.index >= job.matches.size()) {
-            send(sender, job.group, "已确认移除 " + job.removed + " 个候选。"
-                    + (job.unchanged > 0 ? " 跳过 " + job.unchanged + " 个已变更或无法处置的候选。" : "") + next(job));
-            remove(job);
-            return;
-        }
-        long user = job.matches.get(job.index);
-        String group = Long.toString(job.group);
-        if (!permissions.hasLivePermission(sender, group, job.actor, CheckUser.Permission.RESTRICT_MEMBERS)) {
-            remove(job);
-            send(sender, job.group, "操作者的处置权限已失效，已停止清理。");
-            return;
-        }
-        // For a current member, this Bot API operation removes them without adding a ban.
-        if (candidate(sender, job.group, user) && Boolean.TRUE.equals(sender.execute(UnbanChatMember.builder()
-                .chatId(group).userId(user).onlyIfBanned(false).build()))) {
-            job.removed++;
-            audit.record(group, Long.toString(user), "DELETED_ACCOUNT_REMOVAL", "操作者 " + job.actor + " 确认清理", null, null);
-            adminAlerts.confirmed(job.group, job.actor, user);
+            result += " 未发现疑似注销账号。";
         } else {
-            job.unchanged++;
+            result += "\n符合 Deleted Account 特征的候选有 " + job.matches.size()
+                    + " 个。请在群成员列表核对并手动处理。\n"
+                    + String.join(", ", job.matches.stream().map(String::valueOf).toList());
         }
-        step(job);
+        try {
+            send(sender, job.actor, result + next(job));
+        } catch (TelegramApiRequestException e) {
+            if (!Integer.valueOf(403).equals(e.getErrorCode()) && !Integer.valueOf(400).equals(e.getErrorCode())) throw e;
+            send(sender, job.group, "无法私聊发送扫描结果。请先向 Bot 发送 /start，再重新扫描。");
+        }
+        remove(job);
     }
 
     private boolean candidate(AbsSender sender, long group, long user) throws TelegramApiException {
@@ -254,13 +194,11 @@ public class DeletedAccountCleanup {
 
     private void skipOrRetry(Job job, boolean permanent) {
         if (permanent || ++job.failures >= 3) {
-            int size = job.stage == Stage.SCAN ? job.ids.size() : job.matches.size();
-            if (job.index >= size) {
+            if (job.index >= job.ids.size()) {
                 remove(job);
                 return;
             }
-            if (job.stage == Stage.SCAN) job.skipped++;
-            else job.unchanged++;
+            job.skipped++;
             step(job);
             job.failures = 0;
         } else {
@@ -287,17 +225,12 @@ public class DeletedAccountCleanup {
         sender.execute(SendMessage.builder().chatId(Long.toString(group)).text(text).build());
     }
 
-    private enum Stage { SCAN, CONFIRM, CLEAN }
-
     private static final class Job {
         final long group, actor, next;
         final List<Long> ids;
         final List<Long> matches = new ArrayList<>();
-        final String token = UUID.randomUUID().toString().replace("-", "");
-        Stage stage = Stage.SCAN;
         long nextAt = millis();
-        int index, skipped, removed, unchanged, failures;
-        Integer confirmation;
+        int index, skipped, failures;
 
         Job(long group, long actor, List<Long> ids, long next) {
             this.group = group;

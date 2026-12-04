@@ -33,6 +33,7 @@ import top.rezeguard.handleService.ReviewNotifications;
 import top.rezeguard.handleService.JoinRequestInbox;
 import top.rezeguard.handleService.GovernanceContent;
 import top.rezeguard.handleService.GovernanceFeed;
+import top.rezeguard.handleService.ReportAlerts;
 import top.rezeguard.handleService.ManagedSanctions;
 import top.rezeguard.handleService.GroupResources;
 import top.rezeguard.handleService.JoinRequestGate;
@@ -64,6 +65,7 @@ public class TgBotApplication implements CommandLineRunner {
 
     @Autowired private AntiRaidService antiRaidService;
     @Autowired private ReportInbox reportInbox;
+    @Autowired private ReportAlerts reportAlerts;
     @Autowired private PunishmentReview punishmentReview;
     @Autowired private ReviewNotifications reviewNotifications;
     @Autowired private JoinRequestInbox joinRequestInbox;
@@ -104,6 +106,7 @@ public class TgBotApplication implements CommandLineRunner {
         highDefenseVerification.initialize();
         antiRaidService.initialize();
         reportInbox.initialize();
+        reportAlerts.initialize();
         punishmentReview.initialize();
         joinRequestInbox.initialize();
         moderationDryRun.initialize();
@@ -156,6 +159,7 @@ public class TgBotApplication implements CommandLineRunner {
     }
 
     private void startCommunity(org.telegram.telegrambots.meta.bots.AbsSender sender) {
+        reportAlerts.start(sender);
         community.start(sender);
         joinGate.start(sender);
         adminAlerts.start(sender);

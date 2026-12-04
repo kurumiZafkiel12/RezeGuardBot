@@ -6,6 +6,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import top.rezeguard.entity.AuditLog;
 import top.rezeguard.mapper.AuditLogMapper;
+import top.rezeguard.handleService.GovernanceFeed;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -28,6 +29,8 @@ public class AuditLogService {
 
     @Autowired
     private AuditLogMapper auditLogMapper;
+    @Autowired
+    private GovernanceFeed governanceFeed;
 
     public void record(String groupId, String userId, String action, String reason, String modelReply, Integer messageId) {
         cleanOldRecordsDaily();
@@ -43,7 +46,9 @@ public class AuditLogService {
             auditLogMapper.insert(auditLog);
         } catch (Exception e) {
             log.error("写入审计日志失败: gid={}, uid={}, action={}", groupId, userId, action, e);
+            return;
         }
+        if (auditLog.getRid() != null) governanceFeed.enqueue(groupId, auditLog.getRid());
     }
 
     public List<AuditLog> latestByGroup(String groupId, List<String> actions) {

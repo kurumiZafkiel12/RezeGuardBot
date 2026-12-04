@@ -4,6 +4,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
 import org.telegram.telegrambots.meta.api.methods.updatingmessages.DeleteMessage;
 import org.telegram.telegrambots.meta.api.objects.Message;
@@ -29,6 +30,7 @@ public class ReportInbox {
     private final AuditLogService audit;
     private final TimerDelete timer;
     @Autowired private ReportAlerts alerts;
+    @Autowired private TransactionTemplate transactions;
     @Autowired private AdminActionAlerts adminAlerts;
     private final Object[] decisionLocks = IntStream.range(0, 64).mapToObj(i -> new Object()).toArray();
     private LocalDate lastCleanup;
@@ -68,7 +70,7 @@ public class ReportInbox {
                 || (target.getFrom() != null && reporter == target.getFrom().getId() && target.getSenderChat() == null)) {
             response = "请以个人身份回复需要举报的其他成员消息，再发送 /report。";
         } else {
-            response = submit(sender, group, reporter, target, tokens.length == 2 ? tokens[1] : "");
+            response = submit(group, reporter, target, tokens.length == 2 ? tokens[1] : "");
         }
         SendMessage notice = SendMessage.builder().chatId(Long.toString(group)).text(response)
                 .replyToMessageId(command.getMessageId()).allowSendingWithoutReply(true).build();
@@ -77,16 +79,12 @@ public class ReportInbox {
         return true;
     }
 
-    private String submit(AbsSender sender, long group, long reporter, Message target, String reason) {
-        Submission submission;
-        synchronized (this) {
-            submission = save(group, reporter, target, reason);
-        }
-        if (submission.notifyId != null && alerts != null) alerts.send(sender, group, submission.notifyId, target);
-        return submission.message;
+    private synchronized String submit(long group, long reporter, Message target, String reason) {
+        if (transactions == null) return save(group, reporter, target, reason);
+        return transactions.execute(status -> save(group, reporter, target, reason));
     }
 
-    private Submission save(long group, long reporter, Message target, String reason) {
+    private String save(long group, long reporter, Message target, String reason) {
         long now = now();
         LocalDate today = LocalDate.now();
         if (!today.equals(lastCleanup)) {
@@ -95,25 +93,23 @@ public class ReportInbox {
         }
         Integer recent = db.queryForObject("SELECT COUNT(*) FROM moderator_report_vote WHERE reporter=? AND created_at>=?",
                 Integer.class, reporter, now - 60);
-        if (recent != null && recent >= 3) return new Submission("举报太频繁，请稍后再试。", null);
+        if (recent != null && recent >= 3) return "举报太频繁，请稍后再试。";
         Long targetId = target.getSenderChat() != null ? target.getSenderChat().getId()
                 : target.getFrom() == null ? null : target.getFrom().getId();
         db.update("INSERT INTO moderator_report(group_id,message_id,target_id,state,created_at)"
                 + " VALUES(?,?,?,'pending',?) ON DUPLICATE KEY UPDATE id=id", group, target.getMessageId(), targetId, now);
         Report entry = findByMessage(group, target.getMessageId());
-        if (!"pending".equals(entry.state)) return new Submission("该消息的举报已经进入处理流程。", null);
+        if (!"pending".equals(entry.state)) return "该消息的举报已经进入处理流程。";
         String bounded = reason.codePoints().limit(200).collect(StringBuilder::new, StringBuilder::appendCodePoint,
                 StringBuilder::append).toString();
         int added = db.update("INSERT IGNORE INTO moderator_report_vote(report_id,reporter,reason,created_at)"
                 + " SELECT id,?,?,? FROM moderator_report WHERE id=? AND state='pending'", reporter, bounded, now, entry.id);
-        if (added == 0) return new Submission("你已经举报过，或该举报已进入处理流程。", null);
+        if (added == 0) return "你已经举报过，或该举报已进入处理流程。";
+        if (alerts != null && count(entry.id) == 1) alerts.enqueue(entry.id, target.getChat().getUserName());
         audit.record(Long.toString(group), Long.toString(reporter), "REPORT_SUBMITTED",
                 "举报 #" + entry.id, null, target.getMessageId());
-        return new Submission("已提交举报 #" + entry.id + "，等待管理员处理。",
-                alerts != null && count(entry.id) == 1 ? entry.id : null);
+        return "已提交举报 #" + entry.id + "，等待管理员处理。";
     }
-
-    private record Submission(String message, Long notifyId) {}
 
     private Report findByMessage(long group, int message) {
         return db.queryForObject("SELECT id,message_id,target_id,state,actor FROM moderator_report"
