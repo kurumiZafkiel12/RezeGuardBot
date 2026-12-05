@@ -678,7 +678,14 @@ func (s *Service) renderGroupList(ctx context.Context, user int64, page int) (st
 	if total > 0 {
 		start := page * perPage
 		end := min(start+perPage, total)
-		for _, g := range managed[start:end] {
+		for i := start; i < end; i++ {
+			g := managed[i]
+			call, cancel := context.WithTimeout(ctx, 3*time.Second)
+			if info, infoErr := s.API.GetChat(call, &telego.GetChatParams{ChatID: chat(g.ID)}); infoErr == nil && info != nil && strings.TrimSpace(info.Title) != "" && info.Title != g.Name {
+				g.Name = info.Title
+				_ = s.Store.UpsertGroup(call, g.ID, info.Title)
+			}
+			cancel()
 			rows = append(rows, []telego.InlineKeyboardButton{
 				{Text: "👥 " + groupDisplayName(g.Name, g.ID), CallbackData: fmt.Sprintf("pm:g:%d:home", g.ID)},
 			})

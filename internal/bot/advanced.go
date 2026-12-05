@@ -63,7 +63,7 @@ func detectAdvancedAd(msg *telego.Message, body string) (bool, string) {
 	}
 	normalized := normalizeRules(body)
 	compact := compactRule(normalized)
-	if customEmojiCount >= 6 && (utf8.RuneCountInString(normalized) >= 15 || len(messageLinks(msg, body)) > 0 || intentGuide.MatchString(normalized)) {
+	if customEmojiCount >= 12 || (customEmojiCount >= 8 && (len(messageLinks(msg, body)) > 0 || intentGuide.MatchString(normalized) || intentBenefit.MatchString(normalized))) {
 		return true, "密集自定义表情广告"
 	}
 	if normalized == "" {

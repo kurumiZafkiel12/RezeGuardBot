@@ -402,7 +402,15 @@ func (m MySQL) IsAppealCard(ctx context.Context, id, chat int64, message int) (b
 }
 
 func (m MySQL) AppealCards(ctx context.Context, id int64) ([]NoticeCard, error) {
-	rows, err := m.DB.QueryContext(ctx, "SELECT chat_id,message_id FROM reze_notice WHERE case_id=? AND event='appeal' AND state='sent' AND message_id>0", id)
+	return m.noticeCards(ctx, id, "appeal")
+}
+
+func (m MySQL) PenaltyCards(ctx context.Context, id int64) ([]NoticeCard, error) {
+	return m.noticeCards(ctx, id, "penalty")
+}
+
+func (m MySQL) noticeCards(ctx context.Context, id int64, event string) ([]NoticeCard, error) {
+	rows, err := m.DB.QueryContext(ctx, "SELECT chat_id,message_id FROM reze_notice WHERE case_id=? AND event=? AND state='sent' AND message_id>0", id, event)
 	if err != nil {
 		return nil, err
 	}

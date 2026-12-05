@@ -35,9 +35,25 @@ func (s *Service) observeOwnSanction(ctx context.Context, event *telego.ChatMemb
 		return s.Store.ConfirmSanction(ctx, c, penaltyNotice(c))
 	case c.State == "approving" && c.Actor > 0 && owns(c, event.OldChatMember) &&
 		(event.NewChatMember.MemberStatus() == telego.MemberStatusMember || event.NewChatMember.MemberStatus() == telego.MemberStatusLeft):
-		return s.Store.Decide(ctx, c, c.Actor, true, approvalNotice(c))
+		if err := s.Store.Decide(ctx, c, c.Actor, true, approvalNotice(c)); err != nil {
+			return err
+		}
+		s.updatePenaltyCards(ctx, c.ID, fmt.Sprintf("✅ %s 的申诉已通过，处罚已解除。", c.Name))
+		return nil
 	}
 	return nil
+}
+
+func (s *Service) updatePenaltyCards(ctx context.Context, caseID int64, text string) {
+	cards, err := s.Store.PenaltyCards(ctx, caseID)
+	if err != nil {
+		return
+	}
+	for _, card := range cards {
+		_, _ = s.API.EditMessageText(ctx, &telego.EditMessageTextParams{
+			ChatID: chat(card.Chat), MessageID: card.Message, Text: text, ReplyMarkup: keyboard(),
+		})
+	}
 }
 
 func (s *Service) sanctionJobs(ctx context.Context, now int64) {
@@ -156,7 +172,16 @@ func (s *Service) releaseCase(ctx context.Context, c storage.Case, state, reason
 	}
 	final, cancel := context.WithTimeout(context.WithoutCancel(ctx), 4*time.Second)
 	defer cancel()
-	return "已解除对应处罚。", s.Store.ResolveSanction(final, c, state, reason)
+	if err := s.Store.ResolveSanction(final, c, state, reason); err != nil {
+		return "", err
+	}
+	switch state {
+	case "revoked":
+		s.updatePenaltyCards(final, c.ID, fmt.Sprintf("✅ %s 的处罚已被管理员撤销。", c.Name))
+	case "expired":
+		s.updatePenaltyCards(final, c.ID, fmt.Sprintf("⏱ %s 的临时处罚已到期解除。", c.Name))
+	}
+	return "已解除对应处罚。", nil
 }
 func (s *Service) releaseTelegram(ctx context.Context, c storage.Case) error {
 	if c.Kind == "mute" {

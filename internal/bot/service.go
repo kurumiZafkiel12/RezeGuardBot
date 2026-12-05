@@ -489,6 +489,9 @@ func (s *Service) message(ctx context.Context, msg *telego.Message, edited bool)
 		return nil
 	}
 	if !edited {
+		if msg.NewChatTitle != "" {
+			_ = s.Store.UpsertGroup(ctx, group, msg.NewChatTitle)
+		}
 		if handled, err := s.communityMessage(ctx, msg); handled || err != nil {
 			return err
 		}
@@ -805,6 +808,11 @@ func (s *Service) decide(ctx context.Context, q *telego.CallbackQuery, id int64,
 		_, _ = s.API.EditMessageReplyMarkup(ctx, &telego.EditMessageReplyMarkupParams{
 			ChatID: chat(card.Chat), MessageID: card.Message, ReplyMarkup: keyboard(),
 		})
+	}
+	if allow {
+		s.updatePenaltyCards(final, id, fmt.Sprintf("✅ %s 的申诉已通过，处罚已解除。", c.Name))
+	} else {
+		s.updatePenaltyCards(final, id, fmt.Sprintf("%s\n\n❌ 申诉已被管理员拒绝。", penaltyNotice(c)))
 	}
 	return result, nil
 }

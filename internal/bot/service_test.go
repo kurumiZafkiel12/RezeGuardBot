@@ -125,6 +125,27 @@ func TestAdvancedAdDetector(t *testing.T) {
 	if ok, _ := detectAdvancedAd(&telego.Message{Text: "今天天气不错，大家吃午饭了吗"}, "今天天气不错，大家吃午饭了吗"); ok {
 		t.Fatal("ordinary chat should not match")
 	}
+	sevenIcons := make([]telego.MessageEntity, 7)
+	for i := range sevenIcons {
+		sevenIcons[i] = telego.MessageEntity{Type: telego.EntityTypeCustomEmoji}
+	}
+	if ok, _ := detectAdvancedAd(&telego.Message{Caption: "New model prompt list with icons", CaptionEntities: sevenIcons}, "New model prompt list with icons"); ok {
+		t.Fatal("normal tech post with 7 custom emojis should not be flagged as ad")
+	}
+	twelveIcons := make([]telego.MessageEntity, 12)
+	for i := range twelveIcons {
+		twelveIcons[i] = telego.MessageEntity{Type: telego.EntityTypeCustomEmoji}
+	}
+	if ok, _ := detectAdvancedAd(&telego.Message{Text: "emoji wall", Entities: twelveIcons}, "emoji wall"); !ok {
+		t.Fatal("12+ custom emoji spam wall should still match")
+	}
+	eightIcons := make([]telego.MessageEntity, 8)
+	for i := range eightIcons {
+		eightIcons[i] = telego.MessageEntity{Type: telego.EntityTypeCustomEmoji}
+	}
+	if ok, _ := detectAdvancedAd(&telego.Message{Text: "私聊我领取福利", Entities: eightIcons}, "私聊我领取福利"); !ok {
+		t.Fatal("8+ custom emojis with solicitation intent should match")
+	}
 }
 
 func TestNightWindowAndCommands(t *testing.T) {

@@ -127,6 +127,7 @@ type Repository interface {
 	OpenAppeal(context.Context, Case, int64, []int64, string) error
 	IsAppealCard(context.Context, int64, int64, int) (bool, error)
 	AppealCards(context.Context, int64) ([]NoticeCard, error)
+	PenaltyCards(context.Context, int64) ([]NoticeCard, error)
 	Decide(context.Context, Case, int64, bool, string) error
 	Notices(context.Context, int64) ([]Notice, error)
 	ClaimNotice(context.Context, Notice, int64) (bool, error)
