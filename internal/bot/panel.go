@@ -6,11 +6,11 @@ import (
 	"html"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/kurumiZafkiel12/RezeGuardBot/internal/config"
 	"github.com/kurumiZafkiel12/RezeGuardBot/internal/storage"
 	"github.com/mymmrac/telego"
 )
@@ -23,7 +23,8 @@ type panelWizard struct {
 
 func (s *Service) RegisterCommands(ctx context.Context) {
 	privateCmds := []telego.BotCommand{
-		{Command: "start", Description: "打开主菜单与群组管理面板"},
+		{Command: "start", Description: "打开蕾塞控制台与群组管理"},
+		{Command: "me", Description: "自查我的处罚与申诉进度"},
 		{Command: "preview", Description: "体验四种入群验证方式"},
 		{Command: "help", Description: "查看使用帮助与常用指令"},
 		{Command: "cancel", Description: "取消当前设置输入向导"},
@@ -113,20 +114,31 @@ func (s *Service) handlePrivateWizard(ctx context.Context, msg *telego.Message) 
 	user := msg.From.ID
 	gid := w.Group
 	if !s.Config.AllowsGroup(strconv.FormatInt(gid, 10)) {
-		return true, s.sendText(ctx, user, "该群当前未启用。")
+		return true, s.sendText(ctx, user, "这个群现在还没启用哦。")
 	}
 	member, err := s.member(ctx, gid, user)
 	if err != nil || !isGroupAdmin(member) {
-		return true, s.sendText(ctx, user, "你当前不是该群管理员。")
+		return true, s.sendText(ctx, user, "你现在不是这个群的管理员，拉环可不能交给你～")
 	}
 	input := strings.TrimSpace(msg.Text)
 	if input == "" {
 		input = strings.TrimSpace(msg.Caption)
 	}
 
-	var replyText, backPage string
-	backPage = "content"
+	replyText := ""
+	backPage := "content"
 	switch w.Action {
+	case "drytest":
+		backPage = "spam"
+		if input == "" {
+			return true, s.sendText(ctx, user, "发一段要测试的文本给我吧，空白可没法演练哦。")
+		}
+		report, err := s.dryTestSample(ctx, gid, input)
+		if err != nil {
+			return true, err
+		}
+		replyText = report
+
 	case "welcome":
 		if !permitted(member, "/files") {
 			return true, s.sendText(ctx, user, "需要本群「删除消息」管理员权限。")
@@ -146,7 +158,7 @@ func (s *Service) handlePrivateWizard(ctx context.Context, msg *telego.Message) 
 			return true, err
 		}
 		_ = s.Store.AuditAction(ctx, gid, user, "GO_SETTINGS", "panel welcome updated")
-		replyText = fmt.Sprintf("✅ 已保存入群欢迎语（%d 秒后自动清理，且新欢迎语自动删除上一条）。", ttl)
+		replyText = fmt.Sprintf("✅ 欢迎语收好啦～新人进群后 %d 秒自动清场，也会自动删掉上一条。", ttl)
 
 	case "rules":
 		if !permitted(member, "/files") {
@@ -159,7 +171,7 @@ func (s *Service) handlePrivateWizard(ctx context.Context, msg *telego.Message) 
 			return true, err
 		}
 		_ = s.Store.AuditAction(ctx, gid, user, "GO_SETTINGS", "panel rules updated")
-		replyText = "✅ 已保存本群群规，群内发送 /rules 即可查看。"
+		replyText = "✅ 群规记下来了，群里发 <code>/rules</code> 就能看到。"
 
 	case "rule_add":
 		if !permitted(member, "/rule") {
@@ -180,9 +192,10 @@ func (s *Service) handlePrivateWizard(ctx context.Context, msg *telego.Message) 
 			return true, err
 		}
 		_ = s.Store.AuditAction(ctx, gid, user, "GO_SETTINGS", "panel rule add "+kind)
-		replyText = fmt.Sprintf("✅ 已添加本地拦截规则（类型：%s，内容：%s）。", kind, val)
+		replyText = fmt.Sprintf("✅ 规则装填完毕（类型：%s，内容：<code>%s</code>），敢碰就炸飞它～", kind, html.EscapeString(val))
 
 	case "domains":
+		backPage = "spam"
 		if !permitted(member, "/govern") {
 			return true, s.sendText(ctx, user, "需要本群「删除消息」管理员权限。")
 		}
@@ -200,7 +213,7 @@ func (s *Service) handlePrivateWizard(ctx context.Context, msg *telego.Message) 
 			return true, err
 		}
 		_ = s.Store.AuditAction(ctx, gid, user, "GO_SETTINGS", "panel domains updated")
-		replyText = fmt.Sprintf("✅ 已更新外链白名单（共 %d 个域名）。", len(domains))
+		replyText = fmt.Sprintf("✅ 外链白名单更新完成（共 %d 个域名）。", len(domains))
 
 	case "logchannel":
 		if !permitted(member, "/logchannel") {
@@ -232,7 +245,7 @@ func (s *Service) handlePrivateWizard(ctx context.Context, msg *telego.Message) 
 			return true, err
 		}
 		_ = s.Store.AuditAction(ctx, gid, user, "GO_SETTINGS", "panel logchannel bound")
-		replyText = fmt.Sprintf("✅ 已绑定日志频道 <code>%d</code>。", channelID)
+		replyText = fmt.Sprintf("✅ 日志频道 <code>%d</code> 绑定好了，以后风吹草动都会记下来。", channelID)
 	}
 
 	markup := &telego.InlineKeyboardMarkup{InlineKeyboard: [][]telego.InlineKeyboardButton{
@@ -245,16 +258,16 @@ func (s *Service) handlePrivateWizard(ctx context.Context, msg *telego.Message) 
 }
 
 func (s *Service) startMenuContent() (string, *telego.InlineKeyboardMarkup) {
-	text := fmt.Sprintf("<b>🛡️ RezeGuardBot</b> <code>v%s</code>\n\n"+
-		"专注纯群管与反垃圾：入群验证、内置中文超强防广告、内容锁、欢迎语群规与申诉裁决。\n\n"+
-		"• 管理员点过本私聊后，会自动收到群内 <b>🛡️ 申诉</b> 与 <b>📣 举报</b> 卡片。\n"+
-		"• 在群内发送 <code>/setbot</code> 可直达该群可视化设置面板。", html.EscapeString(config.Version))
+	text := "<b>💣 RezeGuardBot</b>\n\n" +
+		"欢迎来到二道咖啡馆——哦不，是群管控制台。拉环我已经扣在手上了，广告号和捣乱的家伙别想溜过去。\n\n" +
+		"• 管理员点过本私聊后，会自动收到 <b>🛡️ 申诉</b> 与 <b>📣 举报</b> 裁决卡片。\n" +
+		"• 群内发送 <code>/setbot</code> 可直达该群设置面板，也可以在下方查看「我的管理群组」或「我的状态」。"
 	rows := [][]telego.InlineKeyboardButton{
-		{{Text: "⚙️ 我的管理群组", CallbackData: "pm:groups"}},
+		{{Text: "⚙️ 我的管理群组", CallbackData: "pm:groups:0"}, {Text: "👤 我的状态", CallbackData: "pm:me"}},
 	}
 	if s.Username != "" {
 		rows = append(rows, []telego.InlineKeyboardButton{
-			{Text: "➕ 拉机器人进群（管理员）", URL: fmt.Sprintf("https://t.me/%s?startgroup=true&admin=restrict_members+delete_messages+invite_users+pin_messages", s.Username)},
+			{Text: "➕ 拉蕾塞进群（最小管理权限）", URL: fmt.Sprintf("https://t.me/%s?startgroup=true&admin=restrict_members+delete_messages+invite_users", s.Username)},
 		})
 	}
 	rows = append(rows, []telego.InlineKeyboardButton{
@@ -271,6 +284,49 @@ func (s *Service) sendStartMenu(ctx context.Context, user int64) error {
 		ChatID: chat(user), Text: text, ParseMode: telego.ModeHTML, ReplyMarkup: markup,
 	})
 	return err
+}
+
+func (s *Service) sendMemberSelfCheck(ctx context.Context, user int64) error {
+	text, markup, err := s.renderMemberSelfCheck(ctx, user)
+	if err != nil {
+		return err
+	}
+	_, err = s.API.SendMessage(ctx, &telego.SendMessageParams{
+		ChatID: chat(user), Text: text, ParseMode: telego.ModeHTML, ReplyMarkup: markup,
+	})
+	return err
+}
+
+func (s *Service) renderMemberSelfCheck(ctx context.Context, user int64) (string, *telego.InlineKeyboardMarkup, error) {
+	cases, err := s.Store.UserCases(ctx, user, 6)
+	if err != nil {
+		return "", nil, err
+	}
+	var lines []string
+	lines = append(lines, "<b>👤 我的状态与申诉进度</b>\n")
+	var rows [][]telego.InlineKeyboardButton
+	if len(cases) == 0 {
+		lines = append(lines, "✨ 干干净净，没有任何处罚记录哦～继续乖乖聊天吧。")
+	} else {
+		for _, c := range cases {
+			until := "永久"
+			if c.Until > 0 {
+				until = time.Unix(c.Until, 0).UTC().Format("01-02 15:04 UTC")
+			}
+			lines = append(lines, fmt.Sprintf("• 案件 <code>#%d</code> · 群 <code>%d</code>\n  类型：%s（%s）· 状态：<b>%s</b>\n  原因：%s",
+				c.ID, c.Group, caseKindLabel(c.Kind), until, caseStateLabel(c.State), html.EscapeString(c.Reason)))
+			if c.State == "open" && s.Username != "" {
+				rows = append(rows, []telego.InlineKeyboardButton{
+					{Text: fmt.Sprintf("🛡️ 申诉案件 #%d", c.ID), URL: fmt.Sprintf("https://t.me/%s?start=appeal_%d", s.Username, c.ID)},
+				})
+			}
+		}
+	}
+	rows = append(rows, []telego.InlineKeyboardButton{
+		{Text: "🔄 刷新", CallbackData: "pm:me"},
+		{Text: "🏠 返回主页", CallbackData: "pm:home"},
+	})
+	return strings.Join(lines, "\n"), &telego.InlineKeyboardMarkup{InlineKeyboard: rows}, nil
 }
 
 func (s *Service) sendPrivateHelp(ctx context.Context, user int64) error {
@@ -291,21 +347,21 @@ func (s *Service) sendGroupHelp(ctx context.Context, group int64) error {
 
 func helpContent(private bool) (string, *telego.InlineKeyboardMarkup) {
 	if private {
-		text := "<b>📖 使用帮助</b>\n\n" +
-			"<b>1. 可视化配置（推荐）</b>\n" +
-			"• 拉 Bot 进超级群并设为管理员，群内发 <code>/setbot</code> 即可在私聊按钮式配置欢迎语、群规、验证、防广告、内容锁、夜间模式与日志频道。\n\n" +
-			"<b>2. 群内高频指令</b>\n" +
+		text := "<b>📖 蕾塞的使用说明书</b>\n\n" +
+			"<b>1. 可视化面板（推荐）</b>\n" +
+			"• 拉我进超级群给最小权限，群内发 <code>/setbot</code> 就能按钮式配置验证（含混合随机）、欢迎语、群规、超强防广告、内容锁、夜间模式、待办中心、规则试跑与权限自检。\n\n" +
+			"<b>2. 群内常用指令</b>\n" +
 			"• 执法：<code>/warn</code> <code>/unwarn</code> <code>/purge</code> <code>/mute</code> <code>/dmute</code> <code>/ban</code> <code>/dban</code> <code>/kick</code> <code>/tempban</code> <code>/unmute</code> <code>/unban</code>\n" +
 			"• 群控：<code>/lockall</code> <code>/unlockall</code> <code>/nightmode</code> <code>/trust</code> <code>/untrust</code> <code>/info</code>\n" +
 			"• 同步：<code>/exportcfg</code> <code>/copycfg 源群ID</code> <code>/notes</code> <code>/rules</code> <code>/zombies</code>"
 		markup := &telego.InlineKeyboardMarkup{InlineKeyboard: [][]telego.InlineKeyboardButton{
-			{{Text: "⚙️ 我的管理群组", CallbackData: "pm:groups"}, {Text: "🏠 返回主页", CallbackData: "pm:home"}},
+			{{Text: "⚙️ 我的管理群组", CallbackData: "pm:groups:0"}, {Text: "🏠 返回主页", CallbackData: "pm:home"}},
 		}}
 		return text, markup
 	}
-	text := "<b>🛡️ RezeGuardBot 群管指令速查</b>\n\n" +
+	text := "<b>💣 RezeGuardBot 群管速查</b>\n\n" +
 		"<b>⚙️ 可视化面板</b>\n" +
-		"• <code>/setbot</code> — 打开私聊可视化管理面板（欢迎语/群规/验证/防广告/内容锁/夜间模式）\n\n" +
+		"• <code>/setbot</code> — 打开私聊管理面板（待办中心/混合验证/欢迎语/防广告/规则试跑/自检）\n\n" +
 		"<b>⚖️ 快捷执法（回复消息或加用户 ID）</b>\n" +
 		"• <code>/warn [原因]</code> / <code>/unwarn</code> / <code>/warns</code> — 警告阶梯\n" +
 		"• <code>/purge [1-100]</code> — 批量清屏\n" +
@@ -322,7 +378,7 @@ func (s *Service) handleSetBot(ctx context.Context, msg *telego.Message) error {
 	if err := s.Store.UpsertGroup(ctx, group, msg.Chat.Title); err != nil {
 		return err
 	}
-	text := fmt.Sprintf("⚙️ <b>%s</b> 管理面板已就绪。\n点击下方按钮前往私聊可视化配置入群验证、欢迎语、群规、超强防广告、内容锁与夜间模式。",
+	text := fmt.Sprintf("💣 <b>%s</b> 的控制台已经就绪啦。\n点下面按钮去私聊，验证、欢迎语、防广告、待办中心和权限自检都在那儿。",
 		html.EscapeString(groupDisplayName(msg.Chat.Title, group)))
 	var markup *telego.InlineKeyboardMarkup
 	if s.Username != "" {
@@ -376,9 +432,18 @@ func (s *Service) panelCallback(ctx context.Context, q *telego.CallbackQuery) er
 	case data == "help":
 		s.clearWizard(user)
 		text, markup = helpContent(true)
-	case data == "groups":
+	case data == "me":
 		s.clearWizard(user)
-		text, markup, err = s.renderGroupList(ctx, user)
+		text, markup, err = s.renderMemberSelfCheck(ctx, user)
+	case data == "groups" || strings.HasPrefix(data, "groups:"):
+		s.clearWizard(user)
+		pageNum := 0
+		if raw, ok := strings.CutPrefix(data, "groups:"); ok {
+			if n, pErr := strconv.Atoi(raw); pErr == nil && n >= 0 {
+				pageNum = n
+			}
+		}
+		text, markup, err = s.renderGroupList(ctx, user, pageNum)
 	case strings.HasPrefix(data, "g:"):
 		parts := strings.Split(data, ":")
 		if len(parts) < 3 {
@@ -397,6 +462,12 @@ func (s *Service) panelCallback(ctx context.Context, q *telego.CallbackQuery) er
 		page := parts[2]
 		if len(parts) >= 4 && parts[2] == "wiz" {
 			return s.startPanelWizard(ctx, q, gid, user, member, parts[3])
+		}
+		if len(parts) >= 4 && parts[2] == "open_appeal" {
+			return s.openTodoAppealCard(ctx, q, gid, user, member, parts[3])
+		}
+		if len(parts) >= 4 && parts[2] == "open_report" {
+			return s.openTodoReportCard(ctx, q, gid, user, member, parts[3])
 		}
 		if len(parts) >= 4 && parts[2] == "set" {
 			page, alert, err = s.applyPanelAction(ctx, gid, user, member, parts[3:])
@@ -424,9 +495,77 @@ func (s *Service) panelCallback(ctx context.Context, q *telego.CallbackQuery) er
 	})
 }
 
+func (s *Service) openTodoAppealCard(ctx context.Context, q *telego.CallbackQuery, gid, user int64, member telego.ChatMember, rawID string) error {
+	if !canDecide(member) {
+		return s.API.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{CallbackQueryID: q.ID, Text: "裁决申诉需要「限制成员」权限。", ShowAlert: true})
+	}
+	id, err := strconv.ParseInt(rawID, 10, 64)
+	if err != nil || id <= 0 {
+		return nil
+	}
+	c, err := s.Store.Case(ctx, id)
+	if err != nil || c.Group != gid || c.State != "appealed" {
+		return s.API.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{CallbackQueryID: q.ID, Text: "该申诉已处理或已失效。", ShowAlert: true})
+	}
+	g, _ := s.Store.Group(ctx, gid)
+	body := fmt.Sprintf("🛡️ 待办申诉 #%d\n群：%s（%d）\n成员：%s（%d）\n原因：%s",
+		c.ID, groupDisplayName(g.Name, gid), c.Group, c.Name, c.User, c.Reason)
+	sent, err := s.API.SendMessage(ctx, &telego.SendMessageParams{
+		ChatID: chat(user), Text: body,
+		ReplyMarkup: keyboard(
+			telego.InlineKeyboardButton{Text: "✅ 同意解禁", CallbackData: fmt.Sprintf("ry:%d", c.ID)},
+			telego.InlineKeyboardButton{Text: "❌ 拒绝申诉", CallbackData: fmt.Sprintf("rn:%d", c.ID)},
+		),
+	})
+	if err != nil || sent == nil {
+		return err
+	}
+	if err := s.Store.RegisterNoticeCard(ctx, c.ID, user, "appeal", sent.MessageID); err != nil {
+		return err
+	}
+	return s.API.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{CallbackQueryID: q.ID, Text: "已弹出申诉裁决卡片。"})
+}
+
+func (s *Service) openTodoReportCard(ctx context.Context, q *telego.CallbackQuery, gid, user int64, member telego.ChatMember, rawID string) error {
+	if !canDecide(member) && !permitted(member, "/files") {
+		return s.API.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{CallbackQueryID: q.ID, Text: "处理举报需要「删除消息」或「限制成员」权限。", ShowAlert: true})
+	}
+	id, err := strconv.ParseInt(rawID, 10, 64)
+	if err != nil || id <= 0 {
+		return nil
+	}
+	r, err := s.Store.Report(ctx, id)
+	if err != nil || r.Group != gid || r.State != "pending" {
+		return s.API.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{CallbackQueryID: q.ID, Text: "该举报已处理或已失效。", ShowAlert: true})
+	}
+	link := ""
+	if r.Group < -1000000000000 {
+		link = fmt.Sprintf("\nhttps://t.me/c/%d/%d", -r.Group-1000000000000, r.Message)
+	}
+	body := fmt.Sprintf("📣 待办举报 #%d · 群 %d · 消息 %d · 目标 %d%s", r.ID, r.Group, r.Message, r.Target, link)
+	sent, err := s.API.SendMessage(ctx, &telego.SendMessageParams{
+		ChatID: chat(user), Text: body,
+		ReplyMarkup: keyboard(
+			telego.InlineKeyboardButton{Text: "删消息", CallbackData: fmt.Sprintf("rr:%d:delete", r.ID)},
+			telego.InlineKeyboardButton{Text: "禁言 1h", CallbackData: fmt.Sprintf("rr:%d:mute", r.ID)},
+			telego.InlineKeyboardButton{Text: "封禁", CallbackData: fmt.Sprintf("rr:%d:ban", r.ID)},
+			telego.InlineKeyboardButton{Text: "忽略", CallbackData: fmt.Sprintf("rr:%d:dismiss", r.ID)},
+		),
+	})
+	if err != nil || sent == nil {
+		return err
+	}
+	if err := s.Store.RegisterNoticeCard(ctx, r.ID, user, "report", sent.MessageID); err != nil {
+		return err
+	}
+	return s.API.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{CallbackQueryID: q.ID, Text: "已弹出举报裁决卡片。"})
+}
+
 func (s *Service) startPanelWizard(ctx context.Context, q *telego.CallbackQuery, gid, user int64, member telego.ChatMember, action string) error {
 	var prompt string
 	switch action {
+	case "drytest":
+		prompt = "🔬 <b>规则试跑演练</b>\n\n发一段你想测试的广告/消息给我，我只分析命中结果、绝不真的拉环处罚～\n发送 <code>/cancel</code> 取消。"
 	case "welcome":
 		if !permitted(member, "/files") {
 			return s.API.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{CallbackQueryID: q.ID, Text: "需要「删除消息」权限。", ShowAlert: true})
@@ -462,36 +601,90 @@ func (s *Service) startPanelWizard(ctx context.Context, q *telego.CallbackQuery,
 	return s.API.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{CallbackQueryID: q.ID})
 }
 
-func (s *Service) renderGroupList(ctx context.Context, user int64) (string, *telego.InlineKeyboardMarkup, error) {
+func (s *Service) renderGroupList(ctx context.Context, user int64, page int) (string, *telego.InlineKeyboardMarkup, error) {
 	items, err := s.Store.Groups(ctx)
 	if err != nil {
 		return "", nil, err
 	}
-	var rows [][]telego.InlineKeyboardButton
+	var allowed []storage.GroupItem
 	for _, g := range items {
-		if !s.Config.AllowsGroup(strconv.FormatInt(g.ID, 10)) {
-			continue
-		}
-		m, err := s.member(ctx, g.ID, user)
-		if err != nil || !isGroupAdmin(m) {
-			continue
-		}
-		label := "👥 " + groupDisplayName(g.Name, g.ID)
-		rows = append(rows, []telego.InlineKeyboardButton{
-			{Text: label, CallbackData: fmt.Sprintf("pm:g:%d:home", g.ID)},
-		})
-		if len(rows) >= 20 {
-			break
+		if s.Config.AllowsGroup(strconv.FormatInt(g.ID, 10)) {
+			allowed = append(allowed, g)
 		}
 	}
+
+	// Bounded concurrent permission check (max 6 goroutines) so large group lists stay fast.
+	results := make([]bool, len(allowed))
+	sem := make(chan struct{}, 6)
+	var wg sync.WaitGroup
+	for i, g := range allowed {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(idx int, gid int64) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			call, cancel := context.WithTimeout(ctx, 4*time.Second)
+			defer cancel()
+			m, mErr := s.member(call, gid, user)
+			if mErr == nil && isGroupAdmin(m) {
+				results[idx] = true
+			}
+		}(i, g.ID)
+	}
+	wg.Wait()
+
+	var managed []storage.GroupItem
+	for i, ok := range results {
+		if ok {
+			managed = append(managed, allowed[i])
+		}
+	}
+
+	const perPage = 8
+	total := len(managed)
+	totalPages := (total + perPage - 1) / perPage
+	if totalPages == 0 {
+		totalPages = 1
+	}
+	if page >= totalPages {
+		page = totalPages - 1
+	}
+	if page < 0 {
+		page = 0
+	}
+
+	var rows [][]telego.InlineKeyboardButton
+	if total > 0 {
+		start := page * perPage
+		end := min(start+perPage, total)
+		for _, g := range managed[start:end] {
+			rows = append(rows, []telego.InlineKeyboardButton{
+				{Text: "👥 " + groupDisplayName(g.Name, g.ID), CallbackData: fmt.Sprintf("pm:g:%d:home", g.ID)},
+			})
+		}
+	}
+
+	if totalPages > 1 {
+		var nav []telego.InlineKeyboardButton
+		if page > 0 {
+			nav = append(nav, telego.InlineKeyboardButton{Text: "⬅️ 上一页", CallbackData: fmt.Sprintf("pm:groups:%d", page-1)})
+		}
+		if page+1 < totalPages {
+			nav = append(nav, telego.InlineKeyboardButton{Text: "下一页 ➡️", CallbackData: fmt.Sprintf("pm:groups:%d", page+1)})
+		}
+		if len(nav) > 0 {
+			rows = append(rows, nav)
+		}
+	}
+
 	var text string
-	if len(rows) == 0 {
-		text = "<b>⚙️ 我的管理群组</b>\n\n暂未发现你管理的群组。\n请先将机器人拉进超级群并设为管理员，然后在群里发送一次 <code>/setbot</code> 即可在此管理。"
+	if total == 0 {
+		text = "<b>⚙️ 我的管理群组</b>\n\n暂时还没看到你管理的群呢。\n先把我拉进超级群设为管理员，在群里发一次 <code>/setbot</code> 就会出现在这里啦。"
 	} else {
-		text = fmt.Sprintf("<b>⚙️ 我的管理群组</b>（共 %d 个）\n\n请选择要配置的群组：", len(rows))
+		text = fmt.Sprintf("<b>⚙️ 我的管理群组</b>（共 %d 个 · 第 %d/%d 页）\n\n挑一个群来配置吧：", total, page+1, totalPages)
 	}
 	rows = append(rows, []telego.InlineKeyboardButton{
-		{Text: "🔄 刷新列表", CallbackData: "pm:groups"},
+		{Text: "🔄 刷新列表", CallbackData: fmt.Sprintf("pm:groups:%d", page)},
 		{Text: "🏠 返回主页", CallbackData: "pm:home"},
 	})
 	return text, &telego.InlineKeyboardMarkup{InlineKeyboard: rows}, nil
@@ -541,6 +734,77 @@ func (s *Service) renderGroupPanel(ctx context.Context, gid int64, page string) 
 	}
 
 	switch page {
+	case "todo":
+		appeals, err := s.Store.PendingAppeals(ctx, gid, 8)
+		if err != nil {
+			return "", nil, err
+		}
+		reps, err := s.Store.PendingReports(ctx, gid, 8)
+		if err != nil {
+			return "", nil, err
+		}
+		var lines []string
+		lines = append(lines, fmt.Sprintf("<b>📋 待办中心 · %s</b>\n", title))
+		var rows [][]telego.InlineKeyboardButton
+		if len(appeals) == 0 && len(reps) == 0 {
+			lines = append(lines, "✨ 太清净啦～当前没有积压的申诉或举报，喝杯咖啡休息会儿吧。")
+		} else {
+			if len(appeals) > 0 {
+				lines = append(lines, fmt.Sprintf("<b>🛡️ 待裁决申诉（%d 条）</b>", len(appeals)))
+				for _, c := range appeals {
+					lines = append(lines, fmt.Sprintf("• #%d · %s（<code>%d</code>）· %s", c.ID, html.EscapeString(c.Name), c.User, html.EscapeString(clipLabel(c.Reason, 24))))
+					rows = append(rows, []telego.InlineKeyboardButton{
+						btn(fmt.Sprintf("🛡️ 裁决申诉 #%d · %s", c.ID, clipLabel(c.Name, 12)), fmt.Sprintf("open_appeal:%d", c.ID)),
+					})
+				}
+			}
+			if len(reps) > 0 {
+				lines = append(lines, fmt.Sprintf("\n<b>📣 待处理举报（%d 条）</b>", len(reps)))
+				for _, r := range reps {
+					lines = append(lines, fmt.Sprintf("• #%d · 消息 %d · 目标 <code>%d</code>", r.ID, r.Message, r.Target))
+					rows = append(rows, []telego.InlineKeyboardButton{
+						btn(fmt.Sprintf("📣 处理举报 #%d · 消息 %d", r.ID, r.Message), fmt.Sprintf("open_report:%d", r.ID)),
+					})
+				}
+			}
+		}
+		rows = append(rows, []telego.InlineKeyboardButton{
+			btn("🔄 刷新待办", "todo"),
+			btn("⬅️ 返回群总览", "home"),
+		})
+		return strings.Join(lines, "\n"), &telego.InlineKeyboardMarkup{InlineKeyboard: rows}, nil
+
+	case "selfcheck":
+		report, err := s.selfCheckReport(ctx, gid)
+		if err != nil {
+			return "", nil, err
+		}
+		rows := [][]telego.InlineKeyboardButton{
+			{btn("🔄 重新自检", "selfcheck"), btn("⬅️ 返回群总览", "home")},
+		}
+		return report, &telego.InlineKeyboardMarkup{InlineKeyboard: rows}, nil
+
+	case "hybrid":
+		pool := parseHybridModes(guard.HybridModes)
+		has := func(m string) bool {
+			for _, x := range pool {
+				if x == m {
+					return true
+				}
+			}
+			return false
+		}
+		text := fmt.Sprintf("<b>🎲 混合验证方式池 · %s</b>\n\n"+
+			"勾选你想加入随机池的验证方式（至少保留 1 项）。启用「🎲 混合验证」后，每位新成员入群都会从中随机抽一种出题～\n\n"+
+			"• 当前已选：<b>%s</b>",
+			title, hybridPoolLabel(pool))
+		rows := [][]telego.InlineKeyboardButton{
+			{btn("🧮 算术验证："+onOffBadge(has("compute")), "set:hybrid:compute"), btn("😀 渐进表情："+onOffBadge(has("emoji")), "set:hybrid:emoji")},
+			{btn("📢 关注频道："+onOffBadge(has("joinChannel")), "set:hybrid:joinChannel"), btn("🛡 高防键盘："+onOffBadge(has("highDefense")), "set:hybrid:highDefense")},
+			{btn("✅ 启用混合验证", "set:verify:hybrid"), btn("⬅️ 返回验证设置", "verify")},
+		}
+		return text, &telego.InlineKeyboardMarkup{InlineKeyboard: rows}, nil
+
 	case "verify":
 		active := "off"
 		if g.Verify {
@@ -552,15 +816,17 @@ func (s *Service) renderGroupPanel(ctx context.Context, gid int64, page string) 
 			}
 			return label
 		}
+		pool := parseHybridModes(guard.HybridModes)
 		text := fmt.Sprintf("<b>🔐 入群验证设置 · %s</b>\n\n"+
 			"• 当前模式：<b>%s</b>\n"+
-			"• 普通模式（算术 / 表情 / 关注频道）：入群先临时禁言，90 秒内通过自动解禁；超时转永久禁言并附 <b>🛡️ 申诉</b> 按钮。\n"+
-			"• 高防模式：入群禁言 10 分钟，私聊 6 位图片键盘 120 秒验证。\n"+
+			"• 混合验证池：<b>%s</b>\n"+
+			"• 普通模式入群先临时禁言，90 秒内通过自动解禁；超时永久静默并附 <b>🛡️ 申诉</b> 按钮。\n"+
 			"• 门外入群审批：<b>%s</b>（配合需审批邀请链接生效）",
-			title, verifyModeLabel(g.Verify, g.Mode), onOffText(comm.Entry))
+			title, verifyModeLabel(g.Verify, g.Mode), hybridPoolLabel(pool), onOffText(comm.Entry))
 		rows := [][]telego.InlineKeyboardButton{
 			{btn(mark("compute", "🧮 算术验证"), "set:verify:compute"), btn(mark("emoji", "😀 渐进表情"), "set:verify:emoji")},
 			{btn(mark("joinChannel", "📢 关注频道"), "set:verify:joinChannel"), btn(mark("highDefense", "🛡 高防键盘"), "set:verify:highDefense")},
+			{btn(mark("hybrid", "🎲 混合随机"), "set:verify:hybrid"), btn("⚙️ 配置混合池", "hybrid")},
 			{btn(mark("off", "❌ 关闭验证"), "set:verify:off"), btn("🚪 门外审批："+onOffBadge(comm.Entry), "set:toggle:entry")},
 			{btn("⬅️ 返回群总览", "home")},
 		}
@@ -580,7 +846,7 @@ func (s *Service) renderGroupPanel(ctx context.Context, gid int64, page string) 
 			"• 内容锁：禁转发 <b>%s</b> · 禁媒体 <b>%s</b> · 禁外链 <b>%s</b>\n"+
 			"• 新人冷启动保护（禁转发/媒体/外链）：<b>%s</b>\n"+
 			"• 警告阶梯：满 <b>%d</b> 次自动 <b>%s</b>（附申诉按钮）\n"+
-			"• 夜间定时静默：<b>%s</b>",
+			"• 夜间定时静默：<b>%s</b>（不误解手动全员禁言）",
 			title, onOffText(guard.BuiltinAds), builtinActionLabel(guard.BuiltinAction),
 			onOffBadge(guard.LockForward), onOffBadge(guard.LockMedia), onOffBadge(guard.LockLink),
 			newbieLabel, guard.WarnLimit, warnActionLabel(guard.WarnAction), nightLabel)
@@ -609,7 +875,7 @@ func (s *Service) renderGroupPanel(ctx context.Context, gid int64, page string) 
 			{btn("🚨 矩阵防轰炸："+onOffBadge(content.MatrixRaid), "set:toggle:matrixraid"), btn("🌐 外语刷屏："+onOffBadge(content.Scripts), "set:toggle:scripts")},
 			{btn("🧬 Bio 抽检："+onOffBadge(comm.Bio), "set:toggle:bio"), btn("📎 高危附件："+fileModeLabel(controls.Files), "set:cycle:files")},
 			{btn("🧪 试运行："+dryRunBadge(dry), "set:toggle:dryrun"), btn("🌐 白名单域名", "wiz:domains")},
-			{btn("⬅️ 返回群总览", "home")},
+			{btn("🔬 规则试跑演练", "wiz:drytest"), btn("⬅️ 返回群总览", "home")},
 		}
 		return text, &telego.InlineKeyboardMarkup{InlineKeyboard: rows}, nil
 
@@ -636,7 +902,7 @@ func (s *Service) renderGroupPanel(ctx context.Context, gid int64, page string) 
 			"• 本地拦截规则：<b>%d 条</b>\n"+
 			"• 日志频道：%s\n"+
 			"• 慢速模式：<b>%s</b>\n"+
-			"• 清理进退群消息：<b>%s</b> · 成员举报：<b>%s</b>",
+			"• 清理全类系统消息：<b>%s</b> · 成员举报：<b>%s</b>",
 			title, welcomeStatus, rulesStatus, len(rules.Rules), logLabel, slowLabel,
 			onOffBadge(controls.Cleanup), onOffBadge(reports))
 		rows := [][]telego.InlineKeyboardButton{
@@ -656,7 +922,7 @@ func (s *Service) renderGroupPanel(ctx context.Context, gid int64, page string) 
 		lines = append(lines, fmt.Sprintf("<b>📋 本地拦截规则 · %s</b>（共 %d 条）\n", title, len(rules.Rules)))
 		var rows [][]telego.InlineKeyboardButton
 		if len(rules.Rules) == 0 {
-			lines = append(lines, "暂无规则，可点击下方按钮添加关键词、域名或 @账号。")
+			lines = append(lines, "暂无规则，点下方按钮可以随时加关键词、域名或 @账号。")
 		} else {
 			for i, r := range rules.Rules {
 				lines = append(lines, fmt.Sprintf("• <code>#%d</code> [%s] %s", r.ID, html.EscapeString(r.Kind), html.EscapeString(r.Value)))
@@ -674,6 +940,13 @@ func (s *Service) renderGroupPanel(ctx context.Context, gid int64, page string) 
 		return strings.Join(lines, "\n"), &telego.InlineKeyboardMarkup{InlineKeyboard: rows}, nil
 
 	default:
+		appeals, _ := s.Store.PendingAppeals(ctx, gid, 10)
+		reps, _ := s.Store.PendingReports(ctx, gid, 10)
+		todoCount := len(appeals) + len(reps)
+		todoBtn := "📋 待办中心"
+		if todoCount > 0 {
+			todoBtn = fmt.Sprintf("📋 待办中心 (%d)", todoCount)
+		}
 		logLabel := "未绑定"
 		if logCh != 0 {
 			logLabel = fmt.Sprintf("<code>%d</code>", logCh)
@@ -682,7 +955,7 @@ func (s *Service) renderGroupPanel(ctx context.Context, gid int64, page string) 
 		if comm.Welcome != "" {
 			welcomeBadge = "✅"
 		}
-		text := fmt.Sprintf("<b>⚙️ 群组管理 · %s</b>\n<code>ID: %d</code>\n\n"+
+		text := fmt.Sprintf("<b>💣 群组控制台 · %s</b>\n<code>ID: %d</code>\n\n"+
 			"• 入群验证：<b>%s</b> · 门外审批：<b>%s</b>\n"+
 			"• 超强防广告：<b>%s</b> · 内容锁(转/媒/链)：<b>%s/%s/%s</b>\n"+
 			"• 反垃圾：外链 <b>%s</b> · 矩阵 <b>%s</b> · 外语 <b>%s</b> · Bio <b>%s</b>\n"+
@@ -695,9 +968,10 @@ func (s *Service) renderGroupPanel(ctx context.Context, gid int64, page string) 
 			welcomeBadge, onOffBadge(controls.Cleanup), onOffBadge(reports), onOffBadge(guard.NightEnabled),
 			dryRunText(dry), logLabel, len(rules.Rules))
 		rows := [][]telego.InlineKeyboardButton{
+			{btn(todoBtn, "todo"), btn("🩺 权限自检", "selfcheck")},
 			{btn("🔐 入群验证", "verify"), btn("🔒 防广告与内容锁", "guard")},
 			{btn("🛡️ 反垃圾治理", "spam"), btn("💬 欢迎语/群规/日志", "content")},
-			{btn("🔄 刷新状态", "home"), {Text: "⬅️ 切换群组", CallbackData: "pm:groups"}},
+			{btn("🔄 刷新状态", "home"), {Text: "⬅️ 切换群组", CallbackData: "pm:groups:0"}},
 			{{Text: "🏠 返回主页", CallbackData: "pm:home"}},
 		}
 		return text, &telego.InlineKeyboardMarkup{InlineKeyboard: rows}, nil
@@ -723,7 +997,7 @@ func (s *Service) applyPanelAction(ctx context.Context, gid, actor int64, member
 			if _, err := s.linkedChannel(ctx, gid); err != nil {
 				return "verify", "当前群未绑定可访问的公开关联频道。", nil
 			}
-		case "compute", "emoji", "highDefense", "off":
+		case "compute", "emoji", "highDefense", "hybrid", "off":
 		default:
 			return "verify", "未知验证方式。", nil
 		}
@@ -732,6 +1006,21 @@ func (s *Service) applyPanelAction(ctx context.Context, gid, actor int64, member
 		}
 		_ = s.Store.AuditAction(ctx, gid, actor, "GO_SETTINGS", "panel verification="+val)
 		return "verify", "", nil
+
+	case "hybrid":
+		if !permitted(member, "/verification") {
+			return "hybrid", "需要本群「限制成员」管理员权限。", nil
+		}
+		guard, err := s.Store.AdvancedGuard(ctx, gid)
+		if err != nil {
+			return "hybrid", "", err
+		}
+		guard.HybridModes = toggleHybridMode(guard.HybridModes, val)
+		if err := s.Store.SaveAdvancedGuard(ctx, gid, guard); err != nil {
+			return "hybrid", "", err
+		}
+		_ = s.Store.AuditAction(ctx, gid, actor, "GO_SETTINGS", "panel hybrid="+guard.HybridModes)
+		return "hybrid", "", nil
 
 	case "guard":
 		guard, err := s.Store.AdvancedGuard(ctx, gid)
@@ -1082,6 +1371,23 @@ func clipLabel(s string, max int) string {
 	return s
 }
 
+func hybridPoolLabel(modes []string) string {
+	names := make([]string, 0, len(modes))
+	for _, m := range modes {
+		switch m {
+		case "compute":
+			names = append(names, "算术")
+		case "emoji":
+			names = append(names, "表情")
+		case "joinChannel":
+			names = append(names, "关注频道")
+		case "highDefense":
+			names = append(names, "高防键盘")
+		}
+	}
+	return strings.Join(names, " / ")
+}
+
 func verifyModeLabel(enabled bool, mode string) string {
 	if !enabled {
 		return "❌ 已关闭"
@@ -1095,8 +1401,38 @@ func verifyModeLabel(enabled bool, mode string) string {
 		return "✅ 关注频道"
 	case "highDefense":
 		return "✅ 高防键盘"
+	case "hybrid":
+		return "✅ 混合随机"
 	default:
 		return "⚠️ 未配置"
+	}
+}
+
+func caseKindLabel(kind string) string {
+	if kind == "ban" {
+		return "封禁"
+	}
+	return "禁言"
+}
+
+func caseStateLabel(state string) string {
+	switch state {
+	case "open":
+		return "生效中（可申诉）"
+	case "appealed":
+		return "申诉审核中"
+	case "approved":
+		return "申诉已通过"
+	case "rejected":
+		return "申诉已拒绝"
+	case "expired":
+		return "已到期"
+	case "revoked":
+		return "已撤销"
+	case "superseded":
+		return "已被新状态替代"
+	default:
+		return state
 	}
 }
 

@@ -40,7 +40,14 @@ func fileSuffix(name string) string {
 
 func serviceMessage(msg *telego.Message) bool {
 	return len(msg.NewChatMembers) > 0 || msg.LeftChatMember != nil || msg.NewChatTitle != "" ||
-		len(msg.NewChatPhoto) > 0 || msg.DeleteChatPhoto || msg.PinnedMessage != nil
+		len(msg.NewChatPhoto) > 0 || msg.DeleteChatPhoto || msg.PinnedMessage != nil ||
+		msg.GroupChatCreated || msg.SupergroupChatCreated || msg.ChannelChatCreated ||
+		msg.MessageAutoDeleteTimerChanged != nil ||
+		msg.VideoChatScheduled != nil || msg.VideoChatStarted != nil ||
+		msg.VideoChatEnded != nil || msg.VideoChatParticipantsInvited != nil ||
+		msg.ForumTopicCreated != nil || msg.ForumTopicClosed != nil ||
+		msg.ForumTopicReopened != nil || msg.ForumTopicEdited != nil ||
+		msg.GeneralForumTopicHidden != nil || msg.GeneralForumTopicUnhidden != nil
 }
 
 func (s *Service) enforceControls(ctx context.Context, msg *telego.Message, edited bool) (bool, error) {
@@ -159,7 +166,7 @@ func (s *Service) command(ctx context.Context, msg *telego.Message) (bool, error
 		return false, nil
 	}
 	switch command {
-	case "/setbot", "/help", "/warn", "/unwarn", "/warns", "/purge", "/nightmode", "/exportcfg", "/copycfg",
+	case "/start", "/setbot", "/help", "/warn", "/unwarn", "/warns", "/purge", "/nightmode", "/exportcfg", "/copycfg",
 		"/mute", "/dmute", "/ban", "/dban", "/kick", "/unmute", "/unban", "/tempban",
 		"/lockall", "/unlockall", "/slowmode", "/bansticker", "/unbansticker", "/files", "/info", "/logchannel", "/govern", "/governance", "/cleanup", "/reportmode", "/verification", "/rule", "/trust", "/untrust", "/dryrun":
 	default:
@@ -176,7 +183,7 @@ func (s *Service) command(ctx context.Context, msg *telego.Message) (bool, error
 	}
 	args := fields[1:]
 	switch command {
-	case "/setbot":
+	case "/start", "/setbot":
 		return true, s.handleSetBot(ctx, msg)
 	case "/help":
 		return true, s.sendGroupHelp(ctx, group)
@@ -214,14 +221,14 @@ func (s *Service) command(ctx context.Context, msg *telego.Message) (bool, error
 		}
 	case "/verification":
 		if len(args) != 1 {
-			return reply("用法：/verification compute|emoji|joinChannel|highDefense|off")
+			return reply("用法：/verification compute|emoji|joinChannel|highDefense|hybrid|off")
 		}
 		switch args[0] {
 		case "joinChannel":
 			if _, err := s.linkedChannel(ctx, group); err != nil {
 				return reply("需要可访问的关联公开频道。")
 			}
-		case "compute", "emoji", "highDefense", "off":
+		case "compute", "emoji", "highDefense", "hybrid", "off":
 		default:
 			return reply("未知验证方式。")
 		}
@@ -311,7 +318,7 @@ func permitted(member telego.ChatMember, command string) bool {
 		switch command {
 		case "/logchannel", "/governance":
 			return false
-		case "/info", "/setbot", "/help", "/warns", "/exportcfg":
+		case "/info", "/start", "/setbot", "/help", "/warns", "/exportcfg":
 			return true
 		case "/slowmode", "/files", "/bansticker", "/unbansticker", "/cleanup", "/reportmode", "/govern", "/rule", "/purge":
 			return m.CanDeleteMessages
@@ -454,7 +461,7 @@ func penaltyNotice(c storage.Case) string {
 }
 
 func (s *Service) changeChatLock(ctx context.Context, group, actor int64, locked bool) error {
-	_, notice, err := s.applyChatLock(ctx, group, actor, locked)
+	_, notice, err := s.applyChatLock(ctx, group, actor, locked, "manual")
 	if err != nil {
 		return err
 	}
@@ -464,17 +471,29 @@ func (s *Service) changeChatLock(ctx context.Context, group, actor int64, locked
 	return nil
 }
 
-func (s *Service) applyChatLock(ctx context.Context, group, actor int64, locked bool) (bool, string, error) {
+func (s *Service) applyChatLock(ctx context.Context, group, actor int64, locked bool, source string) (bool, string, error) {
+	if source == "" {
+		source = "manual"
+	}
 	s.groupLockMu.Lock()
 	defer s.groupLockMu.Unlock()
 	saved, err := s.Store.ReadChatLock(ctx, group)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return false, "", err
 	}
-	if !locked && errors.Is(err, sql.ErrNoRows) {
+	hasLock := err == nil
+	if !locked && !hasLock {
 		return false, "没有可恢复的群权限快照。", nil
 	}
-	if locked && errors.Is(err, sql.ErrNoRows) {
+	if source == "night" {
+		if locked && hasLock {
+			return false, "群组当前已被锁定，夜间模式保持原状。", nil
+		}
+		if !locked && hasLock && saved.Source != "night" {
+			return false, "当前为管理员手动全员禁言，夜间模式不会自动解除。", nil
+		}
+	}
+	if locked && !hasLock {
 		profile, err := s.API.GetChat(ctx, &telego.GetChatParams{ChatID: chat(group)})
 		if err != nil {
 			return false, "", err
@@ -486,7 +505,7 @@ func (s *Service) applyChatLock(ctx context.Context, group, actor int64, locked 
 		if err != nil {
 			return false, "", err
 		}
-		if err := s.Store.BeginChatLock(ctx, group, snapshot); err != nil {
+		if err := s.Store.BeginChatLock(ctx, group, snapshot, source); err != nil {
 			return false, "", err
 		}
 	}

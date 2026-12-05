@@ -26,7 +26,7 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-var allowedUpdates = []string{"message", "edited_message", "chat_member", "callback_query", "chat_join_request"}
+var allowedUpdates = []string{"message", "edited_message", "chat_member", "my_chat_member", "callback_query", "chat_join_request"}
 
 func main() {
 	defaultPath := os.Getenv("REZE_CONFIG")

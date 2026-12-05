@@ -50,6 +50,13 @@ func (s *Service) lock(group, user int64) func() {
 
 func (s *Service) Handle(ctx context.Context, update telego.Update) error {
 	switch {
+	case update.MyChatMember != nil:
+		event := update.MyChatMember
+		if event.Chat.Type == telego.ChatTypeSupergroup && s.Config.AllowsGroup(strconv.FormatInt(event.Chat.ID, 10)) &&
+			event.NewChatMember != nil && event.NewChatMember.MemberIsMember() {
+			return s.Store.UpsertGroup(ctx, event.Chat.ID, event.Chat.Title)
+		}
+		return nil
 	case update.ChatJoinRequest != nil:
 		return s.queueEntry(ctx, update)
 	case update.ChatMember != nil:
@@ -106,7 +113,7 @@ func (s *Service) join(ctx context.Context, group, joined int64, user telego.Use
 		return err
 	}
 	switch policy.Mode {
-	case "compute", "highDefense", "emoji", "joinChannel":
+	case "compute", "highDefense", "emoji", "joinChannel", "hybrid":
 	default:
 		return nil
 	}
@@ -135,16 +142,36 @@ func (s *Service) join(ctx context.Context, group, joined int64, user telego.Use
 	if err != nil || member.MemberStatus() != telego.MemberStatusMember {
 		return err
 	}
-	if policy.Mode == "highDefense" {
+	chosenMode := policy.Mode
+	if chosenMode == "hybrid" {
+		guard, err := s.Store.AdvancedGuard(ctx, group)
+		if err != nil {
+			return err
+		}
+		pool := parseHybridModes(guard.HybridModes)
+		chosenMode = pickHybridMode(pool)
+		if chosenMode == "joinChannel" {
+			if _, chErr := s.linkedChannel(ctx, group); chErr != nil {
+				chosenMode = "compute"
+				for _, m := range pool {
+					if m != "joinChannel" {
+						chosenMode = m
+						break
+					}
+				}
+			}
+		}
+	}
+	if chosenMode == "highDefense" {
 		return s.joinHigh(ctx, group, joined, user)
 	}
 	a, b := 2+rand.IntN(8), 2+rand.IntN(8)
 	answer := a + b
-	if policy.Mode == "emoji" {
+	if chosenMode == "emoji" {
 		answer = rand.IntN(len(verificationEmojis))
 	}
 	var channel *telego.ChatFullInfo
-	if policy.Mode == "joinChannel" {
+	if chosenMode == "joinChannel" {
 		channel, err = s.linkedChannel(ctx, group)
 		if err != nil {
 			s.Log.Warn("linked channel verification unavailable", "group", group)
@@ -154,7 +181,7 @@ func (s *Service) join(ctx context.Context, group, joined int64, user telego.Use
 	muteUntil := deadline(ordinaryWindow + 2*time.Minute)
 	v, began, err := s.Store.Begin(ctx, storage.Verification{
 		Group: group, User: user.ID, Joined: joined, Deadline: deadline(ordinaryWindow),
-		MuteUntil: muteUntil, Mode: policy.Mode, Name: user.FirstName, Answer: answer,
+		MuteUntil: muteUntil, Mode: chosenMode, Name: user.FirstName, Answer: answer,
 	})
 	if err != nil || !began {
 		return err
@@ -170,16 +197,16 @@ func (s *Service) join(ctx context.Context, group, joined int64, user telego.Use
 		buttons = append(buttons, telego.InlineKeyboardButton{Text: strconv.Itoa(choice),
 			CallbackData: fmt.Sprintf("rv:%d:%d", v.ID, choice)})
 	}
-	prompt := fmt.Sprintf("%s，请在 90 秒内完成验证：%d + %d = ?", user.FirstName, a, b)
+	prompt := fmt.Sprintf("💣 %s，欢迎～先在 90 秒内答完这道题再发言哦：%d + %d = ?", user.FirstName, a, b)
 	markup := keyboard(buttons...)
-	if policy.Mode == "emoji" {
-		prompt = fmt.Sprintf("%s，请在 90 秒内点选「%s」。", user.FirstName, verificationEmojis[answer].Name)
+	if chosenMode == "emoji" {
+		prompt = fmt.Sprintf("💣 %s，欢迎～请在 90 秒内点选「%s」，答对就放你进去聊天。", user.FirstName, verificationEmojis[answer].Name)
 		markup = emojiButtons(func(value int) string { return fmt.Sprintf("rv:%d:%d", v.ID, value) })
 	}
-	if policy.Mode == "joinChannel" {
-		prompt = fmt.Sprintf("%s，请在 90 秒内关注关联频道并点击完成验证。", user.FirstName)
-		markup = keyboard(telego.InlineKeyboardButton{Text: "关注频道", URL: "https://t.me/" + channel.Username},
-			telego.InlineKeyboardButton{Text: "完成验证", CallbackData: fmt.Sprintf("rv:%d:%d", v.ID, answer)})
+	if chosenMode == "joinChannel" {
+		prompt = fmt.Sprintf("💣 %s，欢迎～请在 90 秒内关注关联频道并点击完成验证哦。", user.FirstName)
+		markup = keyboard(telego.InlineKeyboardButton{Text: "📢 关注频道", URL: "https://t.me/" + channel.Username},
+			telego.InlineKeyboardButton{Text: "✅ 完成验证", CallbackData: fmt.Sprintf("rv:%d:%d", v.ID, answer)})
 	}
 	sent, err := s.API.SendMessage(ctx, &telego.SendMessageParams{ChatID: chat(group), Text: prompt, ReplyMarkup: markup})
 	if err != nil || sent == nil {
@@ -227,7 +254,7 @@ func (s *Service) verify(ctx context.Context, query *telego.CallbackQuery, id in
 	if err != nil {
 		return "", err
 	}
-	if !policy.Verify || policy.Mode != v.Mode {
+	if !policy.Verify || (policy.Mode != v.Mode && policy.Mode != "hybrid") {
 		return "本群验证设置已有变更。", nil
 	}
 	if answer != v.Answer || (v.Mode == "highDefense" && v.Answer >= 100000) {
@@ -285,7 +312,7 @@ func (s *Service) timeout(ctx context.Context, id int64) error {
 	if err != nil {
 		return err
 	}
-	if latest.ID != v.ID || !policy.Verify || policy.Mode != v.Mode {
+	if latest.ID != v.ID || !policy.Verify || (policy.Mode != v.Mode && policy.Mode != "hybrid") {
 		return s.Store.FinishVerification(ctx, v.ID, "cancelled")
 	}
 	if v.Mode == "highDefense" {
@@ -356,7 +383,7 @@ func (s *Service) finishTimeout(ctx context.Context, v storage.Verification) err
 	_, err := s.Store.Penalize(ctx, storage.Case{
 		Group: v.Group, User: v.User, Created: time.Now().Unix(), Source: fmt.Sprintf("verify:%d", v.ID),
 		Kind: "mute", Reason: "入群验证 90 秒超时永久禁言", Name: v.Name,
-	}, v.ID, fmt.Sprintf("%s 在 90 秒内未完成验证，已永久限制发言。", v.Name))
+	}, v.ID, fmt.Sprintf("💣 %s 90 秒没答完题，拉环已扣——暂时永久静默啦。觉得冤枉就点下面申诉吧。", v.Name))
 	if err != nil {
 		return err
 	}
@@ -404,6 +431,9 @@ func (s *Service) message(ctx context.Context, msg *telego.Message, edited bool)
 			}
 			return s.sendText(ctx, msg.Chat.ID, "当前没有进行中的设置向导。")
 		}
+		if strings.TrimSpace(msg.Text) == "/me" {
+			return s.sendMemberSelfCheck(ctx, msg.From.ID)
+		}
 		if strings.TrimSpace(msg.Text) == "/help" {
 			return s.sendPrivateHelp(ctx, msg.Chat.ID)
 		}
@@ -418,6 +448,20 @@ func (s *Service) message(ctx context.Context, msg *telego.Message, edited bool)
 		return nil
 	}
 	group := msg.Chat.ID
+	if msg.Chat.Type == telego.ChatTypeGroup && !edited && s.Config.AllowsGroup(strconv.FormatInt(group, 10)) {
+		if serviceMessage(msg) {
+			_, err := s.enforceControls(ctx, msg, edited)
+			return err
+		}
+		fields := strings.Fields(msg.Text)
+		if len(fields) > 0 {
+			cmd, owner, _ := strings.Cut(strings.ToLower(fields[0]), "@")
+			if (owner == "" || strings.EqualFold(owner, s.Username)) && (cmd == "/start" || cmd == "/setbot" || cmd == "/help") {
+				return s.sendText(ctx, group, "💣 收到啦～不过这个群目前还是「普通群」，Telegram 限制普通群无法使用入群验证与精细禁言。\n\n请在群设置里把「新成员聊天记录」改为「可见」（或设置公开链接）自动升级为超级群，之后再发 /setbot 就能完整接管啦！")
+			}
+		}
+		return nil
+	}
 	if msg.Chat.Type != telego.ChatTypeSupergroup || !s.Config.AllowsGroup(strconv.FormatInt(group, 10)) {
 		return nil
 	}

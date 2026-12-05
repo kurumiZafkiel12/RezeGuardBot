@@ -22,12 +22,13 @@ type Profile struct {
 type ChatLock struct {
 	Permissions []byte
 	State       string
+	Source      string
 }
 
 var moderationSchema = []string{
 	`CREATE TABLE IF NOT EXISTS group_p0_controls(group_id BIGINT PRIMARY KEY,file_mode VARCHAR(12) NOT NULL DEFAULT 'off',slow_seconds INT NOT NULL DEFAULT 0,slow_revision BIGINT NOT NULL DEFAULT 0) ENGINE=InnoDB`,
 	`CREATE TABLE IF NOT EXISTS group_blocked_sticker_sets(group_id BIGINT NOT NULL,set_name VARCHAR(128) NOT NULL,PRIMARY KEY(group_id,set_name)) ENGINE=InnoDB`,
-	`CREATE TABLE IF NOT EXISTS group_p0_chat_lock(group_id BIGINT PRIMARY KEY,previous_permissions TEXT NOT NULL,state VARCHAR(16) NOT NULL) ENGINE=InnoDB`,
+	`CREATE TABLE IF NOT EXISTS group_p0_chat_lock(group_id BIGINT PRIMARY KEY,previous_permissions TEXT NOT NULL,state VARCHAR(16) NOT NULL,source VARCHAR(16) NOT NULL DEFAULT 'manual') ENGINE=InnoDB`,
 	`CREATE TABLE IF NOT EXISTS governance_feed(group_id BIGINT PRIMARY KEY,channel_id BIGINT NOT NULL,cursor_id BIGINT NOT NULL DEFAULT 0) ENGINE=InnoDB`,
 	`CREATE TABLE IF NOT EXISTS group_trusted_users(group_id BIGINT NOT NULL,user_id BIGINT NOT NULL,PRIMARY KEY(group_id,user_id)) ENGINE=InnoDB`,
 	`CREATE TABLE IF NOT EXISTS group_moderation_dry_run(group_id BIGINT PRIMARY KEY) ENGINE=InnoDB`,
@@ -63,7 +64,7 @@ func (m MySQL) UpsertGroup(ctx context.Context, group int64, name string) error 
 }
 
 func (m MySQL) Groups(ctx context.Context) ([]GroupItem, error) {
-	rows, err := m.DB.QueryContext(ctx, "SELECT groupId,COALESCE(groupName,'') FROM groupinfo ORDER BY groupId DESC LIMIT 50")
+	rows, err := m.DB.QueryContext(ctx, "SELECT groupId,COALESCE(groupName,'') FROM groupinfo ORDER BY groupId DESC LIMIT 500")
 	if err != nil {
 		return nil, err
 	}
@@ -130,11 +131,14 @@ func (m MySQL) SetDryRun(ctx context.Context, group int64, enabled bool) error {
 }
 func (m MySQL) ReadChatLock(ctx context.Context, group int64) (ChatLock, error) {
 	var lock ChatLock
-	err := m.DB.QueryRowContext(ctx, "SELECT previous_permissions,state FROM group_p0_chat_lock WHERE group_id=?", group).Scan(&lock.Permissions, &lock.State)
+	err := m.DB.QueryRowContext(ctx, "SELECT previous_permissions,state,COALESCE(source,'manual') FROM group_p0_chat_lock WHERE group_id=?", group).Scan(&lock.Permissions, &lock.State, &lock.Source)
 	return lock, err
 }
-func (m MySQL) BeginChatLock(ctx context.Context, group int64, permissions []byte) error {
-	_, err := m.DB.ExecContext(ctx, "INSERT INTO group_p0_chat_lock(group_id,previous_permissions,state) VALUES(?,?,'pending')", group, permissions)
+func (m MySQL) BeginChatLock(ctx context.Context, group int64, permissions []byte, source string) error {
+	if source == "" {
+		source = "manual"
+	}
+	_, err := m.DB.ExecContext(ctx, "INSERT INTO group_p0_chat_lock(group_id,previous_permissions,state,source) VALUES(?,?,'pending',?)", group, permissions, source)
 	return err
 }
 func (m MySQL) SetChatLock(ctx context.Context, group int64, state string) error {

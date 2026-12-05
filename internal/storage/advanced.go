@@ -22,6 +22,7 @@ type AdvancedGuard struct {
 	NightStart    int
 	NightEnd      int
 	NightActive   bool
+	HybridModes   string
 }
 
 type NightGroup struct {
@@ -46,7 +47,8 @@ var advancedSchema = []string{
 		night_enabled BOOLEAN NOT NULL DEFAULT FALSE,
 		night_start INT NOT NULL DEFAULT 23,
 		night_end INT NOT NULL DEFAULT 7,
-		night_active BOOLEAN NOT NULL DEFAULT FALSE
+		night_active BOOLEAN NOT NULL DEFAULT FALSE,
+		hybrid_modes VARCHAR(128) NOT NULL DEFAULT ''
 	) ENGINE=InnoDB`,
 	`CREATE TABLE IF NOT EXISTS group_member_warns(
 		group_id BIGINT NOT NULL,
@@ -70,10 +72,10 @@ func defaultAdvancedGuard() AdvancedGuard {
 func (m MySQL) AdvancedGuard(ctx context.Context, group int64) (AdvancedGuard, error) {
 	g := defaultAdvancedGuard()
 	err := m.DB.QueryRowContext(ctx, `SELECT builtin_ads,builtin_action,lock_forward,lock_media,lock_link,
-		newbie_minutes,warn_limit,warn_action,night_enabled,night_start,night_end,night_active
+		newbie_minutes,warn_limit,warn_action,night_enabled,night_start,night_end,night_active,COALESCE(hybrid_modes,'')
 		FROM group_advanced_guard WHERE group_id=?`, group).Scan(
 		&g.BuiltinAds, &g.BuiltinAction, &g.LockForward, &g.LockMedia, &g.LockLink,
-		&g.NewbieMinutes, &g.WarnLimit, &g.WarnAction, &g.NightEnabled, &g.NightStart, &g.NightEnd, &g.NightActive,
+		&g.NewbieMinutes, &g.WarnLimit, &g.WarnAction, &g.NightEnabled, &g.NightStart, &g.NightEnd, &g.NightActive, &g.HybridModes,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return g, nil
@@ -102,20 +104,24 @@ func (m MySQL) SaveAdvancedGuard(ctx context.Context, group int64, g AdvancedGua
 	}
 	_, err := m.DB.ExecContext(ctx, `INSERT INTO group_advanced_guard(
 		group_id,builtin_ads,builtin_action,lock_forward,lock_media,lock_link,
-		newbie_minutes,warn_limit,warn_action,night_enabled,night_start,night_end,night_active
-	) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE
+		newbie_minutes,warn_limit,warn_action,night_enabled,night_start,night_end,night_active,hybrid_modes
+	) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE
 		builtin_ads=VALUES(builtin_ads),builtin_action=VALUES(builtin_action),
 		lock_forward=VALUES(lock_forward),lock_media=VALUES(lock_media),lock_link=VALUES(lock_link),
 		newbie_minutes=VALUES(newbie_minutes),warn_limit=VALUES(warn_limit),warn_action=VALUES(warn_action),
-		night_enabled=VALUES(night_enabled),night_start=VALUES(night_start),night_end=VALUES(night_end)`,
+		night_enabled=VALUES(night_enabled),night_start=VALUES(night_start),night_end=VALUES(night_end),
+		hybrid_modes=VALUES(hybrid_modes)`,
 		group, g.BuiltinAds, g.BuiltinAction, g.LockForward, g.LockMedia, g.LockLink,
-		g.NewbieMinutes, g.WarnLimit, g.WarnAction, g.NightEnabled, g.NightStart, g.NightEnd, g.NightActive)
+		g.NewbieMinutes, g.WarnLimit, g.WarnAction, g.NightEnabled, g.NightStart, g.NightEnd, g.NightActive, clip(g.HybridModes, 128))
 	return err
 }
 
-func (m MySQL) NightGroups(ctx context.Context) ([]NightGroup, error) {
+func (m MySQL) NightGroups(ctx context.Context, afterID int64, limit int) ([]NightGroup, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 100
+	}
 	rows, err := m.DB.QueryContext(ctx, `SELECT group_id,night_enabled,night_start,night_end,night_active
-		FROM group_advanced_guard WHERE night_enabled=TRUE OR night_active=TRUE LIMIT 100`)
+		FROM group_advanced_guard WHERE (night_enabled=TRUE OR night_active=TRUE) AND group_id>? ORDER BY group_id ASC LIMIT ?`, afterID, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -257,14 +263,15 @@ func (m MySQL) CopyGroupConfig(ctx context.Context, target int64, data CopyConfi
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO group_advanced_guard(
 		group_id,builtin_ads,builtin_action,lock_forward,lock_media,lock_link,
-		newbie_minutes,warn_limit,warn_action,night_enabled,night_start,night_end,night_active
-	) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,FALSE) ON DUPLICATE KEY UPDATE
+		newbie_minutes,warn_limit,warn_action,night_enabled,night_start,night_end,night_active,hybrid_modes
+	) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,FALSE,?) ON DUPLICATE KEY UPDATE
 		builtin_ads=VALUES(builtin_ads),builtin_action=VALUES(builtin_action),
 		lock_forward=VALUES(lock_forward),lock_media=VALUES(lock_media),lock_link=VALUES(lock_link),
 		newbie_minutes=VALUES(newbie_minutes),warn_limit=VALUES(warn_limit),warn_action=VALUES(warn_action),
-		night_enabled=VALUES(night_enabled),night_start=VALUES(night_start),night_end=VALUES(night_end)`,
+		night_enabled=VALUES(night_enabled),night_start=VALUES(night_start),night_end=VALUES(night_end),
+		hybrid_modes=VALUES(hybrid_modes)`,
 		target, g.BuiltinAds, g.BuiltinAction, g.LockForward, g.LockMedia, g.LockLink,
-		g.NewbieMinutes, g.WarnLimit, g.WarnAction, g.NightEnabled, g.NightStart, g.NightEnd); err != nil {
+		g.NewbieMinutes, g.WarnLimit, g.WarnAction, g.NightEnabled, g.NightStart, g.NightEnd, clip(g.HybridModes, 128)); err != nil {
 		return 0, err
 	}
 	copied := 0
@@ -282,4 +289,71 @@ func (m MySQL) CopyGroupConfig(ctx context.Context, target int64, data CopyConfi
 		return 0, err
 	}
 	return copied, tx.Commit()
+}
+
+func (m MySQL) PendingAppeals(ctx context.Context, group int64, limit int) ([]Case, error) {
+	if limit <= 0 || limit > 30 {
+		limit = 10
+	}
+	rows, err := m.DB.QueryContext(ctx, "SELECT "+caseFields+" FROM reze_case WHERE group_id=? AND state='appealed' ORDER BY created_at ASC,id ASC LIMIT ?", group, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var list []Case
+	for rows.Next() {
+		c, err := readCase(rows)
+		if err != nil {
+			return nil, err
+		}
+		list = append(list, c)
+	}
+	return list, rows.Err()
+}
+
+func (m MySQL) PendingReports(ctx context.Context, group int64, limit int) ([]Report, error) {
+	if limit <= 0 || limit > 30 {
+		limit = 10
+	}
+	rows, err := m.DB.QueryContext(ctx, "SELECT id,group_id,COALESCE(target_id,0),message_id,state FROM moderator_report WHERE group_id=? AND state='pending' ORDER BY created_at ASC,id ASC LIMIT ?", group, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var list []Report
+	for rows.Next() {
+		var r Report
+		if err := rows.Scan(&r.ID, &r.Group, &r.Target, &r.Message, &r.State); err != nil {
+			return nil, err
+		}
+		list = append(list, r)
+	}
+	return list, rows.Err()
+}
+
+func (m MySQL) UserCases(ctx context.Context, user int64, limit int) ([]Case, error) {
+	if limit <= 0 || limit > 20 {
+		limit = 6
+	}
+	rows, err := m.DB.QueryContext(ctx, "SELECT "+caseFields+" FROM reze_case WHERE user_id=? ORDER BY id DESC LIMIT ?", user, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var list []Case
+	for rows.Next() {
+		c, err := readCase(rows)
+		if err != nil {
+			return nil, err
+		}
+		list = append(list, c)
+	}
+	return list, rows.Err()
+}
+
+func (m MySQL) RegisterNoticeCard(ctx context.Context, caseID, chatID int64, event string, messageID int) error {
+	_, err := m.DB.ExecContext(ctx, `INSERT INTO reze_notice(case_id,chat_id,event,body,next_at,tries,state,message_id)
+		VALUES(?,?,?,'',0,1,'sent',?) ON DUPLICATE KEY UPDATE state='sent',message_id=VALUES(message_id)`,
+		caseID, chatID, event, messageID)
+	return err
 }

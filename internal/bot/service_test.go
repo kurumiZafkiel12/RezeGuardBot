@@ -148,4 +148,34 @@ func TestNightWindowAndCommands(t *testing.T) {
 	if !permitted(restrictAdmin, "/copycfg") || permitted(deleteAdmin, "/copycfg") {
 		t.Fatal("/copycfg should require CanRestrictMembers")
 	}
+	if !permitted(deleteAdmin, "/start") {
+		t.Fatal("/start in group should be permitted for admins")
+	}
+}
+
+func TestHybridModeHelpersAndServiceMessages(t *testing.T) {
+	defaults := parseHybridModes("")
+	if len(defaults) != 2 || defaults[0] != "compute" || defaults[1] != "emoji" {
+		t.Fatalf("unexpected default hybrid pool: %v", defaults)
+	}
+	toggled := toggleHybridMode("compute,emoji", "highDefense")
+	if toggled != "compute,emoji,highDefense" {
+		t.Fatalf("add mode failed: %s", toggled)
+	}
+	toggled = toggleHybridMode("compute", "compute")
+	if toggled != "compute" {
+		t.Fatalf("must keep at least one mode in pool: %s", toggled)
+	}
+	if !serviceMessage(&telego.Message{GroupChatCreated: true}) {
+		t.Fatal("GroupChatCreated should be detected as service message")
+	}
+	if !serviceMessage(&telego.Message{VideoChatStarted: &telego.VideoChatStarted{}}) {
+		t.Fatal("VideoChatStarted should be detected as service message")
+	}
+	if !serviceMessage(&telego.Message{ForumTopicCreated: &telego.ForumTopicCreated{}}) {
+		t.Fatal("ForumTopicCreated should be detected as service message")
+	}
+	if verifyModeLabel(true, "hybrid") != "✅ 混合随机" {
+		t.Fatal("hybrid mode label mismatch")
+	}
 }

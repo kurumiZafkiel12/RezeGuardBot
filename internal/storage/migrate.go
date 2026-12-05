@@ -13,6 +13,12 @@ func (m MySQL) migrateQueues(ctx context.Context) error {
 	if _, err := m.DB.ExecContext(ctx, schemaMarker); err != nil {
 		return err
 	}
+	if err := m.ensureColumn(ctx, "group_p0_chat_lock", "source", "VARCHAR(16) NOT NULL DEFAULT 'manual'"); err != nil {
+		return err
+	}
+	if err := m.ensureColumn(ctx, "group_advanced_guard", "hybrid_modes", "VARCHAR(128) NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
 	if err := m.migrateAuditCursor(ctx); err != nil {
 		return err
 	}
@@ -20,6 +26,19 @@ func (m MySQL) migrateQueues(ctx context.Context) error {
 		return err
 	}
 	return m.migrateJoinQueue(ctx)
+}
+
+func (m MySQL) ensureColumn(ctx context.Context, table, column, definition string) error {
+	var exists bool
+	if err := m.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name=? AND column_name=?)",
+		table, column).Scan(&exists); err != nil {
+		return err
+	}
+	if exists {
+		return nil
+	}
+	_, err := m.DB.ExecContext(ctx, "ALTER TABLE "+table+" ADD COLUMN "+column+" "+definition)
+	return err
 }
 
 func (m MySQL) migrateReportQueue(ctx context.Context) error {

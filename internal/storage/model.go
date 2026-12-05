@@ -88,7 +88,7 @@ type Repository interface {
 	BlockedSticker(context.Context, int64, string) (bool, error)
 	SetSticker(context.Context, int64, string, bool) error
 	ReadChatLock(context.Context, int64) (ChatLock, error)
-	BeginChatLock(context.Context, int64, []byte) error
+	BeginChatLock(context.Context, int64, []byte, string) error
 	SetChatLock(context.Context, int64, string) error
 	AuditAction(context.Context, int64, int64, string, string) error
 	Profile(context.Context, int64, int64) (Profile, error)
@@ -133,7 +133,7 @@ type Repository interface {
 	FinishNotice(context.Context, Notice, int64, int) error
 	AdvancedGuard(context.Context, int64) (AdvancedGuard, error)
 	SaveAdvancedGuard(context.Context, int64, AdvancedGuard) error
-	NightGroups(context.Context) ([]NightGroup, error)
+	NightGroups(context.Context, int64, int) ([]NightGroup, error)
 	SetNightActive(context.Context, int64, bool) error
 	AddWarn(context.Context, int64, int64) (int, error)
 	DecWarn(context.Context, int64, int64) (int, error)
@@ -141,6 +141,10 @@ type Repository interface {
 	Warns(context.Context, int64, int64) (int, error)
 	MemberJoinedAt(context.Context, int64, int64) (int64, error)
 	CopyGroupConfig(context.Context, int64, CopyConfigData) (int, error)
+	PendingAppeals(context.Context, int64, int) ([]Case, error)
+	PendingReports(context.Context, int64, int) ([]Report, error)
+	UserCases(context.Context, int64, int) ([]Case, error)
+	RegisterNoticeCard(context.Context, int64, int64, string, int) error
 }
 
 type Sessions interface {

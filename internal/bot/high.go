@@ -73,7 +73,7 @@ func (s *Service) openHigh(ctx context.Context, user int64, payload string) erro
 	if err != nil {
 		return err
 	}
-	if !s.Config.AllowsGroup(strconv.FormatInt(v.Group, 10)) || !policy.Verify || policy.Mode != v.Mode ||
+	if !s.Config.AllowsGroup(strconv.FormatInt(v.Group, 10)) || !policy.Verify || (policy.Mode != v.Mode && policy.Mode != "hybrid") ||
 		v.State != "pending" || deadline(highChallenge) >= v.MuteUntil {
 		return s.sendText(ctx, user, "验证窗口已关闭，请等待限制到期或联系管理员。")
 	}

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html"
+	"math/rand/v2"
 	"regexp"
 	"strconv"
 	"strings"
@@ -294,41 +296,215 @@ func inNightWindow(hour, start, end int) bool {
 }
 
 func (s *Service) nightJobs(ctx context.Context, now int64) {
-	groups, err := s.Store.NightGroups(ctx)
-	if err != nil {
-		return
-	}
 	cst := time.FixedZone("CST", 8*3600)
 	hour := time.Unix(now, 0).In(cst).Hour()
-	for _, ng := range groups {
-		if !s.Config.AllowsGroup(strconv.FormatInt(ng.GroupID, 10)) {
-			continue
+	var afterID int64 = -1 << 62
+	const pageSize = 100
+	for {
+		groups, err := s.Store.NightGroups(ctx, afterID, pageSize)
+		if err != nil || len(groups) == 0 {
+			return
 		}
-		shouldLock := ng.NightEnabled && inNightWindow(hour, ng.NightStart, ng.NightEnd)
-		if shouldLock && !ng.NightActive {
-			call, cancel := context.WithTimeout(ctx, 6*time.Second)
-			applied, _, err := s.applyChatLock(call, ng.GroupID, s.SelfID, true)
-			if err == nil && applied {
-				if err := s.Store.SetNightActive(call, ng.GroupID, true); err != nil {
-					s.Log.Warn("night mode active state save failed", "group", ng.GroupID)
-				}
-				_ = s.sendText(call, ng.GroupID, "🌙 已进入夜间静默时段，群发言已暂时锁定。")
+		for _, ng := range groups {
+			afterID = ng.GroupID
+			if !s.Config.AllowsGroup(strconv.FormatInt(ng.GroupID, 10)) {
+				continue
 			}
-			cancel()
-		} else if !shouldLock && ng.NightActive {
-			call, cancel := context.WithTimeout(ctx, 6*time.Second)
-			applied, notice, err := s.applyChatLock(call, ng.GroupID, s.SelfID, false)
-			if err == nil && applied {
-				if err := s.Store.SetNightActive(call, ng.GroupID, false); err != nil {
-					s.Log.Warn("night mode inactive state save failed", "group", ng.GroupID)
+			shouldLock := ng.NightEnabled && inNightWindow(hour, ng.NightStart, ng.NightEnd)
+			if shouldLock && !ng.NightActive {
+				call, cancel := context.WithTimeout(ctx, 6*time.Second)
+				applied, _, err := s.applyChatLock(call, ng.GroupID, s.SelfID, true, "night")
+				if err == nil && applied {
+					if err := s.Store.SetNightActive(call, ng.GroupID, true); err != nil {
+						s.Log.Warn("night mode active state save failed", "group", ng.GroupID)
+					}
+					_ = s.sendText(call, ng.GroupID, "🌙 夜深啦，拉环扣好——群内已进入夜间静默时段，明早见～")
 				}
-				_ = s.sendText(call, ng.GroupID, "☀️ 夜间静默时段已结束，已恢复群发言权限。")
-			} else if err == nil && notice == "没有可恢复的群权限快照。" {
-				_ = s.Store.SetNightActive(call, ng.GroupID, false)
+				cancel()
+			} else if !shouldLock && ng.NightActive {
+				call, cancel := context.WithTimeout(ctx, 6*time.Second)
+				applied, notice, err := s.applyChatLock(call, ng.GroupID, s.SelfID, false, "night")
+				if err == nil && applied {
+					if err := s.Store.SetNightActive(call, ng.GroupID, false); err != nil {
+						s.Log.Warn("night mode inactive state save failed", "group", ng.GroupID)
+					}
+					_ = s.sendText(call, ng.GroupID, "☀️ 早上好呀～夜间静默解除，可以继续聊天了。")
+				} else if err == nil && (notice == "没有可恢复的群权限快照。" || strings.Contains(notice, "手动全员禁言")) {
+					_ = s.Store.SetNightActive(call, ng.GroupID, false)
+				}
+				cancel()
 			}
-			cancel()
+		}
+		if len(groups) < pageSize {
+			return
 		}
 	}
+}
+
+var validHybridModes = []string{"compute", "emoji", "joinChannel", "highDefense"}
+
+func parseHybridModes(raw string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		p := strings.TrimSpace(part)
+		for _, valid := range validHybridModes {
+			if p == valid && !seen[p] {
+				seen[p] = true
+				out = append(out, p)
+			}
+		}
+	}
+	if len(out) == 0 {
+		return []string{"compute", "emoji"}
+	}
+	return out
+}
+
+func toggleHybridMode(raw, mode string) string {
+	current := parseHybridModes(raw)
+	var next []string
+	removed := false
+	for _, m := range current {
+		if m == mode {
+			removed = true
+			continue
+		}
+		next = append(next, m)
+	}
+	if !removed {
+		next = append(next, mode)
+	}
+	if len(next) == 0 {
+		next = []string{mode}
+	}
+	return strings.Join(next, ",")
+}
+
+func pickHybridMode(modes []string) string {
+	if len(modes) == 0 {
+		return "compute"
+	}
+	return modes[rand.IntN(len(modes))]
+}
+
+func (s *Service) dryTestSample(ctx context.Context, group int64, sample string) (string, error) {
+	guard, err := s.Store.AdvancedGuard(ctx, group)
+	if err != nil {
+		return "", err
+	}
+	cp, err := s.Store.ContentPolicy(ctx, group)
+	if err != nil {
+		return "", err
+	}
+	rules, err := s.Store.TextRules(ctx, group)
+	if err != nil {
+		return "", err
+	}
+	dry, err := s.Store.DryRun(ctx, group)
+	if err != nil {
+		return "", err
+	}
+
+	fakeMsg := &telego.Message{Chat: telego.Chat{ID: group}, Text: sample}
+	links := messageLinks(fakeMsg, sample)
+	var hits []string
+
+	if ok, reason := detectAdvancedAd(fakeMsg, sample); ok {
+		state := "已开启 → " + builtinActionLabel(guard.BuiltinAction)
+		if !guard.BuiltinAds {
+			state = "未开启（若开启将执行：" + builtinActionLabel(guard.BuiltinAction) + "）"
+		}
+		hits = append(hits, fmt.Sprintf("• <b>内置超强防广告</b>：命中「%s」[%s]", html.EscapeString(reason), state))
+	}
+	if len(rules.Rules) > 0 {
+		if r, matched, _ := firstRule(rules.Rules, sample, links); matched {
+			mode := "正式删消息"
+			if rules.Observe {
+				mode = "仅观察记录"
+			}
+			hits = append(hits, fmt.Sprintf("• <b>本地文字规则</b>：命中 #%d [%s] <code>%s</code>（%s）", r.ID, html.EscapeString(r.Kind), html.EscapeString(r.Value), mode))
+		}
+	}
+	if len(links) > 0 {
+		blocked, err := s.blockedLinks(ctx, fakeMsg, links, cp.Domains)
+		if err == nil && blocked {
+			state := "未开启"
+			if cp.Links {
+				state = "已开启 → 删消息"
+			}
+			hits = append(hits, fmt.Sprintf("• <b>陌生外链拦截</b>：检测到未在白名单内的链接（%s）", state))
+		}
+	}
+	if nonTargetScript(sample) {
+		state := "未开启"
+		if cp.Scripts {
+			state = "已开启 → 删消息"
+		}
+		hits = append(hits, fmt.Sprintf("• <b>非目标语系拦截</b>：命中阿语/西里尔刷屏占比（%s）", state))
+	}
+	if act, reason, err := s.Store.AdMatch(ctx, group, sample, false); err == nil && act != "" {
+		hits = append(hits, fmt.Sprintf("• <b>共享广告库</b>：命中「%s」→ %s", html.EscapeString(reason), act))
+	}
+
+	var b strings.Builder
+	b.WriteString("<b>🔬 规则试跑报告（零副作用演练）</b>\n\n")
+	if dry {
+		b.WriteString("🟡 <i>提示：本群当前处于试运行模式，实际发言仅记录不处罚。</i>\n\n")
+	}
+	if len(hits) == 0 {
+		b.WriteString("✅ <b>未命中任何拦截规则</b>，这条消息可以放心通过～")
+	} else {
+		b.WriteString("💣 <b>命中以下规则：</b>\n")
+		b.WriteString(strings.Join(hits, "\n"))
+	}
+	return b.String(), nil
+}
+
+func (s *Service) selfCheckReport(ctx context.Context, group int64) (string, error) {
+	botMember, err := s.member(ctx, group, s.SelfID)
+	if err != nil {
+		return "", err
+	}
+	logCh, err := s.Store.LogChannel(ctx, group)
+	if err != nil {
+		return "", err
+	}
+	var canDel, canRestrict, canInvite bool
+	switch m := botMember.(type) {
+	case *telego.ChatMemberOwner:
+		canDel, canRestrict, canInvite = true, true, true
+	case *telego.ChatMemberAdministrator:
+		canDel, canRestrict, canInvite = m.CanDeleteMessages, m.CanRestrictMembers, m.CanInviteUsers
+	}
+
+	mark := func(ok bool, impact string) string {
+		if ok {
+			return "✅ 正常"
+		}
+		return "❌ 缺失（影响：" + impact + "）"
+	}
+	logStatus := "⚪ 未绑定（可在面板绑定）"
+	if logCh != 0 {
+		cm, err := s.member(ctx, logCh, s.SelfID)
+		if err == nil && canPost(cm) {
+			logStatus = fmt.Sprintf("✅ 正常（<code>%d</code>）", logCh)
+		} else {
+			logStatus = fmt.Sprintf("❌ 无法发消息到 <code>%d</code>（请授予 Bot 频道发布权限）", logCh)
+		}
+	}
+
+	return fmt.Sprintf("<b>🩺 Bot 权限与投递自检</b>\n<code>群 ID: %d</code>\n\n"+
+		"• 删除消息：%s\n"+
+		"• 封禁 / 限制成员：%s\n"+
+		"• 邀请 / 审批入群：%s\n"+
+		"• 日志频道投递：%s\n\n"+
+		"<i>全部绿灯就可以放心交给我看家啦～</i>",
+		group,
+		mark(canDel, "删广告、清屏、欢迎语自毁、服务消息清理"),
+		mark(canRestrict, "入群验证禁言、防广告处罚、/mute /ban /lockall /nightmode"),
+		mark(canInvite, "门外入群审批 (chat_join_request)"),
+		logStatus), nil
 }
 
 func (s *Service) handleExportCfg(ctx context.Context, msg *telego.Message) error {
