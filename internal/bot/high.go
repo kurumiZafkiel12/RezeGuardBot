@@ -24,15 +24,15 @@ func isPrivateChallenge(v storage.Verification) bool {
 }
 
 func (s *Service) joinPrivateJump(ctx context.Context, group, joined int64, user telego.User, mode string) error {
-	until := deadline(highRestriction)
+	muteUntil := deadline(ordinaryWindow + 2*time.Minute)
 	v, began, err := s.Store.Begin(ctx, storage.Verification{
-		Group: group, User: user.ID, Joined: joined, Deadline: until,
-		MuteUntil: until, Mode: mode, Name: user.FirstName,
+		Group: group, User: user.ID, Joined: joined, Deadline: deadline(ordinaryWindow),
+		MuteUntil: muteUntil, Mode: mode, Name: user.FirstName,
 	})
 	if err != nil || !began {
 		return err
 	}
-	if err := s.mute(ctx, group, user.ID, until, false); err != nil {
+	if err := s.mute(ctx, group, user.ID, muteUntil, false); err != nil {
 		s.Log.Warn("private-jump restriction not confirmed", "group", group, "mode", mode, "session", v.ID, "telegram_code", code(err))
 		return s.Store.FinishVerification(ctx, v.ID, "cancelled")
 	}
@@ -65,6 +65,10 @@ func (s *Service) sendPrivateOrdinaryChallenge(ctx context.Context, v storage.Ve
 		markup *telego.InlineKeyboardMarkup
 		answer int
 	)
+	remaining := int(v.Deadline - time.Now().Unix())
+	if remaining < 1 {
+		remaining = 1
+	}
 	switch v.Mode {
 	case "compute":
 		a, b := 2+rand.IntN(8), 2+rand.IntN(8)
@@ -77,11 +81,11 @@ func (s *Service) sendPrivateOrdinaryChallenge(ctx context.Context, v storage.Ve
 				Text: strconv.Itoa(choice), CallbackData: fmt.Sprintf("rv:%d:%d", v.ID, choice),
 			})
 		}
-		prompt = fmt.Sprintf("💣 入群私聊验证（有效期 120 秒）\n\n请计算并点选正确答案：%d + %d = ?", a, b)
+		prompt = fmt.Sprintf("💣 入群私聊验证（剩余约 %d 秒）\n\n请计算并点选正确答案：%d + %d = ?", remaining, a, b)
 		markup = keyboard(buttons...)
 	case "emoji":
 		answer = rand.IntN(len(verificationEmojis))
-		prompt = fmt.Sprintf("💣 入群私聊验证（有效期 120 秒）\n\n请点选「%s」：", verificationEmojis[answer].Name)
+		prompt = fmt.Sprintf("💣 入群私聊验证（剩余约 %d 秒）\n\n请点选「%s」：", remaining, verificationEmojis[answer].Name)
 		markup = emojiButtons(func(value int) string { return fmt.Sprintf("rv:%d:%d", v.ID, value) })
 	case "joinChannel":
 		channel, err := s.linkedChannel(ctx, v.Group)
@@ -89,7 +93,7 @@ func (s *Service) sendPrivateOrdinaryChallenge(ctx context.Context, v storage.Ve
 			return s.sendText(ctx, v.User, "本群关联频道暂时不可用，请联系管理员。")
 		}
 		answer = 1000 + rand.IntN(8999)
-		prompt = "💣 入群私聊验证（有效期 120 秒）\n\n请先关注群关联频道，再点击下方按钮完成验证："
+		prompt = fmt.Sprintf("💣 入群私聊验证（剩余约 %d 秒）\n\n请先关注群关联频道，再点击下方按钮完成验证：", remaining)
 		markup = keyboard(
 			telego.InlineKeyboardButton{Text: "📢 关注频道", URL: "https://t.me/" + channel.Username},
 			telego.InlineKeyboardButton{Text: "✅ 完成验证", CallbackData: fmt.Sprintf("rv:%d:%d", v.ID, answer)},
@@ -106,7 +110,7 @@ func (s *Service) sendPrivateOrdinaryChallenge(ctx context.Context, v storage.Ve
 	if msg == nil || msg.MessageID == 0 {
 		return errors.New("private challenge message was not confirmed")
 	}
-	return s.Store.SaveChallenge(ctx, v.ID, msg.MessageID, answer, deadline(highChallenge))
+	return s.Store.SaveChallenge(ctx, v.ID, msg.MessageID, answer, v.Deadline)
 }
 
 func (s *Service) joinHigh(ctx context.Context, group, joined int64, user telego.User) error {
@@ -166,8 +170,12 @@ func (s *Service) openHigh(ctx context.Context, user int64, payload string) erro
 	if err != nil {
 		return err
 	}
+	windowClosed := time.Now().Unix() >= v.Deadline
+	if v.Mode == "highDefense" {
+		windowClosed = deadline(highChallenge) >= v.MuteUntil
+	}
 	if !s.Config.AllowsGroup(strconv.FormatInt(v.Group, 10)) || !policy.Verify || (policy.Mode != v.Mode && policy.Mode != "hybrid") ||
-		v.State != "pending" || deadline(highChallenge) >= v.MuteUntil {
+		v.State != "pending" || windowClosed {
 		return s.sendText(ctx, user, "验证窗口已关闭，请等待限制到期或联系管理员。")
 	}
 	if v.Prompt != 0 {

@@ -329,10 +329,10 @@ func (s *Service) timeout(ctx context.Context, id int64) error {
 	if latest.ID != v.ID || !policy.Verify || (policy.Mode != v.Mode && policy.Mode != "hybrid") {
 		return s.Store.FinishVerification(ctx, v.ID, "cancelled")
 	}
-	if isPrivateChallenge(v) {
+	if v.Mode == "highDefense" {
 		return s.timeoutHigh(ctx, v)
 	}
-	if v.Prompt == 0 {
+	if v.Prompt == 0 && v.Entry == 0 {
 		return s.Store.FinishVerification(ctx, v.ID, "cancelled")
 	}
 	current, err := s.member(ctx, v.Group, v.User)
@@ -401,7 +401,16 @@ func (s *Service) finishTimeout(ctx context.Context, v storage.Verification) err
 	if err != nil {
 		return err
 	}
-	_ = s.API.DeleteMessage(ctx, &telego.DeleteMessageParams{ChatID: chat(v.Group), MessageID: v.Prompt})
+	if v.Prompt > 0 {
+		origin := v.Group
+		if isPrivateChallenge(v) {
+			origin = v.User
+		}
+		_ = s.API.DeleteMessage(ctx, &telego.DeleteMessageParams{ChatID: chat(origin), MessageID: v.Prompt})
+	}
+	if v.Entry > 0 {
+		_ = s.API.DeleteMessage(ctx, &telego.DeleteMessageParams{ChatID: chat(v.Group), MessageID: v.Entry})
+	}
 	return nil
 }
 

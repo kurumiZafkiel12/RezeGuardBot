@@ -20,10 +20,11 @@ import (
 
 type fakePrivateVerifyStore struct {
 	storage.Repository
-	mu    sync.Mutex
-	v     storage.Verification
-	hasV  bool
-	group storage.Group
+	mu        sync.Mutex
+	v         storage.Verification
+	hasV      bool
+	group     storage.Group
+	penalized *storage.Case
 }
 
 func (f *fakePrivateVerifyStore) Begin(_ context.Context, v storage.Verification) (storage.Verification, bool, error) {
@@ -78,6 +79,27 @@ func (f *fakePrivateVerifyStore) Group(_ context.Context, _ int64) (storage.Grou
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.group, nil
+}
+
+func (f *fakePrivateVerifyStore) BeginTimeout(_ context.Context, id int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.hasV && f.v.ID == id {
+		f.v.State = "applying"
+	}
+	return nil
+}
+
+func (f *fakePrivateVerifyStore) Penalize(_ context.Context, c storage.Case, id int64, _ string) (storage.Case, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	cp := c
+	cp.ID = 1
+	f.penalized = &cp
+	if f.hasV && f.v.ID == id {
+		f.v.State = "expired"
+	}
+	return cp, nil
 }
 
 func TestPrivateJumpDeliversComputeChallengeInDMForTargetUserOnly(t *testing.T) {
@@ -190,5 +212,140 @@ func TestPrivateJumpDeliversComputeChallengeInDMForTargetUserOnly(t *testing.T) 
 	}, 77, store.v.Answer+99)
 	if err != nil || resp != "答案有误。" {
 		t.Fatalf("expected wrong answer rejection, got resp=%q err=%v", resp, err)
+	}
+}
+
+func TestPrivateJumpOrdinaryTimeoutAppliesPermanentMuteAndCleansMessages(t *testing.T) {
+	const groupID int64 = -1001234567890
+	const targetUser int64 = 555
+
+	type delReq struct {
+		ChatID    int64 `json:"chat_id"`
+		MessageID int   `json:"message_id"`
+	}
+	var mu sync.Mutex
+	var lastRestrictUntil int64 = -1
+	var deleted []delReq
+	nextMsgID := 200
+
+	var store *fakePrivateVerifyStore
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		body, _ := io.ReadAll(r.Body)
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/restrictChatMember"):
+			var req struct {
+				UntilDate int64 `json:"until_date"`
+			}
+			_ = json.Unmarshal(body, &req)
+			mu.Lock()
+			lastRestrictUntil = req.UntilDate
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{"ok":true,"result":true}`))
+		case strings.HasSuffix(r.URL.Path, "/getChatMember"):
+			store.mu.Lock()
+			until := store.v.MuteUntil
+			store.mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ok": true,
+				"result": map[string]any{
+					"status":                   "restricted",
+					"is_member":                true,
+					"until_date":               until,
+					"can_send_messages":        false,
+					"can_send_audios":          false,
+					"can_send_documents":       false,
+					"can_send_photos":          false,
+					"can_send_videos":          false,
+					"can_send_video_notes":     false,
+					"can_send_voice_notes":     false,
+					"can_send_polls":           false,
+					"can_send_other_messages":  false,
+					"can_add_web_page_previews": false,
+					"user":                     map[string]any{"id": targetUser, "is_bot": false, "first_name": "Alice"},
+				},
+			})
+		case strings.HasSuffix(r.URL.Path, "/sendMessage"):
+			var m struct {
+				ChatID int64 `json:"chat_id"`
+			}
+			_ = json.Unmarshal(body, &m)
+			mu.Lock()
+			nextMsgID++
+			id := nextMsgID
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ok": true,
+				"result": map[string]any{
+					"message_id": id,
+					"chat":       map[string]any{"id": m.ChatID, "type": "supergroup"},
+				},
+			})
+		case strings.HasSuffix(r.URL.Path, "/deleteMessage"):
+			var d delReq
+			_ = json.Unmarshal(body, &d)
+			mu.Lock()
+			deleted = append(deleted, d)
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{"ok":true,"result":true}`))
+		default:
+			_, _ = w.Write([]byte(`{"ok":true,"result":true}`))
+		}
+	}))
+	defer srv.Close()
+
+	botAPI, err := telego.NewBot("123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi", telego.WithAPIServer(srv.URL))
+	if err != nil {
+		t.Fatalf("new bot: %v", err)
+	}
+	store = &fakePrivateVerifyStore{
+		group: storage.Group{Verify: true, Mode: "compute"},
+	}
+	svc := &Service{
+		API:      botAPI,
+		Store:    store,
+		Config:   config.Config{},
+		Log:      slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Username: "RezeGuardBot",
+		SelfID:   123456789,
+	}
+
+	// 1. User joins with compute + DM jump -> 90s ordinary window (not 10m highDefense).
+	if err := svc.joinPrivateJump(context.Background(), groupID, time.Now().Unix(), telego.User{ID: targetUser, FirstName: "Alice"}, "compute"); err != nil {
+		t.Fatalf("joinPrivateJump: %v", err)
+	}
+	if d := time.Unix(store.v.Deadline, 0).Sub(time.Now()); d > ordinaryWindow+5*time.Second {
+		t.Fatalf("expected ordinary 90s deadline, got %s", d)
+	}
+	// 2. User opens DM challenge -> receives math prompt, preserves 90s deadline.
+	if err := svc.openHigh(context.Background(), targetUser, "77"); err != nil {
+		t.Fatalf("openHigh: %v", err)
+	}
+	// 3. Fast-forward past deadline and run timeout -> must apply permanent mute (Until==0) & clean both messages.
+	store.mu.Lock()
+	store.v.Deadline = time.Now().Unix() - 1
+	entryID, promptID := store.v.Entry, store.v.Prompt
+	store.mu.Unlock()
+
+	if err := svc.timeout(context.Background(), 77); err != nil {
+		t.Fatalf("timeout: %v", err)
+	}
+	if lastRestrictUntil != 0 {
+		t.Fatalf("expected permanent mute (until_date=0) on ordinary DM-jump timeout, got %d", lastRestrictUntil)
+	}
+	if store.penalized == nil || store.penalized.Kind != "mute" || store.penalized.Until != 0 {
+		t.Fatalf("expected permanent mute penalty case, got %+v", store.penalized)
+	}
+	deletedGroupEntry, deletedDMPrompt := false, false
+	for _, d := range deleted {
+		if d.ChatID == groupID && d.MessageID == entryID {
+			deletedGroupEntry = true
+		}
+		if d.ChatID == targetUser && d.MessageID == promptID {
+			deletedDMPrompt = true
+		}
+	}
+	if !deletedGroupEntry || !deletedDMPrompt {
+		t.Fatalf("expected both group entry (%d) and DM prompt (%d) to be deleted, got %+v", entryID, promptID, deleted)
 	}
 }
