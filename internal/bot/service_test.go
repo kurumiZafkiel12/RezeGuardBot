@@ -184,4 +184,27 @@ func TestHybridModeHelpersAndServiceMessages(t *testing.T) {
 	if isPrivateChallenge(storage.Verification{Mode: "compute", Entry: 0}) {
 		t.Fatal("in-group compute without entry must not be classified as private challenge")
 	}
+	markup := highChoiceButtons("523455", func(v string) string { return "hk:1:" + v })
+	if len(markup.InlineKeyboard) != 3 {
+		t.Fatalf("expected 3 rows of 2 choice buttons, got %d rows", len(markup.InlineKeyboard))
+	}
+	foundAnswer := false
+	seen := map[string]bool{}
+	for _, row := range markup.InlineKeyboard {
+		if len(row) != 2 {
+			t.Fatalf("expected 2 buttons per row, got %d", len(row))
+		}
+		for _, btn := range row {
+			if len(btn.Text) != 6 || seen[btn.Text] {
+				t.Fatalf("invalid or duplicate choice button %q", btn.Text)
+			}
+			seen[btn.Text] = true
+			if btn.Text == "523455" {
+				foundAnswer = true
+			}
+		}
+	}
+	if !foundAnswer {
+		t.Fatal("highChoiceButtons must include the real answer")
+	}
 }

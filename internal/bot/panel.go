@@ -821,7 +821,7 @@ func (s *Service) renderGroupPanel(ctx context.Context, gid int64, page string) 
 			title, hybridPoolLabel(pool))
 		rows := [][]telego.InlineKeyboardButton{
 			{btn("🧮 算术验证："+onOffBadge(has("compute")), "set:hybrid:compute"), btn("😀 渐进表情："+onOffBadge(has("emoji")), "set:hybrid:emoji")},
-			{btn("📢 关注频道："+onOffBadge(has("joinChannel")), "set:hybrid:joinChannel"), btn("🛡 高防键盘："+onOffBadge(has("highDefense")), "set:hybrid:highDefense")},
+			{btn("📢 关注频道："+onOffBadge(has("joinChannel")), "set:hybrid:joinChannel"), btn("🛡 高防图片："+onOffBadge(has("highDefense")), "set:hybrid:highDefense")},
 			{btn("✅ 启用混合验证", "set:verify:hybrid"), btn("⬅️ 返回验证设置", "verify")},
 		}
 		return text, &telego.InlineKeyboardMarkup{InlineKeyboard: rows}, nil
@@ -851,7 +851,7 @@ func (s *Service) renderGroupPanel(ctx context.Context, gid int64, page string) 
 			title, verifyModeLabel(g.Verify, g.Mode), locLabel, hybridPoolLabel(pool), onOffText(comm.Entry))
 		rows := [][]telego.InlineKeyboardButton{
 			{btn(mark("compute", "🧮 算术验证"), "set:verify:compute"), btn(mark("emoji", "😀 渐进表情"), "set:verify:emoji")},
-			{btn(mark("joinChannel", "📢 关注频道"), "set:verify:joinChannel"), btn(mark("highDefense", "🛡 高防键盘"), "set:verify:highDefense")},
+			{btn(mark("joinChannel", "📢 关注频道"), "set:verify:joinChannel"), btn(mark("highDefense", "🛡 高防图片"), "set:verify:highDefense")},
 			{btn(mark("hybrid", "🎲 混合随机"), "set:verify:hybrid"), btn("⚙️ 配置混合池", "hybrid")},
 			{btn("📩 私聊跳转验证："+onOffBadge(guard.VerifyInDM), "set:verify:dm"), btn("🚪 门外审批："+onOffBadge(comm.Entry), "set:toggle:entry")},
 			{btn(mark("off", "❌ 关闭验证"), "set:verify:off"), btn("⬅️ 返回群总览", "home")},
@@ -1419,7 +1419,7 @@ func hybridPoolLabel(modes []string) string {
 		case "joinChannel":
 			names = append(names, "关注频道")
 		case "highDefense":
-			names = append(names, "高防键盘")
+			names = append(names, "高防图片")
 		}
 	}
 	return strings.Join(names, " / ")
@@ -1437,7 +1437,7 @@ func verifyModeLabel(enabled bool, mode string) string {
 	case "joinChannel":
 		return "✅ 关注频道"
 	case "highDefense":
-		return "✅ 高防键盘"
+		return "✅ 高防图片"
 	case "hybrid":
 		return "✅ 混合随机"
 	default:

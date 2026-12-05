@@ -50,6 +50,46 @@ func keypadImage(digits string) ([]byte, error) {
 	}
 	return out.Bytes(), nil
 }
+func highChoiceButtons(answer string, data func(string) string) *telego.InlineKeyboardMarkup {
+	choices := make([]string, 0, 6)
+	seen := map[string]bool{answer: true}
+	choices = append(choices, answer)
+	digits := []byte(answer)
+	for attempts := 0; len(choices) < 6 && attempts < 100; attempts++ {
+		cand := append([]byte(nil), digits...)
+		flips := 1 + rand.IntN(2)
+		for f := 0; f < flips; f++ {
+			pos := rand.IntN(len(cand))
+			if pos == 0 {
+				cand[pos] = byte('1' + rand.IntN(9))
+			} else {
+				cand[pos] = byte('0' + rand.IntN(10))
+			}
+		}
+		s := string(cand)
+		if !seen[s] {
+			seen[s] = true
+			choices = append(choices, s)
+		}
+	}
+	for len(choices) < 6 {
+		s := fmt.Sprintf("%06d", 100000+rand.IntN(900000))
+		if !seen[s] {
+			seen[s] = true
+			choices = append(choices, s)
+		}
+	}
+	rand.Shuffle(len(choices), func(i, j int) { choices[i], choices[j] = choices[j], choices[i] })
+	rows := make([][]telego.InlineKeyboardButton, 0, 3)
+	for i := 0; i < len(choices); i += 2 {
+		rows = append(rows, []telego.InlineKeyboardButton{
+			{Text: choices[i], CallbackData: data(choices[i])},
+			{Text: choices[i+1], CallbackData: data(choices[i+1])},
+		})
+	}
+	return &telego.InlineKeyboardMarkup{InlineKeyboard: rows}
+}
+
 func keypadButtons(data func(string) string) *telego.InlineKeyboardMarkup {
 	rows := make([][]telego.InlineKeyboardButton, 0, 4)
 	for start := 1; start <= 9; start += 3 {
@@ -111,6 +151,17 @@ func (s *Service) highKey(ctx context.Context, q *telego.CallbackQuery, id int64
 	}
 	if attempts >= 3 {
 		return "错误次数已达上限，请联系管理员。", nil
+	}
+	if len(value) == 6 {
+		for i := 0; i < 6; i++ {
+			if value[i] < '0' || value[i] > '9' {
+				return "无效选项。", nil
+			}
+		}
+		if value != fmt.Sprintf("%06d", v.Answer) {
+			return "答案有误，请重新核对图片。", s.Store.SetKeypad(ctx, id, "", attempts+1)
+		}
+		return s.beginVerificationRelease(ctx, v, v.User)
 	}
 	if value == "c" {
 		return "已清除输入。", s.Store.SetKeypad(ctx, id, "", attempts)

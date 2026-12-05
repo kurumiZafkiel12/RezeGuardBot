@@ -61,7 +61,7 @@ func (s *Service) previewMenu(ctx context.Context, user int64) error {
 		ChatID: chat(user), Text: "验证方式预览。请选择一种方式体验。",
 		ReplyMarkup: &telego.InlineKeyboardMarkup{InlineKeyboard: [][]telego.InlineKeyboardButton{
 			{{Text: "🧮 算术验证", CallbackData: "pv:compute"}, {Text: "😀 渐进表情", CallbackData: "pv:emoji"}},
-			{{Text: "📢 关注频道", CallbackData: "pv:channel"}, {Text: "🛡 高防键盘", CallbackData: "pv:keypad"}},
+			{{Text: "📢 关注频道", CallbackData: "pv:channel"}, {Text: "🛡 高防图片", CallbackData: "pv:keypad"}},
 		}},
 	})
 	return err
@@ -123,9 +123,9 @@ func (s *Service) previewQuestion(ctx context.Context, user int64, mode string) 
 		rows = append(rows, []telego.InlineKeyboardButton{button("模拟完成验证", "0")})
 	case "keypad":
 		p.expires = now.Add(highChallenge)
-		p.digits = fmt.Sprintf("%06d", rand.IntN(1000000))
-		prompt = "预览 · 高防私聊键盘\n请在 120 秒内依次输入图片中的数字。"
-		rows = keypadButtons(func(value string) string { return button("", value).CallbackData }).InlineKeyboard
+		p.digits = fmt.Sprintf("%06d", 100000+rand.IntN(900000))
+		prompt = "预览 · 高防图片验证\n请在 120 秒内点选图片中显示的 6 位数字："
+		rows = highChoiceButtons(p.digits, func(value string) string { return button("", value).CallbackData }).InlineKeyboard
 	}
 	var msg *telego.Message
 	var err error
@@ -170,6 +170,13 @@ func (s *Service) previewAnswer(user int64, message int, nonce, value string) st
 		return "预览已过期，请重新选择。"
 	}
 	if p.digits != "" {
+		if len(value) == len(p.digits) {
+			if value != p.digits {
+				return "答案有误，请重新核对图片。"
+			}
+			delete(s.previews, user)
+			return "✅ 预览通过。群权限保持原状。"
+		}
 		if value == "c" {
 			p.guess = ""
 			s.previews[user] = p

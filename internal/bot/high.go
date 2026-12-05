@@ -177,8 +177,9 @@ func (s *Service) openHigh(ctx context.Context, user int64, payload string) erro
 		return s.sendPrivateOrdinaryChallenge(ctx, v)
 	}
 	code := 100000 + rand.IntN(900000)
-	markup := keypadButtons(func(value string) string { return fmt.Sprintf("hk:%d:%s", id, value) })
-	msg, err := s.sendKeypad(ctx, user, strconv.Itoa(code), "高防验证，有效期 120 秒。请依次输入图片中的数字。", markup)
+	digits := strconv.Itoa(code)
+	markup := highChoiceButtons(digits, func(value string) string { return fmt.Sprintf("hk:%d:%s", id, value) })
+	msg, err := s.sendKeypad(ctx, user, digits, "💣 高防图片验证（有效期 120 秒）\n请直接点选图片中显示的 6 位数字：", markup)
 	if err != nil {
 		return err
 	}
