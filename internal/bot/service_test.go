@@ -67,4 +67,36 @@ func TestTrustAndDryRunPermissions(t *testing.T) {
 			t.Fatalf("did not expect delete-only admin to be permitted for %s", cmd)
 		}
 	}
+	for _, cmd := range []string{"/setbot", "/help"} {
+		if !permitted(deleteOnlyAdmin, cmd) {
+			t.Fatalf("expected any admin to be permitted for %s", cmd)
+		}
+		if permitted(&telego.ChatMemberMember{}, cmd) {
+			t.Fatalf("did not expect ordinary member to be permitted for %s", cmd)
+		}
+	}
+}
+
+func TestPanelHelpers(t *testing.T) {
+	if got := nextFileMode("off"); got != "delete" {
+		t.Fatalf("off -> %s", got)
+	}
+	if got := nextFileMode("delete"); got != "ban" {
+		t.Fatalf("delete -> %s", got)
+	}
+	if got := nextFileMode("ban"); got != "off" {
+		t.Fatalf("ban -> %s", got)
+	}
+	if got := verifyModeLabel(false, "compute"); got != "❌ 已关闭" {
+		t.Fatalf("disabled label got %q", got)
+	}
+	if got := verifyModeLabel(true, "emoji"); got != "✅ 渐进表情" {
+		t.Fatalf("emoji label got %q", got)
+	}
+	if !isGroupAdmin(&telego.ChatMemberOwner{}) || !isGroupAdmin(&telego.ChatMemberAdministrator{}) {
+		t.Fatal("owner/admin should be group admin")
+	}
+	if isGroupAdmin(&telego.ChatMemberMember{}) {
+		t.Fatal("ordinary member must not be group admin")
+	}
 }

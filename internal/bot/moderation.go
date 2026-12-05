@@ -159,7 +159,7 @@ func (s *Service) command(ctx context.Context, msg *telego.Message) (bool, error
 		return false, nil
 	}
 	switch command {
-	case "/mute", "/dmute", "/ban", "/dban", "/kick", "/unmute", "/unban", "/tempban",
+	case "/setbot", "/help", "/mute", "/dmute", "/ban", "/dban", "/kick", "/unmute", "/unban", "/tempban",
 		"/lockall", "/unlockall", "/slowmode", "/bansticker", "/unbansticker", "/files", "/info", "/logchannel", "/govern", "/governance", "/cleanup", "/reportmode", "/verification", "/rule", "/trust", "/untrust", "/dryrun":
 	default:
 		return false, nil
@@ -175,6 +175,10 @@ func (s *Service) command(ctx context.Context, msg *telego.Message) (bool, error
 	}
 	args := fields[1:]
 	switch command {
+	case "/setbot":
+		return true, s.handleSetBot(ctx, msg)
+	case "/help":
+		return true, s.sendGroupHelp(ctx, group)
 	case "/governance":
 		if len(args) > 0 && args[0] == "channel" {
 			return true, s.configureLog(ctx, msg, args[1:])
@@ -293,7 +297,7 @@ func permitted(member telego.ChatMember, command string) bool {
 		switch command {
 		case "/logchannel", "/governance":
 			return false
-		case "/info":
+		case "/info", "/setbot", "/help":
 			return true
 		case "/slowmode", "/files", "/bansticker", "/unbansticker", "/cleanup", "/reportmode", "/govern", "/rule":
 			return m.CanDeleteMessages

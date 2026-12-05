@@ -13,6 +13,11 @@ type Group struct {
 	Verify     bool
 }
 
+type GroupItem struct {
+	ID   int64
+	Name string
+}
+
 type Verification struct {
 	ID, Group, User, Joined, Deadline, MuteUntil int64
 	Mode, Name, State                            string
@@ -88,6 +93,8 @@ type Repository interface {
 	AuditAction(context.Context, int64, int64, string, string) error
 	Profile(context.Context, int64, int64) (Profile, error)
 	SetGroupOption(context.Context, int64, string, string, string) error
+	UpsertGroup(context.Context, int64, string) error
+	Groups(context.Context) ([]GroupItem, error)
 	Group(context.Context, int64) (Group, error)
 	Trusted(context.Context, int64, int64) (bool, error)
 	SetTrusted(context.Context, int64, int64, bool) error

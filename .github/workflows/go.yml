@@ -165,7 +165,7 @@ jobs:
           PUBLISH_TAG: ${{ needs.resolve.outputs.publish_tag }}
         run: |
           set -euo pipefail
-          tags="${IMAGE_NAME}:sha-${TARGET_SHA}"
+          tags="${IMAGE_NAME}:sha-${TARGET_SHA},${IMAGE_NAME}:latest"
           if [ -n "$PUBLISH_TAG" ]; then
             tags="${tags},${IMAGE_NAME}:${PUBLISH_TAG}"
           fi

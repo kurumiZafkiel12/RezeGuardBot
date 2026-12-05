@@ -55,6 +55,34 @@ func (m MySQL) SetGroupOption(ctx context.Context, group int64, name, option, va
 	return err
 }
 
+func (m MySQL) UpsertGroup(ctx context.Context, group int64, name string) error {
+	name = clip(name, 50)
+	_, err := m.DB.ExecContext(ctx, "INSERT INTO groupinfo(groupId,groupName) VALUES(?,?) ON DUPLICATE KEY UPDATE groupName=IF(?<>'',?,groupName)",
+		groupKey(group), name, name, name)
+	return err
+}
+
+func (m MySQL) Groups(ctx context.Context) ([]GroupItem, error) {
+	rows, err := m.DB.QueryContext(ctx, "SELECT groupId,COALESCE(groupName,'') FROM groupinfo ORDER BY groupId DESC LIMIT 50")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GroupItem
+	for rows.Next() {
+		var rawID, name string
+		if err := rows.Scan(&rawID, &name); err != nil {
+			return nil, err
+		}
+		var id int64
+		if _, err := fmt.Sscan(rawID, &id); err != nil || id >= 0 {
+			continue
+		}
+		items = append(items, GroupItem{ID: id, Name: name})
+	}
+	return items, rows.Err()
+}
+
 func (m MySQL) Controls(ctx context.Context, group int64) (Controls, error) {
 	var c Controls
 	c.Files = "off"

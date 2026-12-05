@@ -137,6 +137,7 @@ func run(ctx context.Context, log *slog.Logger, path, addr string, check bool) e
 	}
 	svc := &bot.Service{API: api, Store: repo, Sessions: storage.Redis{Client: cache}, CAS: cas,
 		Config: cfg, Log: log, Username: self.Username, SelfID: self.ID}
+	svc.RegisterCommands(startup)
 	if cfg.Bot.Mode == "webhook" {
 		return serveWebhook(ctx, startup, svc, addr)
 	}

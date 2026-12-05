@@ -149,12 +149,17 @@ func (s *Service) join(ctx context.Context, group, joined int64, user telego.Use
 			return nil
 		}
 	}
+	muteUntil := deadline(ordinaryWindow + 2*time.Minute)
 	v, began, err := s.Store.Begin(ctx, storage.Verification{
 		Group: group, User: user.ID, Joined: joined, Deadline: deadline(ordinaryWindow),
-		Mode: policy.Mode, Name: user.FirstName, Answer: answer,
+		MuteUntil: muteUntil, Mode: policy.Mode, Name: user.FirstName, Answer: answer,
 	})
 	if err != nil || !began {
 		return err
+	}
+	if err := s.mute(ctx, group, user.ID, muteUntil, false); err != nil {
+		s.Log.Warn("ordinary verification restriction not confirmed", "group", group, "session", v.ID, "telegram_code", code(err))
+		return s.Store.FinishVerification(ctx, v.ID, "cancelled")
 	}
 	choices := []int{v.Answer - 1, v.Answer, v.Answer + 2}
 	rand.Shuffle(len(choices), func(i, j int) { choices[i], choices[j] = choices[j], choices[i] })
@@ -177,6 +182,7 @@ func (s *Service) join(ctx context.Context, group, joined int64, user telego.Use
 	sent, err := s.API.SendMessage(ctx, &telego.SendMessageParams{ChatID: chat(group), Text: prompt, ReplyMarkup: markup})
 	if err != nil || sent == nil {
 		s.Log.Warn("verification prompt not confirmed", "group", group, "session", v.ID, "telegram_code", code(err))
+		_ = s.mute(ctx, group, user.ID, 0, true)
 		return s.Store.FinishVerification(ctx, v.ID, "cancelled")
 	}
 	return s.Store.SavePrompt(ctx, v.ID, sent.MessageID)
@@ -230,7 +236,7 @@ func (s *Service) verify(ctx context.Context, query *telego.CallbackQuery, id in
 			return "请先关注本群关联频道。", nil
 		}
 	}
-	if v.Mode == "highDefense" {
+	if v.MuteUntil > 0 {
 		current, err := s.member(ctx, v.Group, v.User)
 		if err != nil {
 			return "", err
@@ -283,7 +289,9 @@ func (s *Service) timeout(ctx context.Context, id int64) error {
 	if err != nil {
 		return err
 	}
-	if current.MemberStatus() != telego.MemberStatusMember {
+	inSession := current.MemberStatus() == telego.MemberStatusMember ||
+		(v.MuteUntil > 0 && owns(storage.Case{Kind: "mute", Until: v.MuteUntil}, current))
+	if !inSession {
 		if v.State == "applying" && owns(storage.Case{Kind: "mute"}, current) {
 			if time.Now().Unix() < v.Deadline+120 {
 				// A delayed Bot API response may have applied the mute. Wait for Telegram
@@ -316,7 +324,8 @@ func isOrdinaryMode(mode string) bool {
 }
 
 func (s *Service) confirmTimeoutUpdate(ctx context.Context, event *telego.ChatMemberUpdated) error {
-	if event.OldChatMember.MemberStatus() != telego.MemberStatusMember {
+	oldStatus := event.OldChatMember.MemberStatus()
+	if oldStatus != telego.MemberStatusMember && oldStatus != telego.MemberStatusRestricted {
 		return nil
 	}
 	user := event.NewChatMember.MemberUser().ID
@@ -327,6 +336,9 @@ func (s *Service) confirmTimeoutUpdate(ctx context.Context, event *telego.ChatMe
 	}
 	if err != nil || v.State != "applying" || !isOrdinaryMode(v.Mode) || event.Date < v.Deadline {
 		return err
+	}
+	if oldStatus == telego.MemberStatusRestricted && (v.MuteUntil == 0 || !owns(storage.Case{Kind: "mute", Until: v.MuteUntil}, event.OldChatMember)) {
+		return nil
 	}
 	return s.finishTimeout(ctx, v)
 }
@@ -373,6 +385,12 @@ func (s *Service) message(ctx context.Context, msg *telego.Message, edited bool)
 		}
 		if payload, ok := strings.CutPrefix(strings.TrimSpace(msg.Text), "/start verify_"); ok {
 			return s.openHigh(ctx, msg.From.ID, payload)
+		}
+		if payload, ok := strings.CutPrefix(strings.TrimSpace(msg.Text), "/start manage_"); ok {
+			return s.openGroupPanel(ctx, msg.From.ID, payload)
+		}
+		if strings.TrimSpace(msg.Text) == "/help" {
+			return s.sendPrivateHelp(ctx, msg.Chat.ID)
 		}
 		if strings.TrimSpace(msg.Text) == "/start" {
 			return s.sendStartMenu(ctx, msg.Chat.ID)
@@ -473,6 +491,9 @@ func (s *Service) moderate(ctx context.Context, msg *telego.Message, edited bool
 }
 
 func (s *Service) callback(ctx context.Context, q *telego.CallbackQuery) error {
+	if strings.HasPrefix(q.Data, "pm:") {
+		return s.panelCallback(ctx, q)
+	}
 	if strings.HasPrefix(q.Data, "pv:") {
 		return s.previewCallback(ctx, q)
 	}
@@ -696,25 +717,6 @@ func (s *Service) decide(ctx context.Context, q *telego.CallbackQuery, id int64,
 		})
 	}
 	return result, nil
-}
-
-func (s *Service) sendStartMenu(ctx context.Context, user int64) error {
-	text := fmt.Sprintf("RezeGuardBot %s\n\n"+
-		"• 群管理员点过本私聊后，即可自动接收群内申诉与举报卡片。\n"+
-		"• 群内常用设置：/verification、/trust、/untrust、/dryrun、/logchannel、/govern、/rule。", config.Version)
-	rows := [][]telego.InlineKeyboardButton{
-		{{Text: "🧪 体验验证方式", CallbackData: "pv:menu"}},
-	}
-	if s.Username != "" {
-		rows = append([][]telego.InlineKeyboardButton{
-			{{Text: "➕ 拉机器人进群（管理员）", URL: fmt.Sprintf("https://t.me/%s?startgroup=true&admin=restrict_members+delete_messages+invite_users+pin_messages", s.Username)}},
-		}, rows...)
-	}
-	_, err := s.API.SendMessage(ctx, &telego.SendMessageParams{
-		ChatID: chat(user), Text: text,
-		ReplyMarkup: &telego.InlineKeyboardMarkup{InlineKeyboard: rows},
-	})
-	return err
 }
 
 func (s *Service) markExternalChange(ctx context.Context, change *telego.ChatMemberUpdated) error {
