@@ -89,7 +89,7 @@ type Repository interface {
 	SetSticker(context.Context, int64, string, bool) error
 	ReadChatLock(context.Context, int64) (ChatLock, error)
 	BeginChatLock(context.Context, int64, []byte, string) error
-	SetChatLock(context.Context, int64, string) error
+	SetChatLock(context.Context, int64, string, string) error
 	AuditAction(context.Context, int64, int64, string, string) error
 	Profile(context.Context, int64, int64) (Profile, error)
 	SetGroupOption(context.Context, int64, string, string, string) error

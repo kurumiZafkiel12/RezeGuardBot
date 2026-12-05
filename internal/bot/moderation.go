@@ -537,10 +537,13 @@ func (s *Service) applyChatLock(ctx context.Context, group, actor int64, locked 
 	}); err != nil {
 		return false, "", err
 	}
-	if err := s.Store.SetChatLock(ctx, group, state); err != nil {
+	if err := s.Store.SetChatLock(ctx, group, state, source); err != nil {
 		return false, "", err
 	}
-	if err := s.Store.AuditAction(ctx, group, actor, "GO_CHAT_LOCK", fmt.Sprintf("locked=%t", locked)); err != nil {
+	if locked && source == "manual" {
+		_ = s.Store.SetNightActive(ctx, group, false)
+	}
+	if err := s.Store.AuditAction(ctx, group, actor, "GO_CHAT_LOCK", fmt.Sprintf("locked=%t source=%s", locked, source)); err != nil {
 		return false, "", err
 	}
 	return true, "已更新群权限。", nil

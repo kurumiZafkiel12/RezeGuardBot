@@ -102,7 +102,7 @@ func (s *Service) highKey(ctx context.Context, q *telego.CallbackQuery, id int64
 	if err != nil {
 		return "", err
 	}
-	if latest.ID != id || !policy.Verify || policy.Mode != v.Mode || !s.Config.AllowsGroup(strconv.FormatInt(v.Group, 10)) {
+	if latest.ID != id || !policy.Verify || (policy.Mode != v.Mode && policy.Mode != "hybrid") || !s.Config.AllowsGroup(strconv.FormatInt(v.Group, 10)) {
 		return "验证已失效。", nil
 	}
 	guess, attempts, err := s.Store.Keypad(ctx, id)

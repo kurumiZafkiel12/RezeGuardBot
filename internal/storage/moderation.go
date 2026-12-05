@@ -141,9 +141,13 @@ func (m MySQL) BeginChatLock(ctx context.Context, group int64, permissions []byt
 	_, err := m.DB.ExecContext(ctx, "INSERT INTO group_p0_chat_lock(group_id,previous_permissions,state,source) VALUES(?,?,'pending',?)", group, permissions, source)
 	return err
 }
-func (m MySQL) SetChatLock(ctx context.Context, group int64, state string) error {
+func (m MySQL) SetChatLock(ctx context.Context, group int64, state, source string) error {
 	if state == "" {
 		_, err := m.DB.ExecContext(ctx, "DELETE FROM group_p0_chat_lock WHERE group_id=?", group)
+		return err
+	}
+	if source != "" {
+		_, err := m.DB.ExecContext(ctx, "UPDATE group_p0_chat_lock SET state=?,source=? WHERE group_id=?", state, source, group)
 		return err
 	}
 	_, err := m.DB.ExecContext(ctx, "UPDATE group_p0_chat_lock SET state=? WHERE group_id=?", state, group)
