@@ -454,48 +454,59 @@ func penaltyNotice(c storage.Case) string {
 }
 
 func (s *Service) changeChatLock(ctx context.Context, group, actor int64, locked bool) error {
+	_, notice, err := s.applyChatLock(ctx, group, actor, locked)
+	if err != nil {
+		return err
+	}
+	if notice != "" {
+		return s.sendText(ctx, group, notice)
+	}
+	return nil
+}
+
+func (s *Service) applyChatLock(ctx context.Context, group, actor int64, locked bool) (bool, string, error) {
 	s.groupLockMu.Lock()
 	defer s.groupLockMu.Unlock()
 	saved, err := s.Store.ReadChatLock(ctx, group)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
+		return false, "", err
 	}
 	if !locked && errors.Is(err, sql.ErrNoRows) {
-		return s.sendText(ctx, group, "没有可恢复的群权限快照。")
+		return false, "没有可恢复的群权限快照。", nil
 	}
 	if locked && errors.Is(err, sql.ErrNoRows) {
 		profile, err := s.API.GetChat(ctx, &telego.GetChatParams{ChatID: chat(group)})
 		if err != nil {
-			return err
+			return false, "", err
 		}
 		if profile == nil || profile.Permissions == nil {
-			return s.sendText(ctx, group, "无法取得当前群权限。")
+			return false, "无法取得当前群权限。", nil
 		}
 		snapshot, err := json.Marshal(profile.Permissions)
 		if err != nil {
-			return err
+			return false, "", err
 		}
 		if err := s.Store.BeginChatLock(ctx, group, snapshot); err != nil {
-			return err
+			return false, "", err
 		}
 	}
 	var permissions telego.ChatPermissions
 	state := "locked"
 	groupInfo, err := s.API.GetChat(ctx, &telego.GetChatParams{ChatID: chat(group)})
 	if err != nil {
-		return err
+		return false, "", err
 	}
 	if groupInfo == nil || groupInfo.Permissions == nil {
-		return s.sendText(ctx, group, "无法取得当前群权限。")
+		return false, "无法取得当前群权限。", nil
 	}
 	permissions = *groupInfo.Permissions
 	if !locked {
 		if hasSending(permissions) {
-			return s.sendText(ctx, group, "群发言权限已在外部修改，请复核快照后处理。")
+			return false, "群发言权限已在外部修改，请复核快照后处理。", nil
 		}
 		var previous telego.ChatPermissions
 		if err := json.Unmarshal(saved.Permissions, &previous); err != nil {
-			return err
+			return false, "", err
 		}
 		replaceSending(&permissions, previous)
 		state = ""
@@ -505,15 +516,15 @@ func (s *Service) changeChatLock(ctx context.Context, group, actor int64, locked
 	if err := s.API.SetChatPermissions(ctx, &telego.SetChatPermissionsParams{
 		ChatID: chat(group), Permissions: permissions, UseIndependentChatPermissions: true,
 	}); err != nil {
-		return err
+		return false, "", err
 	}
 	if err := s.Store.SetChatLock(ctx, group, state); err != nil {
-		return err
+		return false, "", err
 	}
 	if err := s.Store.AuditAction(ctx, group, actor, "GO_CHAT_LOCK", fmt.Sprintf("locked=%t", locked)); err != nil {
-		return err
+		return false, "", err
 	}
-	return s.sendText(ctx, group, "已更新群权限。")
+	return true, "已更新群权限。", nil
 }
 
 func hasSending(p telego.ChatPermissions) bool {

@@ -82,11 +82,20 @@ if [[ -z "${MYSQL_ROOT_PASSWORD:-}" ]] && ! grep -q '^MYSQL_ROOT_PASSWORD=' .env
 fi
 
 step='备份 MySQL'
-docker compose exec -T mysql sh -ec '
-    MYSQL_PWD="${MYSQL_ROOT_PASSWORD:?}" exec mysqldump -uroot --single-transaction --quick \
-        --no-tablespaces --routines --events --databases "${MYSQL_DATABASE:?}"
-' > "$backup/mysql.sql"
-tail -n 5 "$backup/mysql.sql" | grep -q '^-- Dump completed on '
+dump_ok=0
+for _ in 1 2 3; do
+    if docker compose exec -T mysql sh -ec '
+        MYSQL_PWD="${MYSQL_ROOT_PASSWORD:?}" exec mysqldump -h 127.0.0.1 --protocol=TCP -uroot \
+            --single-transaction --quick --no-tablespaces --routines --events --databases "${MYSQL_DATABASE:?}"
+    ' > "$backup/mysql.sql"; then
+        if tail -n 5 "$backup/mysql.sql" | grep -q '^-- Dump completed on '; then
+            dump_ok=1
+            break
+        fi
+    fi
+    sleep 2
+done
+test "$dump_ok" -eq 1
 echo 'MySQL 备份完成'
 
 step='备份 Redis'

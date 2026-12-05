@@ -88,13 +88,16 @@ export REZE_TEST_NO_TELEGRAM=1
 
 echo "==> Starting mysql, redis, and initial bot container on OLD_REF"
 (cd "$work/deploy" && docker compose up -d --wait mysql redis)
-echo "==> Waiting for MySQL init (bot.sql) and final mysqld socket to be ready"
-for _ in $(seq 1 30); do
-    if (cd "$work/deploy" && docker compose exec -T mysql sh -ec 'MYSQL_PWD="${MYSQL_ROOT_PASSWORD:?}" mysql -uroot -D "${MYSQL_DATABASE:?}" -e "SELECT 1 FROM groupinfo LIMIT 0"' >/dev/null 2>&1); then
+echo "==> Waiting for MySQL init (bot.sql) and final TCP mysqld to be ready"
+mysql_ready=0
+for _ in $(seq 1 45); do
+    if (cd "$work/deploy" && docker compose exec -T mysql sh -ec 'MYSQL_PWD="${MYSQL_ROOT_PASSWORD:?}" mysql -h 127.0.0.1 --protocol=TCP -uroot -D "${MYSQL_DATABASE:?}" -e "SELECT 1 FROM groupinfo LIMIT 0"' >/dev/null 2>&1); then
+        mysql_ready=1
         break
     fi
     sleep 1
 done
+test "$mysql_ready" -eq 1
 (cd "$work/deploy" && docker compose up -d --no-deps --no-build reze-guard-bot)
 
 mysql_before=$(cd "$work/deploy" && docker compose ps -q mysql)

@@ -190,7 +190,6 @@ func (s *Service) handleWarnCommand(ctx context.Context, msg *telego.Message, cm
 	if count < guard.WarnLimit {
 		return reply(fmt.Sprintf("⚠️ 已警告成员 %d（%d / %d）：%s", user, count, guard.WarnLimit, reason))
 	}
-	_ = s.Store.ResetWarn(ctx, group, user)
 	var until int64
 	if guard.WarnAction == "mute" {
 		until = time.Now().Add(time.Hour).Unix()
@@ -200,7 +199,15 @@ func (s *Service) handleWarnCommand(ctx context.Context, msg *telego.Message, cm
 		Source: fmt.Sprintf("warn:%d:%d", msg.MessageID, user), Kind: guard.WarnAction,
 		Name: current.MemberUser().FirstName, Reason: fmt.Sprintf("警告累计满 %d 次（%s）", guard.WarnLimit, reason),
 	}
-	return s.applySanction(ctx, c)
+	if err := s.applySanction(ctx, c); err != nil {
+		return err
+	}
+	final, cancel := context.WithTimeout(context.WithoutCancel(ctx), 4*time.Second)
+	defer cancel()
+	if err := s.Store.ResetWarn(final, group, user); err != nil {
+		s.Log.Warn("warn reset failed after sanction", "group", group, "user", user)
+	}
+	return nil
 }
 
 func (s *Service) handlePurgeCommand(ctx context.Context, msg *telego.Message, args []string) error {
@@ -300,13 +307,23 @@ func (s *Service) nightJobs(ctx context.Context, now int64) {
 		shouldLock := ng.NightEnabled && inNightWindow(hour, ng.NightStart, ng.NightEnd)
 		if shouldLock && !ng.NightActive {
 			call, cancel := context.WithTimeout(ctx, 6*time.Second)
-			if err := s.changeChatLock(call, ng.GroupID, s.SelfID, true); err == nil {
-				_ = s.Store.SetNightActive(call, ng.GroupID, true)
+			applied, _, err := s.applyChatLock(call, ng.GroupID, s.SelfID, true)
+			if err == nil && applied {
+				if err := s.Store.SetNightActive(call, ng.GroupID, true); err != nil {
+					s.Log.Warn("night mode active state save failed", "group", ng.GroupID)
+				}
+				_ = s.sendText(call, ng.GroupID, "🌙 已进入夜间静默时段，群发言已暂时锁定。")
 			}
 			cancel()
 		} else if !shouldLock && ng.NightActive {
 			call, cancel := context.WithTimeout(ctx, 6*time.Second)
-			if err := s.changeChatLock(call, ng.GroupID, s.SelfID, false); err == nil {
+			applied, notice, err := s.applyChatLock(call, ng.GroupID, s.SelfID, false)
+			if err == nil && applied {
+				if err := s.Store.SetNightActive(call, ng.GroupID, false); err != nil {
+					s.Log.Warn("night mode inactive state save failed", "group", ng.GroupID)
+				}
+				_ = s.sendText(call, ng.GroupID, "☀️ 夜间静默时段已结束，已恢复群发言权限。")
+			} else if err == nil && notice == "没有可恢复的群权限快照。" {
 				_ = s.Store.SetNightActive(call, ng.GroupID, false)
 			}
 			cancel()
@@ -402,24 +419,39 @@ func (s *Service) handleCopyCfg(ctx context.Context, msg *telego.Message, args [
 		return err
 	}
 	if controls.Files != "" {
-		_ = s.Store.SetControls(ctx, group, controls.Files, 0)
+		if err := s.Store.SetControls(ctx, group, controls.Files, 0); err != nil {
+			return err
+		}
 	}
-	_ = s.Store.SetControls(ctx, group, "", controls.Slow)
+	if err := s.Store.SetControls(ctx, group, "", controls.Slow); err != nil {
+		return err
+	}
 	cleanVal := "close"
 	if controls.Cleanup {
 		cleanVal = "open"
 	}
-	_ = s.Store.SetGroupOption(ctx, group, msg.Chat.Title, "cleanup", cleanVal)
+	if err := s.Store.SetGroupOption(ctx, group, msg.Chat.Title, "cleanup", cleanVal); err != nil {
+		return err
+	}
 
 	cp, err := s.Store.ContentPolicy(ctx, src)
 	if err != nil {
 		return err
 	}
-	_ = s.Store.SetContentOption(ctx, group, "links", cp.Links)
-	_ = s.Store.SetContentOption(ctx, group, "matrix", cp.Matrix)
-	_ = s.Store.SetContentOption(ctx, group, "matrixraid", cp.MatrixRaid)
-	_ = s.Store.SetContentOption(ctx, group, "scripts", cp.Scripts)
-	_ = s.Store.SetContentOption(ctx, group, "domains", cp.Domains)
+	for _, opt := range []struct {
+		key string
+		val any
+	}{
+		{"links", cp.Links},
+		{"matrix", cp.Matrix},
+		{"matrixraid", cp.MatrixRaid},
+		{"scripts", cp.Scripts},
+		{"domains", cp.Domains},
+	} {
+		if err := s.Store.SetContentOption(ctx, group, opt.key, opt.val); err != nil {
+			return err
+		}
+	}
 
 	guard, err := s.Store.AdvancedGuard(ctx, src)
 	if err != nil {
@@ -431,11 +463,16 @@ func (s *Service) handleCopyCfg(ctx context.Context, msg *telego.Message, args [
 	}
 
 	rules, err := s.Store.TextRules(ctx, src)
-	if err == nil {
-		for _, r := range rules.Rules {
-			_ = s.Store.SetTextRule(ctx, group, r, "add")
+	if err != nil {
+		return err
+	}
+	for _, r := range rules.Rules {
+		if err := s.Store.SetTextRule(ctx, group, r, "add"); err != nil {
+			return err
 		}
 	}
-	_ = s.Store.AuditAction(ctx, group, msg.From.ID, "GO_COPYCFG", fmt.Sprintf("from=%d", src))
+	if err := s.Store.AuditAction(ctx, group, msg.From.ID, "GO_COPYCFG", fmt.Sprintf("from=%d", src)); err != nil {
+		return err
+	}
 	return reply(fmt.Sprintf("✅ 已从群 %d 复制验证、反垃圾、内容锁、夜间模式与 %d 条文字规则。", src, len(rules.Rules)))
 }
