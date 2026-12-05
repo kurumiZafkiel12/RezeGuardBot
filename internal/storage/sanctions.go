@@ -165,6 +165,11 @@ func (m MySQL) ResolveSanction(ctx context.Context, c Case, state, reason string
 	if err := changed(res, err); err != nil {
 		return err
 	}
+	if state == "revoked" {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM reze_appeal_cooldown WHERE group_id=? AND user_id=?", c.Group, c.User); err != nil {
+			return err
+		}
+	}
 	if err := audit(ctx, tx, c.Group, c.User, "GO_SANCTION_"+state, reason); err != nil {
 		return err
 	}

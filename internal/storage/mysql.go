@@ -384,6 +384,9 @@ func (m MySQL) Decide(ctx context.Context, c Case, actor int64, allow bool, body
 		if err != nil {
 			return err
 		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM reze_appeal_cooldown WHERE group_id=? AND user_id=?", c.Group, c.User); err != nil {
+			return err
+		}
 	}
 	if err := enqueue(ctx, tx, c.ID, c.User, "result", body); err != nil {
 		return err

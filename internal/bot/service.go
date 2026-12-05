@@ -717,9 +717,9 @@ func (s *Service) appeal(ctx context.Context, id, user, origin int64) (string, e
 	}
 	body := fmt.Sprintf("🛡️ 申诉 #%d\n群：%s（%d）\n成员：%s（%d）\n原因：%s\n提交时间：%s",
 		c.ID, group.Name, c.Group, c.Name, c.User, c.Reason, time.Now().UTC().Format(time.RFC3339))
-	err = s.Store.OpenAppeal(ctx, c, time.Now().Add(15*time.Minute).Unix(), ids, body)
+	err = s.Store.OpenAppeal(ctx, c, time.Now().Add(3*time.Minute).Unix(), ids, body)
 	if errors.Is(err, storage.ErrStale) {
-		return "申诉已提交或仍在 15 分钟冷却期。", nil
+		return "申诉已提交或仍在 3 分钟冷却期。", nil
 	}
 	if err != nil {
 		return "", err
