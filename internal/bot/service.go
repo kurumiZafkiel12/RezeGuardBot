@@ -38,6 +38,8 @@ type Service struct {
 	previews    map[int64]previewSession
 	wizardMu    sync.Mutex
 	wizards     map[int64]panelWizard
+	panelMu     sync.Mutex
+	lastPanel   map[int64]int
 }
 
 func chat(id int64) telego.ChatID { return telego.ChatID{ID: id} }

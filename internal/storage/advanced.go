@@ -120,8 +120,12 @@ func (m MySQL) NightGroups(ctx context.Context, afterID int64, limit int) ([]Nig
 	if limit <= 0 || limit > 200 {
 		limit = 100
 	}
-	rows, err := m.DB.QueryContext(ctx, `SELECT group_id,night_enabled,night_start,night_end,night_active
-		FROM group_advanced_guard WHERE (night_enabled=TRUE OR night_active=TRUE) AND group_id>? ORDER BY group_id ASC LIMIT ?`, afterID, limit)
+	rows, err := m.DB.QueryContext(ctx, `SELECT g.group_id,g.night_enabled,g.night_start,g.night_end,
+		(g.night_active OR (COALESCE(l.source,'')='night' AND COALESCE(l.state,'')='locked'))
+		FROM group_advanced_guard g
+		LEFT JOIN group_p0_chat_lock l ON l.group_id=g.group_id
+		WHERE (g.night_enabled=TRUE OR g.night_active=TRUE OR COALESCE(l.source,'')='night') AND g.group_id>?
+		ORDER BY g.group_id ASC LIMIT ?`, afterID, limit)
 	if err != nil {
 		return nil, err
 	}

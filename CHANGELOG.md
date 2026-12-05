@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.0
+
+- **私聊单面板防刷屏 + 一键关闭 + 群指令自动清理**：私聊打开新面板（`/start`、`/me`、`/help`、`/setbot` 跳转与向导回执）时自动删除上一条旧菜单消息，并新增「🗑️ 关闭面板」按钮；群内发送 `/setbot`、`/start@RezeGuardBot`、`/help` 自动删除管理员指令消息，回复卡片定时自毁（30s/45s），保持群聊与私聊整洁。
+- **修复夜间静默 `night_active` 写库失败后次日漏解锁（Codex 复现）**：`NightGroups` 改为联查 `group_p0_chat_lock`，将 `source='night' AND state='locked'` 与 `night_active` 统一作为夜间生效状态真相源，即使锁群后写 `night_active` 失败，次日仍可自动恢复发言且继续严格保护管理员手动锁。
+
 ## 0.0.9
 
 - 修复夜间静默写入快照后若 Telegram 锁群瞬时失败导致快照停留在 `pending` 时，后续夜间调度误判为已锁定而跳过重试的问题（仅重试 `source='night'` 且 `state='pending'` 的自有快照，继续严格保护管理员手动锁）。

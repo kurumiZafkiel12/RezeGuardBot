@@ -249,12 +249,9 @@ func (s *Service) handlePrivateWizard(ctx context.Context, msg *telego.Message) 
 	}
 
 	markup := &telego.InlineKeyboardMarkup{InlineKeyboard: [][]telego.InlineKeyboardButton{
-		{{Text: "⬅️ 返回设置面板", CallbackData: fmt.Sprintf("pm:g:%d:%s", gid, backPage)}},
+		{{Text: "⬅️ 返回设置面板", CallbackData: fmt.Sprintf("pm:g:%d:%s", gid, backPage)}, {Text: "🗑️ 关闭", CallbackData: "pm:close"}},
 	}}
-	_, err = s.API.SendMessage(ctx, &telego.SendMessageParams{
-		ChatID: chat(user), Text: replyText, ParseMode: telego.ModeHTML, ReplyMarkup: markup,
-	})
-	return true, err
+	return true, s.sendPanelMessage(ctx, user, replyText, markup)
 }
 
 func (s *Service) startMenuContent() (string, *telego.InlineKeyboardMarkup) {
@@ -273,17 +270,43 @@ func (s *Service) startMenuContent() (string, *telego.InlineKeyboardMarkup) {
 	rows = append(rows, []telego.InlineKeyboardButton{
 		{Text: "🧪 体验验证方式", CallbackData: "pv:menu"},
 		{Text: "📖 使用帮助", CallbackData: "pm:help"},
+	}, []telego.InlineKeyboardButton{
+		{Text: "🗑️ 关闭面板", CallbackData: "pm:close"},
 	})
 	return text, &telego.InlineKeyboardMarkup{InlineKeyboard: rows}
+}
+
+func (s *Service) sendPanelMessage(ctx context.Context, user int64, text string, markup *telego.InlineKeyboardMarkup) error {
+	s.panelMu.Lock()
+	oldID := 0
+	if s.lastPanel != nil {
+		oldID = s.lastPanel[user]
+	}
+	s.panelMu.Unlock()
+	if oldID > 0 {
+		_ = s.API.DeleteMessage(ctx, &telego.DeleteMessageParams{ChatID: chat(user), MessageID: oldID})
+	}
+	sent, err := s.API.SendMessage(ctx, &telego.SendMessageParams{
+		ChatID: chat(user), Text: text, ParseMode: telego.ModeHTML, ReplyMarkup: markup,
+	})
+	if err != nil {
+		return err
+	}
+	if sent != nil && sent.MessageID > 0 {
+		s.panelMu.Lock()
+		if s.lastPanel == nil {
+			s.lastPanel = make(map[int64]int)
+		}
+		s.lastPanel[user] = sent.MessageID
+		s.panelMu.Unlock()
+	}
+	return nil
 }
 
 func (s *Service) sendStartMenu(ctx context.Context, user int64) error {
 	s.clearWizard(user)
 	text, markup := s.startMenuContent()
-	_, err := s.API.SendMessage(ctx, &telego.SendMessageParams{
-		ChatID: chat(user), Text: text, ParseMode: telego.ModeHTML, ReplyMarkup: markup,
-	})
-	return err
+	return s.sendPanelMessage(ctx, user, text, markup)
 }
 
 func (s *Service) sendMemberSelfCheck(ctx context.Context, user int64) error {
@@ -291,10 +314,7 @@ func (s *Service) sendMemberSelfCheck(ctx context.Context, user int64) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.API.SendMessage(ctx, &telego.SendMessageParams{
-		ChatID: chat(user), Text: text, ParseMode: telego.ModeHTML, ReplyMarkup: markup,
-	})
-	return err
+	return s.sendPanelMessage(ctx, user, text, markup)
 }
 
 func (s *Service) renderMemberSelfCheck(ctx context.Context, user int64) (string, *telego.InlineKeyboardMarkup, error) {
@@ -331,18 +351,14 @@ func (s *Service) renderMemberSelfCheck(ctx context.Context, user int64) (string
 
 func (s *Service) sendPrivateHelp(ctx context.Context, user int64) error {
 	text, markup := helpContent(true)
-	_, err := s.API.SendMessage(ctx, &telego.SendMessageParams{
-		ChatID: chat(user), Text: text, ParseMode: telego.ModeHTML, ReplyMarkup: markup,
-	})
-	return err
+	return s.sendPanelMessage(ctx, user, text, markup)
 }
 
 func (s *Service) sendGroupHelp(ctx context.Context, group int64) error {
 	text, _ := helpContent(false)
-	_, err := s.API.SendMessage(ctx, &telego.SendMessageParams{
+	return s.sendTimed(ctx, &telego.SendMessageParams{
 		ChatID: chat(group), Text: text, ParseMode: telego.ModeHTML,
-	})
-	return err
+	}, 45, false)
 }
 
 func helpContent(private bool) (string, *telego.InlineKeyboardMarkup) {
@@ -378,7 +394,7 @@ func (s *Service) handleSetBot(ctx context.Context, msg *telego.Message) error {
 	if err := s.Store.UpsertGroup(ctx, group, msg.Chat.Title); err != nil {
 		return err
 	}
-	text := fmt.Sprintf("💣 <b>%s</b> 的控制台已经就绪啦。\n点下面按钮去私聊，验证、欢迎语、防广告、待办中心和权限自检都在那儿。",
+	text := fmt.Sprintf("💣 <b>%s</b> 的控制台已经就绪啦。\n点下面按钮去私聊，验证、欢迎语、防广告、待办中心和权限自检都在那儿（本提示 30 秒后自动清理）。",
 		html.EscapeString(groupDisplayName(msg.Chat.Title, group)))
 	var markup *telego.InlineKeyboardMarkup
 	if s.Username != "" {
@@ -387,10 +403,9 @@ func (s *Service) handleSetBot(ctx context.Context, msg *telego.Message) error {
 			URL:  fmt.Sprintf("https://t.me/%s?start=manage_%d", s.Username, group),
 		})
 	}
-	_, err := s.API.SendMessage(ctx, &telego.SendMessageParams{
+	return s.sendTimed(ctx, &telego.SendMessageParams{
 		ChatID: chat(group), Text: text, ParseMode: telego.ModeHTML, ReplyMarkup: markup,
-	})
-	return err
+	}, 30, false)
 }
 
 func (s *Service) openGroupPanel(ctx context.Context, user int64, rawGroup string) error {
@@ -407,10 +422,7 @@ func (s *Service) openGroupPanel(ctx context.Context, user int64, rawGroup strin
 	if err != nil {
 		return err
 	}
-	_, err = s.API.SendMessage(ctx, &telego.SendMessageParams{
-		ChatID: chat(user), Text: text, ParseMode: telego.ModeHTML, ReplyMarkup: markup,
-	})
-	return err
+	return s.sendPanelMessage(ctx, user, text, markup)
 }
 
 func (s *Service) panelCallback(ctx context.Context, q *telego.CallbackQuery) error {
@@ -426,6 +438,15 @@ func (s *Service) panelCallback(ctx context.Context, q *telego.CallbackQuery) er
 	var err error
 
 	switch {
+	case data == "close":
+		s.clearWizard(user)
+		_ = s.API.DeleteMessage(ctx, &telego.DeleteMessageParams{ChatID: chat(user), MessageID: msgID})
+		s.panelMu.Lock()
+		if s.lastPanel != nil && s.lastPanel[user] == msgID {
+			delete(s.lastPanel, user)
+		}
+		s.panelMu.Unlock()
+		return s.API.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{CallbackQueryID: q.ID})
 	case data == "home":
 		s.clearWizard(user)
 		text, markup = s.startMenuContent()
@@ -972,7 +993,7 @@ func (s *Service) renderGroupPanel(ctx context.Context, gid int64, page string) 
 			{btn("🔐 入群验证", "verify"), btn("🔒 防广告与内容锁", "guard")},
 			{btn("🛡️ 反垃圾治理", "spam"), btn("💬 欢迎语/群规/日志", "content")},
 			{btn("🔄 刷新状态", "home"), {Text: "⬅️ 切换群组", CallbackData: "pm:groups:0"}},
-			{{Text: "🏠 返回主页", CallbackData: "pm:home"}},
+			{{Text: "🏠 返回主页", CallbackData: "pm:home"}, {Text: "🗑️ 关闭面板", CallbackData: "pm:close"}},
 		}
 		return text, &telego.InlineKeyboardMarkup{InlineKeyboard: rows}, nil
 	}

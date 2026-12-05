@@ -184,8 +184,10 @@ func (s *Service) command(ctx context.Context, msg *telego.Message) (bool, error
 	args := fields[1:]
 	switch command {
 	case "/start", "/setbot":
+		_ = s.API.DeleteMessage(ctx, &telego.DeleteMessageParams{ChatID: chat(group), MessageID: msg.MessageID})
 		return true, s.handleSetBot(ctx, msg)
 	case "/help":
+		_ = s.API.DeleteMessage(ctx, &telego.DeleteMessageParams{ChatID: chat(group), MessageID: msg.MessageID})
 		return true, s.sendGroupHelp(ctx, group)
 	case "/warn", "/unwarn", "/warns":
 		return true, s.handleWarnCommand(ctx, msg, command, args)
