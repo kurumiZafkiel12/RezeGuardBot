@@ -3,6 +3,7 @@ package bot
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/kurumiZafkiel12/RezeGuardBot/internal/storage"
@@ -52,6 +53,13 @@ func (s *Service) finishVerificationRelease(ctx context.Context, v storage.Verif
 	}
 	if v.Entry > 0 {
 		_ = s.API.DeleteMessage(ctx, &telego.DeleteMessageParams{ChatID: chat(v.Group), MessageID: v.Entry})
+	}
+	if state == "verified" && origin == v.User {
+		label := fmt.Sprintf("群 %d", v.Group)
+		if g, gErr := s.Store.Group(final, v.Group); gErr == nil {
+			label = groupDisplayName(g.Name, v.Group)
+		}
+		_ = s.sendText(final, v.User, fmt.Sprintf("✅ 验证通过！你在「%s」的发言限制已解除，现在可以回到群里聊天啦～", label))
 	}
 	return response, nil
 }
