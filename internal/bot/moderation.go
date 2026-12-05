@@ -159,7 +159,8 @@ func (s *Service) command(ctx context.Context, msg *telego.Message) (bool, error
 		return false, nil
 	}
 	switch command {
-	case "/setbot", "/help", "/mute", "/dmute", "/ban", "/dban", "/kick", "/unmute", "/unban", "/tempban",
+	case "/setbot", "/help", "/warn", "/unwarn", "/warns", "/purge", "/nightmode", "/exportcfg", "/copycfg",
+		"/mute", "/dmute", "/ban", "/dban", "/kick", "/unmute", "/unban", "/tempban",
 		"/lockall", "/unlockall", "/slowmode", "/bansticker", "/unbansticker", "/files", "/info", "/logchannel", "/govern", "/governance", "/cleanup", "/reportmode", "/verification", "/rule", "/trust", "/untrust", "/dryrun":
 	default:
 		return false, nil
@@ -179,6 +180,16 @@ func (s *Service) command(ctx context.Context, msg *telego.Message) (bool, error
 		return true, s.handleSetBot(ctx, msg)
 	case "/help":
 		return true, s.sendGroupHelp(ctx, group)
+	case "/warn", "/unwarn", "/warns":
+		return true, s.handleWarnCommand(ctx, msg, command, args)
+	case "/purge":
+		return true, s.handlePurgeCommand(ctx, msg, args)
+	case "/nightmode":
+		return true, s.handleNightModeCommand(ctx, msg, args)
+	case "/exportcfg":
+		return true, s.handleExportCfg(ctx, msg)
+	case "/copycfg":
+		return true, s.handleCopyCfg(ctx, msg, args)
 	case "/governance":
 		if len(args) > 0 && args[0] == "channel" {
 			return true, s.configureLog(ctx, msg, args[1:])
@@ -300,9 +311,9 @@ func permitted(member telego.ChatMember, command string) bool {
 		switch command {
 		case "/logchannel", "/governance":
 			return false
-		case "/info", "/setbot", "/help":
+		case "/info", "/setbot", "/help", "/warns", "/exportcfg":
 			return true
-		case "/slowmode", "/files", "/bansticker", "/unbansticker", "/cleanup", "/reportmode", "/govern", "/rule":
+		case "/slowmode", "/files", "/bansticker", "/unbansticker", "/cleanup", "/reportmode", "/govern", "/rule", "/purge":
 			return m.CanDeleteMessages
 		case "/dmute", "/dban":
 			return m.CanDeleteMessages && m.CanRestrictMembers

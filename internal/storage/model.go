@@ -131,6 +131,15 @@ type Repository interface {
 	Notices(context.Context, int64) ([]Notice, error)
 	ClaimNotice(context.Context, Notice, int64) (bool, error)
 	FinishNotice(context.Context, Notice, int64, int) error
+	AdvancedGuard(context.Context, int64) (AdvancedGuard, error)
+	SaveAdvancedGuard(context.Context, int64, AdvancedGuard) error
+	NightGroups(context.Context) ([]NightGroup, error)
+	SetNightActive(context.Context, int64, bool) error
+	AddWarn(context.Context, int64, int64) (int, error)
+	DecWarn(context.Context, int64, int64) (int, error)
+	ResetWarn(context.Context, int64, int64) error
+	Warns(context.Context, int64, int64) (int, error)
+	MemberJoinedAt(context.Context, int64, int64) (int64, error)
 }
 
 type Sessions interface {

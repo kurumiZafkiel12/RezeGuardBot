@@ -36,6 +36,8 @@ type Service struct {
 	scanOnce    sync.Once
 	previewMu   sync.Mutex
 	previews    map[int64]previewSession
+	wizardMu    sync.Mutex
+	wizards     map[int64]panelWizard
 }
 
 func chat(id int64) telego.ChatID { return telego.ChatID{ID: id} }
@@ -396,11 +398,22 @@ func (s *Service) message(ctx context.Context, msg *telego.Message, edited bool)
 		if payload, ok := strings.CutPrefix(strings.TrimSpace(msg.Text), "/start manage_"); ok {
 			return s.openGroupPanel(ctx, msg.From.ID, payload)
 		}
+		if strings.TrimSpace(msg.Text) == "/cancel" {
+			if s.clearWizard(msg.From.ID) {
+				return s.sendText(ctx, msg.Chat.ID, "已取消当前设置向导。")
+			}
+			return s.sendText(ctx, msg.Chat.ID, "当前没有进行中的设置向导。")
+		}
 		if strings.TrimSpace(msg.Text) == "/help" {
 			return s.sendPrivateHelp(ctx, msg.Chat.ID)
 		}
 		if strings.TrimSpace(msg.Text) == "/start" {
 			return s.sendStartMenu(ctx, msg.Chat.ID)
+		}
+		if !strings.HasPrefix(strings.TrimSpace(msg.Text), "/") {
+			if handled, err := s.handlePrivateWizard(ctx, msg); handled || err != nil {
+				return err
+			}
 		}
 		return nil
 	}
@@ -425,6 +438,9 @@ func (s *Service) message(ctx context.Context, msg *telego.Message, edited bool)
 	body := msg.Text
 	if body == "" {
 		body = msg.Caption
+	}
+	if handled, err := s.enforceAdvanced(ctx, msg, body, edited); handled || err != nil {
+		return err
 	}
 	if body == "" || strings.HasPrefix(body, "/") {
 		return nil
@@ -763,25 +779,49 @@ func deadline(window time.Duration) int64 {
 }
 
 func (s *Service) RunJobs(ctx context.Context) {
-	ticker := time.NewTicker(time.Second)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			s.tick(ctx)
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				s.tickVerify(ctx)
+			}
 		}
-	}
+	}()
+	go func() {
+		defer wg.Done()
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		var lastNight int64
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				now := time.Now().Unix()
+				s.tickAux(ctx, now)
+				if now-lastNight >= 30 {
+					lastNight = now
+					s.nightJobs(ctx, now)
+				}
+			}
+		}
+	}()
+	wg.Wait()
 }
 
-func (s *Service) tick(ctx context.Context) {
+func (s *Service) tickVerify(ctx context.Context) {
 	now := time.Now().Unix()
-	s.entryJobs(ctx, now)
-	s.sanctionJobs(ctx, now)
 	due, err := s.Store.Due(ctx, now)
 	if err != nil {
 		s.Log.Warn("verification queue lookup failed", "error_type", fmt.Sprintf("%T", err))
+		return
 	}
 	for _, v := range due {
 		call, cancel := context.WithTimeout(ctx, 7*time.Second)
@@ -790,6 +830,11 @@ func (s *Service) tick(ctx context.Context) {
 		}
 		cancel()
 	}
+}
+
+func (s *Service) tickAux(ctx context.Context, now int64) {
+	s.entryJobs(ctx, now)
+	s.sanctionJobs(ctx, now)
 	notices, err := s.Store.Notices(ctx, now)
 	if err != nil {
 		s.Log.Warn("notification queue lookup failed", "error_type", fmt.Sprintf("%T", err))

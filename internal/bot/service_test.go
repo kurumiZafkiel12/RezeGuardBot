@@ -100,3 +100,52 @@ func TestPanelHelpers(t *testing.T) {
 		t.Fatal("ordinary member must not be group admin")
 	}
 }
+
+func TestAdvancedAdDetector(t *testing.T) {
+	if ok, _ := detectAdvancedAd(&telego.Message{ViaBot: &telego.User{ID: 1}}, ""); !ok {
+		t.Fatal("expected via_bot to match")
+	}
+	if ok, _ := detectAdvancedAd(&telego.Message{Story: &telego.Story{ID: 1}}, ""); !ok {
+		t.Fatal("expected story to match")
+	}
+	if ok, _ := detectAdvancedAd(&telego.Message{ExternalReply: &telego.ExternalReplyInfo{}}, ""); !ok {
+		t.Fatal("expected external_reply to match")
+	}
+	if ok, _ := detectAdvancedAd(&telego.Message{ReplyMarkup: &telego.InlineKeyboardMarkup{
+		InlineKeyboard: [][]telego.InlineKeyboardButton{{{Text: "ad", URL: "https://example.com"}}},
+	}}, ""); !ok {
+		t.Fatal("expected inline URL button to match")
+	}
+	if ok, _ := detectAdvancedAd(&telego.Message{Text: "在 家 兼 职 日结"}, "在 家 兼 职 日结"); !ok {
+		t.Fatal("expected spaced built-in phrase to match")
+	}
+	if ok, _ := detectAdvancedAd(&telego.Message{Text: "私聊我领取高薪返利福利"}, "私聊我领取高薪返利福利"); !ok {
+		t.Fatal("expected solicitation intent to match")
+	}
+	if ok, _ := detectAdvancedAd(&telego.Message{Text: "今天天气不错，大家吃午饭了吗"}, "今天天气不错，大家吃午饭了吗"); ok {
+		t.Fatal("ordinary chat should not match")
+	}
+}
+
+func TestNightWindowAndCommands(t *testing.T) {
+	if !inNightWindow(23, 23, 7) || !inNightWindow(3, 23, 7) || inNightWindow(12, 23, 7) {
+		t.Fatal("overnight window 23-7 mismatch")
+	}
+	if !inNightWindow(14, 13, 15) || inNightWindow(16, 13, 15) {
+		t.Fatal("daytime window 13-15 mismatch")
+	}
+	deleteAdmin := &telego.ChatMemberAdministrator{CanDeleteMessages: true}
+	restrictAdmin := &telego.ChatMemberAdministrator{CanRestrictMembers: true}
+	if !permitted(deleteAdmin, "/purge") || permitted(restrictAdmin, "/purge") {
+		t.Fatal("/purge should require CanDeleteMessages")
+	}
+	if !permitted(restrictAdmin, "/warn") || permitted(deleteAdmin, "/warn") {
+		t.Fatal("/warn should require CanRestrictMembers")
+	}
+	if !permitted(restrictAdmin, "/nightmode") || permitted(deleteAdmin, "/nightmode") {
+		t.Fatal("/nightmode should require CanRestrictMembers")
+	}
+	if !permitted(restrictAdmin, "/copycfg") || permitted(deleteAdmin, "/copycfg") {
+		t.Fatal("/copycfg should require CanRestrictMembers")
+	}
+}
