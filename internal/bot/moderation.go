@@ -486,7 +486,7 @@ func (s *Service) applyChatLock(ctx context.Context, group, actor int64, locked 
 		return false, "没有可恢复的群权限快照。", nil
 	}
 	if source == "night" {
-		if locked && hasLock {
+		if locked && hasLock && !(saved.Source == "night" && saved.State == "pending") {
 			return false, "群组当前已被锁定，夜间模式保持原状。", nil
 		}
 		if !locked && hasLock && saved.Source != "night" {
