@@ -61,7 +61,10 @@ cat > "$work/conf/config.json" <<'JSON'
     "token": "123456:TEST_TOKEN_NOT_REAL",
     "mode": "longPolling"
   },
-  "groupLimit": []
+  "groupLimit": {
+    "status": "close",
+    "whiteList": []
+  }
 }
 JSON
 
