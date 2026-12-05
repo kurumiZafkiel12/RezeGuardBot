@@ -31,6 +31,7 @@ type NightGroup struct {
 	NightStart   int
 	NightEnd     int
 	NightActive  bool
+	HasNightLock bool
 }
 
 var advancedSchema = []string{
@@ -121,7 +122,8 @@ func (m MySQL) NightGroups(ctx context.Context, afterID int64, limit int) ([]Nig
 		limit = 100
 	}
 	rows, err := m.DB.QueryContext(ctx, `SELECT g.group_id,g.night_enabled,g.night_start,g.night_end,
-		(g.night_active OR (COALESCE(l.source,'')='night' AND COALESCE(l.state,'')='locked'))
+		(g.night_active OR (COALESCE(l.source,'')='night' AND COALESCE(l.state,'')='locked')),
+		(COALESCE(l.source,'')='night')
 		FROM group_advanced_guard g
 		LEFT JOIN group_p0_chat_lock l ON l.group_id=g.group_id
 		WHERE (g.night_enabled=TRUE OR g.night_active=TRUE OR COALESCE(l.source,'')='night') AND g.group_id>?
@@ -133,7 +135,7 @@ func (m MySQL) NightGroups(ctx context.Context, afterID int64, limit int) ([]Nig
 	var list []NightGroup
 	for rows.Next() {
 		var item NightGroup
-		if err := rows.Scan(&item.GroupID, &item.NightEnabled, &item.NightStart, &item.NightEnd, &item.NightActive); err != nil {
+		if err := rows.Scan(&item.GroupID, &item.NightEnabled, &item.NightStart, &item.NightEnd, &item.NightActive, &item.HasNightLock); err != nil {
 			return nil, err
 		}
 		list = append(list, item)

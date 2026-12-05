@@ -223,14 +223,14 @@ func (s *Service) command(ctx context.Context, msg *telego.Message) (bool, error
 		}
 	case "/verification":
 		if len(args) != 1 {
-			return reply("用法：/verification compute|emoji|joinChannel|highDefense|hybrid|off")
+			return reply("用法：/verification compute|emoji|joinChannel|highDefense|privateButton|hybrid|off")
 		}
 		switch args[0] {
 		case "joinChannel":
 			if _, err := s.linkedChannel(ctx, group); err != nil {
 				return reply("需要可访问的关联公开频道。")
 			}
-		case "compute", "emoji", "highDefense", "hybrid", "off":
+		case "compute", "emoji", "highDefense", "privateButton", "hybrid", "off":
 		default:
 			return reply("未知验证方式。")
 		}
@@ -523,6 +523,12 @@ func (s *Service) applyChatLock(ctx context.Context, group, actor int64, locked 
 	permissions = *groupInfo.Permissions
 	if !locked {
 		if hasSending(permissions) {
+			if source == "night" && saved.Source == "night" {
+				if err := s.Store.SetChatLock(ctx, group, "", "night"); err != nil {
+					return false, "", err
+				}
+				return false, "夜间锁群快照已与当前群权限同步清理。", nil
+			}
 			return false, "群发言权限已在外部修改，请复核快照后处理。", nil
 		}
 		var previous telego.ChatPermissions

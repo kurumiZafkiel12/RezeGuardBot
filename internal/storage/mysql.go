@@ -252,7 +252,7 @@ func (m MySQL) SaveEntry(ctx context.Context, id int64, msg int) error {
 }
 
 func (m MySQL) SaveChallenge(ctx context.Context, id int64, msg, answer int, deadline int64) error {
-	res, err := m.DB.ExecContext(ctx, "UPDATE reze_verify SET prompt_id=?,answer=?,deadline=? WHERE id=? AND state='pending' AND mode='highDefense'",
+	res, err := m.DB.ExecContext(ctx, "UPDATE reze_verify SET prompt_id=?,answer=?,deadline=? WHERE id=? AND state='pending' AND mode IN ('highDefense','privateButton')",
 		msg, answer, deadline, id)
 	return changed(res, err)
 }

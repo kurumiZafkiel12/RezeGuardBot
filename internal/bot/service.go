@@ -115,7 +115,7 @@ func (s *Service) join(ctx context.Context, group, joined int64, user telego.Use
 		return err
 	}
 	switch policy.Mode {
-	case "compute", "highDefense", "emoji", "joinChannel", "hybrid":
+	case "compute", "highDefense", "privateButton", "emoji", "joinChannel", "hybrid":
 	default:
 		return nil
 	}
@@ -128,10 +128,13 @@ func (s *Service) join(ctx context.Context, group, joined int64, user telego.Use
 	}
 	earlier, err := s.Store.Active(ctx, group, user.ID)
 	if err == nil && earlier.Joined >= joined {
-		if earlier.Joined == joined && earlier.Mode == "highDefense" && earlier.State == "pending" && earlier.Entry == 0 {
+		if earlier.Joined == joined && isPrivateVerifyMode(earlier.Mode) && earlier.State == "pending" && earlier.Entry == 0 && earlier.Prompt == 0 {
 			current, err := s.member(ctx, group, user.ID)
 			if err != nil || !owns(storage.Case{Kind: "mute", Until: earlier.MuteUntil}, current) {
 				return err
+			}
+			if earlier.Mode == "privateButton" {
+				return s.sendPrivateButtonEntry(ctx, earlier)
 			}
 			return s.sendHighEntry(ctx, earlier)
 		}
@@ -166,6 +169,9 @@ func (s *Service) join(ctx context.Context, group, joined int64, user telego.Use
 	}
 	if chosenMode == "highDefense" {
 		return s.joinHigh(ctx, group, joined, user)
+	}
+	if chosenMode == "privateButton" {
+		return s.joinPrivateButton(ctx, group, joined, user)
 	}
 	a, b := 2+rand.IntN(8), 2+rand.IntN(8)
 	answer := a + b
@@ -239,7 +245,7 @@ func (s *Service) verify(ctx context.Context, query *telego.CallbackQuery, id in
 		return "", err
 	}
 	origin := v.Group
-	if v.Mode == "highDefense" {
+	if isPrivateVerifyMode(v.Mode) {
 		origin = v.User
 	}
 	if query.From.ID != v.User || query.Message.GetChat().ID != origin || query.Message.GetMessageID() != v.Prompt ||
@@ -304,7 +310,7 @@ func (s *Service) timeout(ctx context.Context, id int64) error {
 	}
 	if latest.ID == v.ID && v.State == "releasing" {
 		origin := v.Group
-		if v.Mode == "highDefense" {
+		if isPrivateVerifyMode(v.Mode) {
 			origin = v.User
 		}
 		_, err := s.finishVerificationRelease(ctx, v, origin)
@@ -317,7 +323,7 @@ func (s *Service) timeout(ctx context.Context, id int64) error {
 	if latest.ID != v.ID || !policy.Verify || (policy.Mode != v.Mode && policy.Mode != "hybrid") {
 		return s.Store.FinishVerification(ctx, v.ID, "cancelled")
 	}
-	if v.Mode == "highDefense" {
+	if isPrivateVerifyMode(v.Mode) {
 		return s.timeoutHigh(ctx, v)
 	}
 	if v.Prompt == 0 {

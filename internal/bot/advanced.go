@@ -321,7 +321,7 @@ func (s *Service) nightJobs(ctx context.Context, now int64) {
 					_ = s.sendText(call, ng.GroupID, "🌙 夜深啦，拉环扣好——群内已进入夜间静默时段，明早见～")
 				}
 				cancel()
-			} else if !shouldLock && ng.NightActive {
+			} else if !shouldLock && (ng.NightActive || ng.HasNightLock) {
 				call, cancel := context.WithTimeout(ctx, 6*time.Second)
 				applied, notice, err := s.applyChatLock(call, ng.GroupID, s.SelfID, false, "night")
 				if err == nil && applied {
@@ -329,7 +329,7 @@ func (s *Service) nightJobs(ctx context.Context, now int64) {
 						s.Log.Warn("night mode inactive state save failed", "group", ng.GroupID)
 					}
 					_ = s.sendText(call, ng.GroupID, "☀️ 早上好呀～夜间静默解除，可以继续聊天了。")
-				} else if err == nil && (notice == "没有可恢复的群权限快照。" || strings.Contains(notice, "手动全员禁言")) {
+				} else if err == nil && (notice == "没有可恢复的群权限快照。" || strings.Contains(notice, "手动全员禁言") || strings.Contains(notice, "同步清理")) {
 					_ = s.Store.SetNightActive(call, ng.GroupID, false)
 				}
 				cancel()
@@ -341,7 +341,7 @@ func (s *Service) nightJobs(ctx context.Context, now int64) {
 	}
 }
 
-var validHybridModes = []string{"compute", "emoji", "joinChannel", "highDefense"}
+var validHybridModes = []string{"compute", "emoji", "joinChannel", "highDefense", "privateButton"}
 
 func parseHybridModes(raw string) []string {
 	seen := map[string]bool{}

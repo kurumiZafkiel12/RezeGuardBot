@@ -178,4 +178,17 @@ func TestHybridModeHelpersAndServiceMessages(t *testing.T) {
 	if verifyModeLabel(true, "hybrid") != "✅ 混合随机" {
 		t.Fatal("hybrid mode label mismatch")
 	}
+	if verifyModeLabel(true, "privateButton") != "✅ 私聊按钮" {
+		t.Fatal("privateButton mode label mismatch")
+	}
+	if !isPrivateVerifyMode("privateButton") || !isPrivateVerifyMode("highDefense") || isPrivateVerifyMode("compute") {
+		t.Fatal("isPrivateVerifyMode mismatch")
+	}
+	if isOrdinaryMode("privateButton") {
+		t.Fatal("privateButton must not be classified as ordinary in-group mode")
+	}
+	toggled = toggleHybridMode("compute", "privateButton")
+	if toggled != "compute,privateButton" {
+		t.Fatalf("add privateButton to hybrid pool failed: %s", toggled)
+	}
 }
