@@ -19,27 +19,27 @@ const (
 	highRestriction = 10 * time.Minute
 )
 
-func isPrivateVerifyMode(mode string) bool {
-	return mode == "highDefense" || mode == "privateButton"
+func isPrivateChallenge(v storage.Verification) bool {
+	return v.Mode == "highDefense" || v.Entry > 0
 }
 
-func (s *Service) joinPrivateButton(ctx context.Context, group, joined int64, user telego.User) error {
+func (s *Service) joinPrivateJump(ctx context.Context, group, joined int64, user telego.User, mode string) error {
 	until := deadline(highRestriction)
 	v, began, err := s.Store.Begin(ctx, storage.Verification{
 		Group: group, User: user.ID, Joined: joined, Deadline: until,
-		MuteUntil: until, Mode: "privateButton", Name: user.FirstName,
+		MuteUntil: until, Mode: mode, Name: user.FirstName,
 	})
 	if err != nil || !began {
 		return err
 	}
 	if err := s.mute(ctx, group, user.ID, until, false); err != nil {
-		s.Log.Warn("private-button restriction not confirmed", "group", group, "session", v.ID, "telegram_code", code(err))
+		s.Log.Warn("private-jump restriction not confirmed", "group", group, "mode", mode, "session", v.ID, "telegram_code", code(err))
 		return s.Store.FinishVerification(ctx, v.ID, "cancelled")
 	}
-	return s.sendPrivateButtonEntry(ctx, v)
+	return s.sendPrivateJumpEntry(ctx, v)
 }
 
-func (s *Service) sendPrivateButtonEntry(ctx context.Context, v storage.Verification) error {
+func (s *Service) sendPrivateJumpEntry(ctx context.Context, v storage.Verification) error {
 	mention := fmt.Sprintf(`<a href="tg://user?id=%d">%s</a>`, v.User, html.EscapeString(v.Name))
 	msg, err := s.API.SendMessage(ctx, &telego.SendMessageParams{
 		ChatID:    chat(v.Group),
@@ -50,7 +50,7 @@ func (s *Service) sendPrivateButtonEntry(ctx context.Context, v storage.Verifica
 		}),
 	})
 	if err != nil {
-		s.Log.Warn("private-button verification entry failed", "group", v.Group, "session", v.ID, "telegram_code", code(err))
+		s.Log.Warn("private-jump verification entry failed", "group", v.Group, "mode", v.Mode, "session", v.ID, "telegram_code", code(err))
 		return err
 	}
 	if msg == nil || msg.MessageID == 0 {
@@ -59,15 +59,46 @@ func (s *Service) sendPrivateButtonEntry(ctx context.Context, v storage.Verifica
 	return s.Store.SaveEntry(ctx, v.ID, msg.MessageID)
 }
 
-func (s *Service) sendPrivateButtonChallenge(ctx context.Context, v storage.Verification) error {
-	token := 1000 + rand.IntN(8999)
+func (s *Service) sendPrivateOrdinaryChallenge(ctx context.Context, v storage.Verification) error {
+	var (
+		prompt string
+		markup *telego.InlineKeyboardMarkup
+		answer int
+	)
+	switch v.Mode {
+	case "compute":
+		a, b := 2+rand.IntN(8), 2+rand.IntN(8)
+		answer = a + b
+		choices := []int{answer - 1, answer, answer + 2}
+		rand.Shuffle(len(choices), func(i, j int) { choices[i], choices[j] = choices[j], choices[i] })
+		buttons := make([]telego.InlineKeyboardButton, 0, len(choices))
+		for _, choice := range choices {
+			buttons = append(buttons, telego.InlineKeyboardButton{
+				Text: strconv.Itoa(choice), CallbackData: fmt.Sprintf("rv:%d:%d", v.ID, choice),
+			})
+		}
+		prompt = fmt.Sprintf("💣 入群私聊验证（有效期 120 秒）\n\n请计算并点选正确答案：%d + %d = ?", a, b)
+		markup = keyboard(buttons...)
+	case "emoji":
+		answer = rand.IntN(len(verificationEmojis))
+		prompt = fmt.Sprintf("💣 入群私聊验证（有效期 120 秒）\n\n请点选「%s」：", verificationEmojis[answer].Name)
+		markup = emojiButtons(func(value int) string { return fmt.Sprintf("rv:%d:%d", v.ID, value) })
+	case "joinChannel":
+		channel, err := s.linkedChannel(ctx, v.Group)
+		if err != nil {
+			return s.sendText(ctx, v.User, "本群关联频道暂时不可用，请联系管理员。")
+		}
+		answer = 1000 + rand.IntN(8999)
+		prompt = "💣 入群私聊验证（有效期 120 秒）\n\n请先关注群关联频道，再点击下方按钮完成验证："
+		markup = keyboard(
+			telego.InlineKeyboardButton{Text: "📢 关注频道", URL: "https://t.me/" + channel.Username},
+			telego.InlineKeyboardButton{Text: "✅ 完成验证", CallbackData: fmt.Sprintf("rv:%d:%d", v.ID, answer)},
+		)
+	default:
+		return s.sendText(ctx, v.User, "验证方式不受支持，请联系管理员。")
+	}
 	msg, err := s.API.SendMessage(ctx, &telego.SendMessageParams{
-		ChatID: chat(v.User),
-		Text:   "💣 入群私聊验证（有效期 120 秒）\n\n点击下方按钮即可完成验证并解除群内发言限制：",
-		ReplyMarkup: keyboard(telego.InlineKeyboardButton{
-			Text:         "✅ 我不是机器人，确认入群",
-			CallbackData: fmt.Sprintf("rv:%d:%d", v.ID, token),
-		}),
+		ChatID: chat(v.User), Text: prompt, ReplyMarkup: markup,
 	})
 	if err != nil {
 		return err
@@ -75,7 +106,7 @@ func (s *Service) sendPrivateButtonChallenge(ctx context.Context, v storage.Veri
 	if msg == nil || msg.MessageID == 0 {
 		return errors.New("private challenge message was not confirmed")
 	}
-	return s.Store.SaveChallenge(ctx, v.ID, msg.MessageID, token, deadline(highChallenge))
+	return s.Store.SaveChallenge(ctx, v.ID, msg.MessageID, answer, deadline(highChallenge))
 }
 
 func (s *Service) joinHigh(ctx context.Context, group, joined int64, user telego.User) error {
@@ -95,11 +126,13 @@ func (s *Service) joinHigh(ctx context.Context, group, joined int64, user telego
 }
 
 func (s *Service) sendHighEntry(ctx context.Context, v storage.Verification) error {
+	mention := fmt.Sprintf(`<a href="tg://user?id=%d">%s</a>`, v.User, html.EscapeString(v.Name))
 	msg, err := s.API.SendMessage(ctx, &telego.SendMessageParams{
-		ChatID: chat(v.Group),
-		Text:   fmt.Sprintf("%s 已被临时限制发言 10 分钟。请打开私聊，开始后有 120 秒完成验证。", v.Name),
+		ChatID:    chat(v.Group),
+		Text:      fmt.Sprintf("💣 %s，已被临时限制发言 10 分钟。请点下方按钮打开私聊，开始后有 120 秒完成高防验证（仅本人有效）。", mention),
+		ParseMode: telego.ModeHTML,
 		ReplyMarkup: keyboard(telego.InlineKeyboardButton{
-			Text: "🔐 开始验证", URL: fmt.Sprintf("https://t.me/%s?start=verify_%d", s.Username, v.ID),
+			Text: "🔐 前往私聊高防验证", URL: fmt.Sprintf("https://t.me/%s?start=verify_%d", s.Username, v.ID),
 		}),
 	})
 	if err != nil {
@@ -118,7 +151,7 @@ func (s *Service) openHigh(ctx context.Context, user int64, payload string) erro
 		return s.sendText(ctx, user, "验证入口无效。")
 	}
 	v, err := s.Store.Verification(ctx, id)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && (v.User != user || !isPrivateVerifyMode(v.Mode))) {
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && (v.User != user || !isPrivateChallenge(v))) {
 		return s.sendText(ctx, user, "验证入口无效或不属于你。")
 	}
 	if err != nil {
@@ -140,8 +173,8 @@ func (s *Service) openHigh(ctx context.Context, user int64, payload string) erro
 	if v.Prompt != 0 {
 		return s.sendText(ctx, user, "请使用当前私聊里的验证题。")
 	}
-	if v.Mode == "privateButton" {
-		return s.sendPrivateButtonChallenge(ctx, v)
+	if v.Mode != "highDefense" {
+		return s.sendPrivateOrdinaryChallenge(ctx, v)
 	}
 	code := 100000 + rand.IntN(900000)
 	markup := keypadButtons(func(value string) string { return fmt.Sprintf("hk:%d:%s", id, value) })
@@ -183,8 +216,13 @@ func (s *Service) timeoutHigh(ctx context.Context, v storage.Verification) error
 		return nil
 	}
 	label := "高防私聊验证"
-	if v.Mode == "privateButton" {
-		label = "私聊按钮验证"
+	switch v.Mode {
+	case "compute":
+		label = "私聊算术验证"
+	case "emoji":
+		label = "私聊表情验证"
+	case "joinChannel":
+		label = "私聊频道验证"
 	}
 	_, err = s.Store.Penalize(ctx, storage.Case{
 		Group: v.Group, User: v.User, Created: time.Now().Unix(), Until: v.MuteUntil,

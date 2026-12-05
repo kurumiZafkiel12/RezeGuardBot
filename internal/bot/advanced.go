@@ -341,7 +341,7 @@ func (s *Service) nightJobs(ctx context.Context, now int64) {
 	}
 }
 
-var validHybridModes = []string{"compute", "emoji", "joinChannel", "highDefense", "privateButton"}
+var validHybridModes = []string{"compute", "emoji", "joinChannel", "highDefense"}
 
 func parseHybridModes(raw string) []string {
 	seen := map[string]bool{}

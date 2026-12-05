@@ -115,7 +115,7 @@ func (s *Service) join(ctx context.Context, group, joined int64, user telego.Use
 		return err
 	}
 	switch policy.Mode {
-	case "compute", "highDefense", "privateButton", "emoji", "joinChannel", "hybrid":
+	case "compute", "highDefense", "emoji", "joinChannel", "hybrid":
 	default:
 		return nil
 	}
@@ -126,17 +126,21 @@ func (s *Service) join(ctx context.Context, group, joined int64, user telego.Use
 	if err != nil || legacyPrompt != 0 {
 		return err
 	}
+	guard, err := s.Store.AdvancedGuard(ctx, group)
+	if err != nil {
+		return err
+	}
 	earlier, err := s.Store.Active(ctx, group, user.ID)
 	if err == nil && earlier.Joined >= joined {
-		if earlier.Joined == joined && isPrivateVerifyMode(earlier.Mode) && earlier.State == "pending" && earlier.Entry == 0 && earlier.Prompt == 0 {
+		if earlier.Joined == joined && earlier.State == "pending" && earlier.Entry == 0 && earlier.Prompt == 0 && (earlier.Mode == "highDefense" || guard.VerifyInDM) {
 			current, err := s.member(ctx, group, user.ID)
 			if err != nil || !owns(storage.Case{Kind: "mute", Until: earlier.MuteUntil}, current) {
 				return err
 			}
-			if earlier.Mode == "privateButton" {
-				return s.sendPrivateButtonEntry(ctx, earlier)
+			if earlier.Mode == "highDefense" {
+				return s.sendHighEntry(ctx, earlier)
 			}
-			return s.sendHighEntry(ctx, earlier)
+			return s.sendPrivateJumpEntry(ctx, earlier)
 		}
 		return nil
 	}
@@ -149,10 +153,6 @@ func (s *Service) join(ctx context.Context, group, joined int64, user telego.Use
 	}
 	chosenMode := policy.Mode
 	if chosenMode == "hybrid" {
-		guard, err := s.Store.AdvancedGuard(ctx, group)
-		if err != nil {
-			return err
-		}
 		pool := parseHybridModes(guard.HybridModes)
 		chosenMode = pickHybridMode(pool)
 		if chosenMode == "joinChannel" {
@@ -170,8 +170,14 @@ func (s *Service) join(ctx context.Context, group, joined int64, user telego.Use
 	if chosenMode == "highDefense" {
 		return s.joinHigh(ctx, group, joined, user)
 	}
-	if chosenMode == "privateButton" {
-		return s.joinPrivateButton(ctx, group, joined, user)
+	if guard.VerifyInDM {
+		if chosenMode == "joinChannel" {
+			if _, err := s.linkedChannel(ctx, group); err != nil {
+				s.Log.Warn("linked channel verification unavailable", "group", group)
+				return nil
+			}
+		}
+		return s.joinPrivateJump(ctx, group, joined, user, chosenMode)
 	}
 	a, b := 2+rand.IntN(8), 2+rand.IntN(8)
 	answer := a + b
@@ -245,7 +251,7 @@ func (s *Service) verify(ctx context.Context, query *telego.CallbackQuery, id in
 		return "", err
 	}
 	origin := v.Group
-	if isPrivateVerifyMode(v.Mode) {
+	if isPrivateChallenge(v) {
 		origin = v.User
 	}
 	if query.From.ID != v.User || query.Message.GetChat().ID != origin || query.Message.GetMessageID() != v.Prompt ||
@@ -310,7 +316,7 @@ func (s *Service) timeout(ctx context.Context, id int64) error {
 	}
 	if latest.ID == v.ID && v.State == "releasing" {
 		origin := v.Group
-		if isPrivateVerifyMode(v.Mode) {
+		if isPrivateChallenge(v) {
 			origin = v.User
 		}
 		_, err := s.finishVerificationRelease(ctx, v, origin)
@@ -323,7 +329,7 @@ func (s *Service) timeout(ctx context.Context, id int64) error {
 	if latest.ID != v.ID || !policy.Verify || (policy.Mode != v.Mode && policy.Mode != "hybrid") {
 		return s.Store.FinishVerification(ctx, v.ID, "cancelled")
 	}
-	if isPrivateVerifyMode(v.Mode) {
+	if isPrivateChallenge(v) {
 		return s.timeoutHigh(ctx, v)
 	}
 	if v.Prompt == 0 {

@@ -23,6 +23,7 @@ type AdvancedGuard struct {
 	NightEnd      int
 	NightActive   bool
 	HybridModes   string
+	VerifyInDM    bool
 }
 
 type NightGroup struct {
@@ -49,7 +50,8 @@ var advancedSchema = []string{
 		night_start INT NOT NULL DEFAULT 23,
 		night_end INT NOT NULL DEFAULT 7,
 		night_active BOOLEAN NOT NULL DEFAULT FALSE,
-		hybrid_modes VARCHAR(128) NOT NULL DEFAULT ''
+		hybrid_modes VARCHAR(128) NOT NULL DEFAULT '',
+		verify_in_dm BOOLEAN NOT NULL DEFAULT FALSE
 	) ENGINE=InnoDB`,
 	`CREATE TABLE IF NOT EXISTS group_member_warns(
 		group_id BIGINT NOT NULL,
@@ -73,10 +75,10 @@ func defaultAdvancedGuard() AdvancedGuard {
 func (m MySQL) AdvancedGuard(ctx context.Context, group int64) (AdvancedGuard, error) {
 	g := defaultAdvancedGuard()
 	err := m.DB.QueryRowContext(ctx, `SELECT builtin_ads,builtin_action,lock_forward,lock_media,lock_link,
-		newbie_minutes,warn_limit,warn_action,night_enabled,night_start,night_end,night_active,COALESCE(hybrid_modes,'')
+		newbie_minutes,warn_limit,warn_action,night_enabled,night_start,night_end,night_active,COALESCE(hybrid_modes,''),COALESCE(verify_in_dm,FALSE)
 		FROM group_advanced_guard WHERE group_id=?`, group).Scan(
 		&g.BuiltinAds, &g.BuiltinAction, &g.LockForward, &g.LockMedia, &g.LockLink,
-		&g.NewbieMinutes, &g.WarnLimit, &g.WarnAction, &g.NightEnabled, &g.NightStart, &g.NightEnd, &g.NightActive, &g.HybridModes,
+		&g.NewbieMinutes, &g.WarnLimit, &g.WarnAction, &g.NightEnabled, &g.NightStart, &g.NightEnd, &g.NightActive, &g.HybridModes, &g.VerifyInDM,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return g, nil
@@ -105,15 +107,15 @@ func (m MySQL) SaveAdvancedGuard(ctx context.Context, group int64, g AdvancedGua
 	}
 	_, err := m.DB.ExecContext(ctx, `INSERT INTO group_advanced_guard(
 		group_id,builtin_ads,builtin_action,lock_forward,lock_media,lock_link,
-		newbie_minutes,warn_limit,warn_action,night_enabled,night_start,night_end,night_active,hybrid_modes
-	) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE
+		newbie_minutes,warn_limit,warn_action,night_enabled,night_start,night_end,night_active,hybrid_modes,verify_in_dm
+	) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE
 		builtin_ads=VALUES(builtin_ads),builtin_action=VALUES(builtin_action),
 		lock_forward=VALUES(lock_forward),lock_media=VALUES(lock_media),lock_link=VALUES(lock_link),
 		newbie_minutes=VALUES(newbie_minutes),warn_limit=VALUES(warn_limit),warn_action=VALUES(warn_action),
 		night_enabled=VALUES(night_enabled),night_start=VALUES(night_start),night_end=VALUES(night_end),
-		hybrid_modes=VALUES(hybrid_modes)`,
+		hybrid_modes=VALUES(hybrid_modes),verify_in_dm=VALUES(verify_in_dm)`,
 		group, g.BuiltinAds, g.BuiltinAction, g.LockForward, g.LockMedia, g.LockLink,
-		g.NewbieMinutes, g.WarnLimit, g.WarnAction, g.NightEnabled, g.NightStart, g.NightEnd, g.NightActive, clip(g.HybridModes, 128))
+		g.NewbieMinutes, g.WarnLimit, g.WarnAction, g.NightEnabled, g.NightStart, g.NightEnd, g.NightActive, clip(g.HybridModes, 128), g.VerifyInDM)
 	return err
 }
 
@@ -269,15 +271,15 @@ func (m MySQL) CopyGroupConfig(ctx context.Context, target int64, data CopyConfi
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO group_advanced_guard(
 		group_id,builtin_ads,builtin_action,lock_forward,lock_media,lock_link,
-		newbie_minutes,warn_limit,warn_action,night_enabled,night_start,night_end,night_active,hybrid_modes
-	) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,FALSE,?) ON DUPLICATE KEY UPDATE
+		newbie_minutes,warn_limit,warn_action,night_enabled,night_start,night_end,night_active,hybrid_modes,verify_in_dm
+	) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,FALSE,?,?) ON DUPLICATE KEY UPDATE
 		builtin_ads=VALUES(builtin_ads),builtin_action=VALUES(builtin_action),
 		lock_forward=VALUES(lock_forward),lock_media=VALUES(lock_media),lock_link=VALUES(lock_link),
 		newbie_minutes=VALUES(newbie_minutes),warn_limit=VALUES(warn_limit),warn_action=VALUES(warn_action),
 		night_enabled=VALUES(night_enabled),night_start=VALUES(night_start),night_end=VALUES(night_end),
-		hybrid_modes=VALUES(hybrid_modes)`,
+		hybrid_modes=VALUES(hybrid_modes),verify_in_dm=VALUES(verify_in_dm)`,
 		target, g.BuiltinAds, g.BuiltinAction, g.LockForward, g.LockMedia, g.LockLink,
-		g.NewbieMinutes, g.WarnLimit, g.WarnAction, g.NightEnabled, g.NightStart, g.NightEnd, clip(g.HybridModes, 128)); err != nil {
+		g.NewbieMinutes, g.WarnLimit, g.WarnAction, g.NightEnabled, g.NightStart, g.NightEnd, clip(g.HybridModes, 128), g.VerifyInDM); err != nil {
 		return 0, err
 	}
 	copied := 0

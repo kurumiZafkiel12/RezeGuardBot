@@ -62,7 +62,6 @@ func (s *Service) previewMenu(ctx context.Context, user int64) error {
 		ReplyMarkup: &telego.InlineKeyboardMarkup{InlineKeyboard: [][]telego.InlineKeyboardButton{
 			{{Text: "🧮 算术验证", CallbackData: "pv:compute"}, {Text: "😀 渐进表情", CallbackData: "pv:emoji"}},
 			{{Text: "📢 关注频道", CallbackData: "pv:channel"}, {Text: "🛡 高防键盘", CallbackData: "pv:keypad"}},
-			{{Text: "📩 私聊按钮", CallbackData: "pv:privateButton"}},
 		}},
 	})
 	return err
@@ -79,7 +78,7 @@ func (s *Service) previewCallback(ctx context.Context, q *telego.CallbackQuery) 
 	case "menu":
 		err = s.previewMenu(ctx, q.From.ID)
 		answer = "已打开验证预览菜单。"
-	case "compute", "emoji", "channel", "keypad", "privateButton":
+	case "compute", "emoji", "channel", "keypad":
 		err = s.previewQuestion(ctx, q.From.ID, op)
 		answer = "已打开预览。"
 	default:
@@ -122,11 +121,6 @@ func (s *Service) previewQuestion(ctx context.Context, user int64, mode string) 
 	case "channel":
 		prompt = "预览 · 关注关联频道\n正式验证会核验成员是否已关注群关联频道。"
 		rows = append(rows, []telego.InlineKeyboardButton{button("模拟完成验证", "0")})
-	case "privateButton":
-		p.expires = now.Add(highChallenge)
-		p.answer = 1
-		prompt = "预览 · 私聊按钮验证\n新成员入群后在私聊中点击按钮即可一键解禁，不刷群消息。"
-		rows = append(rows, []telego.InlineKeyboardButton{button("✅ 我不是机器人，确认入群", "1")})
 	case "keypad":
 		p.expires = now.Add(highChallenge)
 		p.digits = fmt.Sprintf("%06d", rand.IntN(1000000))

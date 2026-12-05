@@ -65,13 +65,22 @@ func (f *fakePrivateVerifyStore) Verification(_ context.Context, id int64) (stor
 	return f.v, nil
 }
 
+func (f *fakePrivateVerifyStore) Active(_ context.Context, _, _ int64) (storage.Verification, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.hasV {
+		return storage.Verification{}, sql.ErrNoRows
+	}
+	return f.v, nil
+}
+
 func (f *fakePrivateVerifyStore) Group(_ context.Context, _ int64) (storage.Group, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.group, nil
 }
 
-func TestPrivateButtonAlwaysSendsGroupJumpLinkForTargetUserOnly(t *testing.T) {
+func TestPrivateJumpDeliversComputeChallengeInDMForTargetUserOnly(t *testing.T) {
 	const groupID int64 = -1001234567890
 	const targetUser int64 = 555
 	const otherUser int64 = 999
@@ -123,7 +132,7 @@ func TestPrivateButtonAlwaysSendsGroupJumpLinkForTargetUserOnly(t *testing.T) {
 		t.Fatalf("new bot: %v", err)
 	}
 	store := &fakePrivateVerifyStore{
-		group: storage.Group{Verify: true, Mode: "privateButton"},
+		group: storage.Group{Verify: true, Mode: "compute"},
 	}
 	svc := &Service{
 		API:      botAPI,
@@ -134,9 +143,9 @@ func TestPrivateButtonAlwaysSendsGroupJumpLinkForTargetUserOnly(t *testing.T) {
 		SelfID:   123456789,
 	}
 
-	// 1. Target user joins: must send jump-link button in group (NOT direct DM).
-	if err := svc.joinPrivateButton(context.Background(), groupID, time.Now().Unix(), telego.User{ID: targetUser, FirstName: "Alice"}); err != nil {
-		t.Fatalf("joinPrivateButton: %v", err)
+	// 1. Target user joins with compute + VerifyInDM: sends jump-link button in group only.
+	if err := svc.joinPrivateJump(context.Background(), groupID, time.Now().Unix(), telego.User{ID: targetUser, FirstName: "Alice"}, "compute"); err != nil {
+		t.Fatalf("joinPrivateJump: %v", err)
 	}
 	if len(sent) != 1 || sent[0].ChatID != groupID {
 		t.Fatalf("expected exactly 1 group jump-link message, got %+v", sent)
@@ -149,7 +158,7 @@ func TestPrivateButtonAlwaysSendsGroupJumpLinkForTargetUserOnly(t *testing.T) {
 		t.Fatalf("expected group entry saved and no DM prompt yet, got entry=%d prompt=%d", store.v.Entry, store.v.Prompt)
 	}
 
-	// 2. Non-target user clicks jump link: must be rejected and no challenge saved.
+	// 2. Non-target user clicks jump link: rejected, no challenge created.
 	if err := svc.openHigh(context.Background(), otherUser, "77"); err != nil {
 		t.Fatalf("openHigh other user: %v", err)
 	}
@@ -160,15 +169,26 @@ func TestPrivateButtonAlwaysSendsGroupJumpLinkForTargetUserOnly(t *testing.T) {
 		t.Fatalf("non-target user must not create a challenge prompt, got %d", store.v.Prompt)
 	}
 
-	// 3. Target user clicks jump link: receives DM button challenge.
+	// 3. Target user clicks jump link: receives real math question (3 choice buttons) in DM.
 	if err := svc.openHigh(context.Background(), targetUser, "77"); err != nil {
 		t.Fatalf("openHigh target user: %v", err)
 	}
-	if len(sent) != 3 || sent[2].ChatID != targetUser || sent[2].Markup == nil ||
-		!strings.HasPrefix(sent[2].Markup.InlineKeyboard[0][0].CallbackData, "rv:77:") {
-		t.Fatalf("expected DM confirmation button for target user, got %+v", sent[2])
+	if len(sent) != 3 || sent[2].ChatID != targetUser || !strings.Contains(sent[2].Text, "+") {
+		t.Fatalf("expected DM math challenge for target user, got %+v", sent[2])
 	}
-	if store.v.Prompt == 0 {
-		t.Fatal("expected DM challenge prompt to be saved")
+	if sent[2].Markup == nil || len(sent[2].Markup.InlineKeyboard[0]) != 3 {
+		t.Fatalf("expected 3 math answer buttons in DM, got %+v", sent[2].Markup)
+	}
+	if store.v.Prompt == 0 || store.v.Answer < 4 {
+		t.Fatalf("expected math answer saved, got prompt=%d answer=%d", store.v.Prompt, store.v.Answer)
+	}
+
+	// 4. Wrong answer in DM must NOT pass.
+	resp, err := svc.verify(context.Background(), &telego.CallbackQuery{
+		From:    telego.User{ID: targetUser},
+		Message: &telego.Message{MessageID: store.v.Prompt, Chat: telego.Chat{ID: targetUser, Type: telego.ChatTypePrivate}},
+	}, 77, store.v.Answer+99)
+	if err != nil || resp != "答案有误。" {
+		t.Fatalf("expected wrong answer rejection, got resp=%q err=%v", resp, err)
 	}
 }

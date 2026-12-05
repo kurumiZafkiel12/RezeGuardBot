@@ -223,14 +223,14 @@ func (s *Service) command(ctx context.Context, msg *telego.Message) (bool, error
 		}
 	case "/verification":
 		if len(args) != 1 {
-			return reply("用法：/verification compute|emoji|joinChannel|highDefense|privateButton|hybrid|off")
+			return reply("用法：/verification compute|emoji|joinChannel|highDefense|hybrid|off")
 		}
 		switch args[0] {
 		case "joinChannel":
 			if _, err := s.linkedChannel(ctx, group); err != nil {
 				return reply("需要可访问的关联公开频道。")
 			}
-		case "compute", "emoji", "highDefense", "privateButton", "hybrid", "off":
+		case "compute", "emoji", "highDefense", "hybrid", "off":
 		default:
 			return reply("未知验证方式。")
 		}
