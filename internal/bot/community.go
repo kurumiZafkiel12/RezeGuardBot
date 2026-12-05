@@ -100,6 +100,9 @@ func (s *Service) communityMessage(ctx context.Context, msg *telego.Message) (bo
 			if len(parts) != 2 || parts[1] != "on" && parts[1] != "off" {
 				return reply("请用 on 或 off。")
 			}
+			if parts[0] == "bio" && parts[1] == "on" && !canDecide(current) {
+				return reply("开启 Bio 自动封禁需要「限制成员」权限。")
+			}
 			err = s.Store.SetCommunity(ctx, group, parts[0], parts[1] == "on", 0)
 		case "welcome":
 			if len(parts) == 2 && parts[1] == "off" {

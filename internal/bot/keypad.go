@@ -14,7 +14,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/kurumiZafkiel12/RezeGuardBot/internal/storage"
 	"github.com/mymmrac/telego"
 	"github.com/mymmrac/telego/telegoutil"
 )
@@ -86,12 +85,18 @@ func (s *Service) highKey(ctx context.Context, q *telego.CallbackQuery, id int64
 		return "", err
 	}
 	if v.User != q.From.ID || q.Message.GetChat().ID != v.User || q.Message.GetMessageID() != v.Prompt ||
-		v.Mode != "highDefense" || v.State != "pending" || time.Now().Unix() >= v.Deadline {
+		v.Mode != "highDefense" || !s.Config.AllowsGroup(strconv.FormatInt(v.Group, 10)) {
 		return "验证已失效或不属于你。", nil
 	}
 	latest, err := s.Store.Active(ctx, v.Group, v.User)
 	if err != nil {
 		return "", err
+	}
+	if v.State == "releasing" && latest.ID == v.ID {
+		return s.finishVerificationRelease(ctx, v, v.User)
+	}
+	if v.State != "pending" || time.Now().Unix() >= v.Deadline {
+		return "验证已失效。", nil
 	}
 	policy, err := s.Store.Group(ctx, v.Group)
 	if err != nil {
@@ -123,28 +128,5 @@ func (s *Service) highKey(ctx context.Context, q *telego.CallbackQuery, id int64
 	if guess != fmt.Sprintf("%06d", v.Answer) {
 		return "验证码错误。", s.Store.SetKeypad(ctx, id, "", attempts+1)
 	}
-	current, err := s.member(ctx, v.Group, v.User)
-	if err != nil {
-		return "", err
-	}
-	if !owns(storage.Case{Kind: "mute", Until: v.MuteUntil}, current) {
-		return "限制状态已变化，请联系管理员。", nil
-	}
-	if err := s.releaseTelegram(ctx, storage.Case{Group: v.Group, User: v.User, Kind: "mute"}); err != nil {
-		return "", err
-	}
-	final, cancel := context.WithTimeout(context.WithoutCancel(ctx), 4*time.Second)
-	defer cancel()
-	if err := s.Store.FinishVerification(final, v.ID, "verified"); err != nil {
-		return "", err
-	}
-	for _, item := range []struct {
-		Chat    int64
-		Message int
-	}{{v.User, v.Prompt}, {v.Group, v.Entry}} {
-		if item.Message > 0 {
-			_ = s.API.DeleteMessage(ctx, &telego.DeleteMessageParams{ChatID: chat(item.Chat), MessageID: item.Message})
-		}
-	}
-	return "✅ 验证通过。", nil
+	return s.beginVerificationRelease(ctx, v, v.User)
 }

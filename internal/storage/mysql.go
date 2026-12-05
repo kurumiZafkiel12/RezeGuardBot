@@ -20,10 +20,14 @@ const caseFields = "id,group_id,user_id,until_at,created_at,source_key,kind,reas
 
 func (m MySQL) CheckLegacy(ctx context.Context) error {
 	// Check the exact legacy objects that are read or written, before accepting updates.
-	for _, table := range []string{"groupinfo", "botrecord", "auditlog"} {
-		rows, err := m.DB.QueryContext(ctx, "SELECT 1 FROM "+table+" LIMIT 0")
+	for _, check := range []struct{ table, columns string }{
+		{"groupinfo", "groupId,groupName,captchaMode,intoGroupCheckFlag,clearInfoFlag,reportFlag,antiRaidFlag,intoGroupUserNameCheckFlag,keyWords"},
+		{"botrecord", "rid,groupId,userId,joinTimestamp,violationCount,floodCount"},
+		{"auditlog", "rid,groupId,userId,action,reason,modelReply,createTime"},
+	} {
+		rows, err := m.DB.QueryContext(ctx, "SELECT "+check.columns+" FROM "+check.table+" LIMIT 0")
 		if err != nil {
-			return fmt.Errorf("legacy table %s: %w", table, err)
+			return fmt.Errorf("legacy table %s: %w", check.table, err)
 		}
 		rows.Close()
 	}
@@ -220,7 +224,7 @@ func (m MySQL) Active(ctx context.Context, group, user int64) (Verification, err
 }
 
 func (m MySQL) Due(ctx context.Context, now int64) ([]Verification, error) {
-	rows, err := m.DB.QueryContext(ctx, "SELECT "+verifyFields+" FROM reze_verify WHERE state IN ('pending','applying') AND deadline<=? ORDER BY deadline,id LIMIT 24", now)
+	rows, err := m.DB.QueryContext(ctx, "SELECT "+verifyFields+" FROM reze_verify WHERE state IN ('pending','applying','releasing') AND deadline<=? ORDER BY deadline,id LIMIT 24", now)
 	if err != nil {
 		return nil, err
 	}
@@ -267,7 +271,12 @@ func (m MySQL) SetKeypad(ctx context.Context, id int64, guess string, attempts i
 }
 
 func (m MySQL) FinishVerification(ctx context.Context, id int64, state string) error {
-	res, err := m.DB.ExecContext(ctx, "UPDATE reze_verify SET state=? WHERE id=? AND state IN ('pending','applying')", state, id)
+	res, err := m.DB.ExecContext(ctx, "UPDATE reze_verify SET state=? WHERE id=? AND state IN ('pending','applying','releasing')", state, id)
+	return changed(res, err)
+}
+
+func (m MySQL) BeginVerificationRelease(ctx context.Context, id, now int64) error {
+	res, err := m.DB.ExecContext(ctx, "UPDATE reze_verify SET state='releasing' WHERE id=? AND state='pending' AND deadline>?", id, now)
 	return changed(res, err)
 }
 

@@ -114,6 +114,7 @@ type Repository interface {
 	Keypad(context.Context, int64) (string, int, error)
 	SetKeypad(context.Context, int64, string, int) error
 	BeginTimeout(context.Context, int64) error
+	BeginVerificationRelease(context.Context, int64, int64) error
 	FinishVerification(context.Context, int64, string) error
 	Penalize(context.Context, Case, int64, string) (Case, error)
 	ReserveSanction(context.Context, Case) (Case, error)

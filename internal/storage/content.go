@@ -22,13 +22,11 @@ var raidSchema = []string{
 
 func (m MySQL) ContentPolicy(ctx context.Context, group int64) (ContentPolicy, error) {
 	var p ContentPolicy
-	err := m.DB.QueryRowContext(ctx, "SELECT links,matrix,scripts,domains FROM governance_content WHERE group_id=?", group).Scan(&p.Links, &p.Matrix, &p.Scripts, &p.Domains)
-	if errors.Is(err, sql.ErrNoRows) {
-		err = nil
-	}
-	if err == nil && p.Matrix {
-		err = m.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM governance_matrix_raid WHERE group_id=?)", group).Scan(&p.MatrixRaid)
-	}
+	err := m.DB.QueryRowContext(ctx, `SELECT COALESCE(c.links,0),COALESCE(c.matrix,0),COALESCE(c.scripts,0),COALESCE(c.domains,''),r.group_id IS NOT NULL
+		FROM (SELECT ? AS group_id) AS group_key
+		LEFT JOIN governance_content c ON c.group_id=group_key.group_id
+		LEFT JOIN governance_matrix_raid r ON r.group_id=group_key.group_id`, group).
+		Scan(&p.Links, &p.Matrix, &p.Scripts, &p.Domains, &p.MatrixRaid)
 	return p, err
 }
 

@@ -46,7 +46,11 @@ fi
 if [[ -d .git ]]; then
     git rev-parse HEAD > "$backup/previous-commit.txt"
 fi
-bot_before=$(docker compose ps --all -q reze-guard-bot || true)
+# Compose evaluates required interpolations even for a read-only ps.
+compose_ids() {
+    MYSQL_ROOT_PASSWORD="${MYSQL_ROOT_PASSWORD:-lookup-only}" docker compose ps "$@"
+}
+bot_before=$(compose_ids --all -q reze-guard-bot)
 if [[ -n "$bot_before" ]]; then
     prev_id=$(docker inspect --format '{{.Image}}' "$bot_before")
     prev_cfg=$(docker inspect --format '{{.Config.Image}}' "$bot_before")
@@ -62,17 +66,9 @@ if [[ -n "$bot_before" ]]; then
 fi
 echo '配置备份完成'
 
-step='备份 MySQL'
-mysql=$(docker compose ps -q mysql)
-test -n "$mysql"
-docker compose exec -T mysql sh -ec '
-    MYSQL_PWD="${MYSQL_ROOT_PASSWORD:?}" exec mysqldump -uroot --single-transaction --quick \
-        --no-tablespaces --routines --events --databases "${MYSQL_DATABASE:?}"
-' > "$backup/mysql.sql"
-tail -n 5 "$backup/mysql.sql" | grep -q '^-- Dump completed on '
-echo 'MySQL 备份完成'
-
 step='检查环境变量与 .env'
+mysql=$(compose_ids -q mysql)
+test -n "$mysql"
 if [[ -z "${MYSQL_ROOT_PASSWORD:-}" ]] && ! grep -q '^MYSQL_ROOT_PASSWORD=' .env 2>/dev/null; then
     live_pw=$(docker exec "$mysql" printenv MYSQL_ROOT_PASSWORD || true)
     if [[ -z "$live_pw" ]]; then
@@ -84,6 +80,14 @@ if [[ -z "${MYSQL_ROOT_PASSWORD:-}" ]] && ! grep -q '^MYSQL_ROOT_PASSWORD=' .env
     unset live_pw
     echo '已从运行中的 MySQL 容器同步 MYSQL_ROOT_PASSWORD 到 .env（权限 600）'
 fi
+
+step='备份 MySQL'
+docker compose exec -T mysql sh -ec '
+    MYSQL_PWD="${MYSQL_ROOT_PASSWORD:?}" exec mysqldump -uroot --single-transaction --quick \
+        --no-tablespaces --routines --events --databases "${MYSQL_DATABASE:?}"
+' > "$backup/mysql.sql"
+tail -n 5 "$backup/mysql.sql" | grep -q '^-- Dump completed on '
+echo 'MySQL 备份完成'
 
 step='备份 Redis'
 redis=$(docker compose ps -q redis)

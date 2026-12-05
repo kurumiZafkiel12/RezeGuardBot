@@ -12,7 +12,7 @@ RezeGuardBot 是面向 Telegram 群组的 Go 群管与反垃圾机器人，使�
 
 ## 构建与旧配置
 
-需要 Go 1.27。运行 `go test ./...`，用 `go build ./cmd/rezeguardbot` 构建单个二进制。使用 `-version` 查询版本。
+需要 Go 1.27.4 或更新的兼容版本。运行 `go test ./...`，用 `go build ./cmd/rezeguardbot` 构建单个二进制。使用 `-version` 查询版本。
 
 - `-config` 兼容旧格式的 `config.json`。默认读取当前目录下的文件，也可用 `REZE_CONFIG`。Webhook 密钥从旧配置或 `REZE_WEBHOOK_SECRET` 读取。
 - MySQL 连接读取 `REZE_MYSQL_DSN` 或原有 `SPRING_DATASOURCE_*`。Go 在已有库上增加所需表及迁移标记。隔离空库可导入 `config/bot.sql`；已有库沿用原库及数据卷。

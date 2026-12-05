@@ -13,7 +13,7 @@ project="rezetest$$"
 cleanup() {
     set +e
     if [[ -d "$work/deploy" ]]; then
-        (cd "$work/deploy" && REZE_IMAGE="$base_image" REZE_CONF_DIR="$work/conf" COMPOSE_PROJECT_NAME="$project" docker compose down -v --remove-orphans >/dev/null 2>&1)
+        (cd "$work/deploy" && MYSQL_ROOT_PASSWORD="${pw:-test-cleanup}" REZE_IMAGE="$base_image" REZE_CONF_DIR="$work/conf" COMPOSE_PROJECT_NAME="$project" docker compose down -v --remove-orphans >/dev/null 2>&1)
     fi
     docker rm -f "$registry_name" >/dev/null 2>&1
     rm -rf "$work"
@@ -68,31 +68,7 @@ cat > "$work/conf/config.json" <<'JSON'
 }
 JSON
 
-cat > "$work/conf/bot.sql" <<'SQL'
-CREATE TABLE IF NOT EXISTS groupinfo (
-  groupId VARCHAR(64) PRIMARY KEY,
-  groupName VARCHAR(255) DEFAULT '',
-  captchaMode VARCHAR(32) DEFAULT 'compute',
-  intoGroupCheckFlag VARCHAR(16) DEFAULT 'close',
-  clearInfoFlag VARCHAR(16) DEFAULT 'close',
-  reportFlag VARCHAR(16) DEFAULT 'close'
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-CREATE TABLE IF NOT EXISTS botrecord (
-  rid BIGINT AUTO_INCREMENT PRIMARY KEY,
-  groupId VARCHAR(64) NOT NULL,
-  userId VARCHAR(64) NOT NULL,
-  joinTimestamp VARCHAR(32) DEFAULT '',
-  violationCount INT DEFAULT 0,
-  floodCount INT DEFAULT 0
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-CREATE TABLE IF NOT EXISTS auditlog (
-  rid BIGINT AUTO_INCREMENT PRIMARY KEY,
-  groupId VARCHAR(64) NOT NULL,
-  userId VARCHAR(64) NOT NULL,
-  action VARCHAR(64) DEFAULT '',
-  reason VARCHAR(512) DEFAULT ''
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-SQL
+cp config/bot.sql "$work/conf/bot.sql"
 
 pw=$(openssl rand -hex 12)
 cat > "$work/deploy/.env" <<EOF
@@ -129,6 +105,8 @@ test -n "$redis_before"
 test -n "$bot_before"
 
 echo "==> Running scripts/upgrade.sh to NEW_REF"
+sed -i '/^MYSQL_ROOT_PASSWORD=/d' "$work/deploy/.env"
+unset MYSQL_ROOT_PASSWORD
 bash "$work/deploy/scripts/upgrade.sh" "$new_ref"
 
 mysql_after=$(cd "$work/deploy" && docker compose ps -q mysql)

@@ -454,6 +454,9 @@ func (s *Service) applyPanelAction(ctx context.Context, gid, actor int64, member
 			case "scripts":
 				next = !cp.Scripts
 			}
+			if next && (val == "matrix" || val == "matrixraid") && !canDecide(member) {
+				return "spam", "启用自动处罚需要「限制成员」权限。", nil
+			}
 			if err := s.Store.SetContentOption(ctx, gid, val, next); err != nil {
 				return "spam", "", err
 			}
@@ -467,6 +470,9 @@ func (s *Service) applyPanelAction(ctx context.Context, gid, actor int64, member
 			comm, err := s.Store.Community(ctx, gid)
 			if err != nil {
 				return "spam", "", err
+			}
+			if !comm.Bio && !canDecide(member) {
+				return "spam", "开启 Bio 自动封禁需要「限制成员」权限。", nil
 			}
 			if err := s.Store.SetCommunity(ctx, gid, "bio", !comm.Bio, 0); err != nil {
 				return "spam", "", err
@@ -535,6 +541,9 @@ func (s *Service) applyPanelAction(ctx context.Context, gid, actor int64, member
 				return "spam", "", err
 			}
 			next := nextFileMode(controls.Files)
+			if next == "ban" && !canDecide(member) {
+				return "spam", "启用自动封禁需要「限制成员」权限。", nil
+			}
 			if err := s.Store.SetControls(ctx, gid, next, 0); err != nil {
 				return "spam", "", err
 			}

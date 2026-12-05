@@ -183,7 +183,7 @@ func (s *Service) command(ctx context.Context, msg *telego.Message) (bool, error
 		if len(args) > 0 && args[0] == "channel" {
 			return true, s.configureLog(ctx, msg, args[1:])
 		}
-		return true, s.configureContent(ctx, msg, args)
+		return true, s.configureContent(ctx, msg, admin, args)
 	case "/rule":
 		return true, s.ruleCommand(ctx, msg, args)
 	case "/cleanup", "/reportmode":
@@ -218,7 +218,7 @@ func (s *Service) command(ctx context.Context, msg *telego.Message) (bool, error
 			return true, err
 		}
 	case "/govern":
-		return true, s.configureContent(ctx, msg, args)
+		return true, s.configureContent(ctx, msg, admin, args)
 	case "/logchannel":
 		return true, s.configureLog(ctx, msg, args)
 	case "/slowmode":
@@ -236,6 +236,9 @@ func (s *Service) command(ctx context.Context, msg *telego.Message) (bool, error
 	case "/files":
 		if len(args) != 1 || (args[0] != "off" && args[0] != "delete" && args[0] != "ban") {
 			return reply("用法：/files off|delete|ban")
+		}
+		if args[0] == "ban" && !canDecide(admin) {
+			return reply("启用自动封禁需要「限制成员」权限。")
 		}
 		if err := s.Store.SetControls(ctx, group, args[0], 0); err != nil {
 			return true, err

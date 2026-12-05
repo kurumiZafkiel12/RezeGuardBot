@@ -182,7 +182,9 @@ func (s *Service) join(ctx context.Context, group, joined int64, user telego.Use
 	sent, err := s.API.SendMessage(ctx, &telego.SendMessageParams{ChatID: chat(group), Text: prompt, ReplyMarkup: markup})
 	if err != nil || sent == nil {
 		s.Log.Warn("verification prompt not confirmed", "group", group, "session", v.ID, "telegram_code", code(err))
-		_ = s.mute(ctx, group, user.ID, 0, true)
+		if current, lookupErr := s.member(ctx, group, user.ID); lookupErr == nil && ownsVerificationMute(v, current) {
+			_ = s.mute(ctx, group, user.ID, 0, true)
+		}
 		return s.Store.FinishVerification(ctx, v.ID, "cancelled")
 	}
 	return s.Store.SavePrompt(ctx, v.ID, sent.MessageID)
@@ -210,7 +212,13 @@ func (s *Service) verify(ctx context.Context, query *telego.CallbackQuery, id in
 		origin = v.User
 	}
 	if query.From.ID != v.User || query.Message.GetChat().ID != origin || query.Message.GetMessageID() != v.Prompt ||
-		latest.ID != v.ID || v.State != "pending" || time.Now().Unix() >= v.Deadline {
+		latest.ID != v.ID || !s.Config.AllowsGroup(strconv.FormatInt(v.Group, 10)) {
+		return "验证已失效或不属于你。", nil
+	}
+	if v.State == "releasing" {
+		return s.finishVerificationRelease(ctx, v, origin)
+	}
+	if v.State != "pending" || time.Now().Unix() >= v.Deadline {
 		return "验证已失效或不属于你。", nil
 	}
 	policy, err := s.Store.Group(ctx, v.Group)
@@ -237,16 +245,7 @@ func (s *Service) verify(ctx context.Context, query *telego.CallbackQuery, id in
 		}
 	}
 	if v.MuteUntil > 0 {
-		current, err := s.member(ctx, v.Group, v.User)
-		if err != nil {
-			return "", err
-		}
-		if !owns(storage.Case{Kind: "mute", Until: v.MuteUntil}, current) {
-			return "限制状态已变化，请联系管理员。", nil
-		}
-		if err := s.mute(ctx, v.Group, v.User, 0, true); err != nil {
-			return "", err
-		}
+		return s.beginVerificationRelease(ctx, v, origin)
 	}
 	if err := s.Store.FinishVerification(ctx, v.ID, "verified"); err != nil {
 		return "", err
@@ -265,11 +264,19 @@ func (s *Service) timeout(ctx context.Context, id int64) error {
 	}
 	defer s.lock(v.Group, v.User)()
 	v, err = s.Store.Verification(ctx, id)
-	if err != nil || (v.State != "pending" && v.State != "applying") || v.Deadline > time.Now().Unix() {
+	if err != nil || (v.State != "pending" && v.State != "applying" && v.State != "releasing") || v.Deadline > time.Now().Unix() {
 		return err
 	}
 	latest, err := s.Store.Active(ctx, v.Group, v.User)
 	if err != nil {
+		return err
+	}
+	if latest.ID == v.ID && v.State == "releasing" {
+		origin := v.Group
+		if v.Mode == "highDefense" {
+			origin = v.User
+		}
+		_, err := s.finishVerificationRelease(ctx, v, origin)
 		return err
 	}
 	policy, err := s.Store.Group(ctx, v.Group)
@@ -290,7 +297,7 @@ func (s *Service) timeout(ctx context.Context, id int64) error {
 		return err
 	}
 	inSession := current.MemberStatus() == telego.MemberStatusMember ||
-		(v.MuteUntil > 0 && owns(storage.Case{Kind: "mute", Until: v.MuteUntil}, current))
+		ownsVerificationMute(v, current)
 	if !inSession {
 		if v.State == "applying" && owns(storage.Case{Kind: "mute"}, current) {
 			if time.Now().Unix() < v.Deadline+120 {

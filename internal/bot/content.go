@@ -220,7 +220,7 @@ func (s *Service) matrixMember(ctx context.Context, group, user int64, ids []int
 	return s.API.DeleteMessages(ctx, &telego.DeleteMessagesParams{ChatID: chat(group), MessageIDs: ids})
 }
 
-func (s *Service) configureContent(ctx context.Context, msg *telego.Message, args []string) error {
+func (s *Service) configureContent(ctx context.Context, msg *telego.Message, admin telego.ChatMember, args []string) error {
 	reply := func(t string) error { return s.sendText(ctx, msg.Chat.ID, t) }
 	if len(args) < 2 {
 		return reply("用法：/govern links|matrix|scripts on|off，或 /govern domains <域名列表|off>")
@@ -231,6 +231,9 @@ func (s *Service) configureContent(ctx context.Context, msg *telego.Message, arg
 	case "links", "matrix", "matrixraid", "scripts":
 		if args[1] != "on" && args[1] != "off" {
 			return reply("请使用 on 或 off。")
+		}
+		if args[1] == "on" && (option == "matrix" || option == "matrixraid") && !canDecide(admin) {
+			return reply("启用自动处罚需要「限制成员」权限。")
 		}
 		value = args[1] == "on"
 	case "domains":

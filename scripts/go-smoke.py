@@ -72,6 +72,8 @@ class API:
             return dict(status='creator', user=user(uid), is_anonymous=False)
         if uid == ADMIN and not self.revoked:
             return dict(status='administrator', user=user(uid), can_restrict_members=True, can_delete_messages=True)
+        if uid == 849:
+            return dict(status='administrator', user=user(uid), can_restrict_members=False, can_delete_messages=True)
         return self.members.get(uid, dict(status='member', user=user(uid)))
 
     def call(self, name, params):
@@ -93,7 +95,7 @@ class API:
             if name == 'restrictChatMember':
                 uid = params['user_id']
                 enabled = params['permissions'].get('can_send_messages', False)
-                self.sent_restrictions.append((uid, enabled, time.monotonic()))
+                self.sent_restrictions.append((uid, enabled, params.get('until_date', 0), time.monotonic()))
                 self.members[uid] = (dict(status='member', user=user(uid)) if enabled else
                                      dict(status='restricted', user=user(uid), is_member=True,
                                           until_date=params.get('until_date', 0)))
@@ -123,7 +125,8 @@ class API:
                     raise ValueError('synthetic rate limit')
                 msg = dict(message_id=100 + len(self.messages), chat=self.chat(cid),
                            date=int(time.time()), text=text)
-                assert not params.get('parse_mode'), 'notification uses an implicit parser'
+                if '已永久限制发言' in text:
+                    assert not params.get('parse_mode'), 'penalty notice must preserve literal nicknames'
                 if params.get('reply_markup'):
                     msg['reply_markup'] = params['reply_markup']
                 if name == 'sendPhoto':
@@ -279,15 +282,19 @@ def smoke(args, mode):
             except HTTPError as exc:
                 assert exc.code == 401
 
-        def update(**body):
+        def update(expected=204, **body):
             nonlocal update_id
             update_id += 1
             item = dict(update_id=update_id, **body)
             if mode == 'webhook':
                 req = Request(hook, data=json.dumps(item).encode(), headers={
                     'X-Telegram-Bot-Api-Secret-Token': 'Fixture_Webhook', 'Content-Type': 'application/json'})
-                with urlopen(req, timeout=15) as response:
-                    assert response.status == 204
+                try:
+                    with urlopen(req, timeout=15) as response:
+                        assert response.status == expected
+                except HTTPError as exc:
+                    if exc.code != expected:
+                        raise
             else:
                 with api.lock:
                     api.queue.append(item)
@@ -329,7 +336,9 @@ def smoke(args, mode):
                       if int(x['text']) == a+b)
         assert '不属于你' in callback(FIRST, verified, answer)
         assert '验证通过' in callback(SECOND, verified, answer)
-        assert not api.sent_restrictions
+        assert api.member(FIRST)['status'] == 'restricted' and api.member(FIRST)['until_date'] > 0
+        assert api.member(SECOND)['status'] == 'member'
+        assert len(api.sent_restrictions) == 3
 
         wait(lambda: api.find(CHANNEL, '旧游标待投递'))
         assert sql("SELECT COUNT(*) FROM reze_schema_migration WHERE name='legacy-audit-cursor'") == '1'
@@ -357,10 +366,39 @@ def smoke(args, mode):
             for key in selected:
                 result = callback(OWNER, question, next(x['callback_data'] for x in keys if x['text'] == key))
             assert '预览通过' in result
-        assert not api.sent_restrictions
+        assert len(api.sent_restrictions) == 3
+
+        # Force a database failure after Telegram confirms the release for this fixture user.
+        recovery_user = 848
+        join(recovery_user)
+        recovery_prompt = wait(lambda: api.find(GROUP, '90 秒内完成验证', verified['message_id']))
+        x, y = map(int, re.search(r'(\d+) \+ (\d+)', recovery_prompt['text']).groups())
+        recovery_answer = next(key['callback_data'] for key in recovery_prompt['reply_markup']['inline_keyboard'][0]
+                               if int(key['text']) == x + y)
+        sql(f"""DELIMITER //
+CREATE TRIGGER fixture_verification_write_failure BEFORE UPDATE ON reze_verify
+FOR EACH ROW BEGIN IF OLD.user_id={recovery_user} AND NEW.state='verified'
+THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture write failed'; END IF; END//
+DELIMITER ;
+""")
+        update(expected=503, callback_query=dict(id='fixture-recovery', message=recovery_prompt,
+               data=recovery_answer, chat_instance='mock', **{'from': user(recovery_user)}))
+        wait(lambda: api.member(recovery_user)['status'] == 'member')
+        assert sql(f'SELECT state FROM reze_verify WHERE user_id={recovery_user}') == 'releasing'
+        sql(f'UPDATE reze_verify SET deadline=UNIX_TIMESTAMP()-1 WHERE user_id={recovery_user}')
+        sql('DROP TRIGGER fixture_verification_write_failure')
+        wait(lambda: sql(f'SELECT state FROM reze_verify WHERE user_id={recovery_user}') == 'verified')
+        assert all(uid != recovery_user or enabled or until > 0
+                   for uid, enabled, until, _ in api.sent_restrictions)
 
         group_message(OWNER, 600, '/files delete')
         wait(lambda: sql(f"SELECT file_mode FROM group_p0_controls WHERE group_id={GROUP}") == 'delete')
+        group_message(849, 640, '/files ban')
+        wait(lambda: api.find(GROUP, '启用自动封禁需要'))
+        assert sql(f"SELECT file_mode FROM group_p0_controls WHERE group_id={GROUP}") == 'delete'
+        group_message(849, 641, '/govern matrix on')
+        wait(lambda: api.find(GROUP, '启用自动处罚需要'))
+        assert sql(f"SELECT COUNT(*) FROM governance_content WHERE group_id={GROUP} AND matrix=1") == '0'
         group_message(810, 601, document=dict(file_id='fixture', file_unique_id='file', file_name='test.ＥＸＥ'))
         wait(lambda: (GROUP, 601) in api.deleted)
         sticker = dict(file_id='s', file_unique_id='s', type='regular', width=2, height=2,
@@ -501,10 +539,11 @@ def smoke(args, mode):
                 assert api.member(uid)['status'] == 'kicked'
 
         notice = wait(lambda: api.find(GROUP, '已永久限制发言'), timeout=115)
-        t = next(stamp for uid, enabled, stamp in api.sent_restrictions if uid == FIRST and not enabled)
+        t = next(stamp for uid, enabled, until, stamp in api.sent_restrictions
+                 if uid == FIRST and not enabled and until == 0)
         assert t - start_window >= 90, t - start_window
         assert NICK in notice['text'] and api.retry == 1
-        assert not any(uid == SECOND for uid, _, _ in api.sent_restrictions)
+        assert all(uid != SECOND or enabled or until > 0 for uid, enabled, until, _ in api.sent_restrictions)
         case = notice['reply_markup']['inline_keyboard'][0][0]['url'].rsplit('_', 1)[-1]
         dm(SECOND, '/start appeal_' + case)
         wait(lambda: api.find(SECOND, '不属于你'))

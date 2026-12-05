@@ -85,16 +85,10 @@ func (m MySQL) Groups(ctx context.Context) ([]GroupItem, error) {
 
 func (m MySQL) Controls(ctx context.Context, group int64) (Controls, error) {
 	var c Controls
-	c.Files = "off"
-	err := m.DB.QueryRowContext(ctx, "SELECT file_mode,slow_seconds,slow_revision FROM group_p0_controls WHERE group_id=?", group).Scan(&c.Files, &c.Slow, &c.Revision)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return c, err
-	}
-	// The dedicated Java cleanup switch is independent of the generic welcome setting.
-	err = m.DB.QueryRowContext(ctx, "SELECT clearInfoFlag='open' FROM groupinfo WHERE groupId=? LIMIT 1", groupKey(group)).Scan(&c.Cleanup)
-	if errors.Is(err, sql.ErrNoRows) {
-		err = nil
-	}
+	err := m.DB.QueryRowContext(ctx, `SELECT COALESCE(c.file_mode,'off'),COALESCE(c.slow_seconds,0),COALESCE(c.slow_revision,0),
+		COALESCE((SELECT clearInfoFlag='open' FROM groupinfo WHERE groupId=? LIMIT 1),0)
+		FROM (SELECT ? AS group_id) AS group_key LEFT JOIN group_p0_controls c ON c.group_id=group_key.group_id`,
+		groupKey(group), group).Scan(&c.Files, &c.Slow, &c.Revision, &c.Cleanup)
 	return c, err
 }
 func (m MySQL) SetControls(ctx context.Context, group int64, files string, slow int) error {
