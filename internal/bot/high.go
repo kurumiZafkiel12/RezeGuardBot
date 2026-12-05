@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"html"
 	"math/rand/v2"
 	"strconv"
 	"time"
@@ -35,17 +36,15 @@ func (s *Service) joinPrivateButton(ctx context.Context, group, joined int64, us
 		s.Log.Warn("private-button restriction not confirmed", "group", group, "session", v.ID, "telegram_code", code(err))
 		return s.Store.FinishVerification(ctx, v.ID, "cancelled")
 	}
-	// Try direct DM first so users who have already started the bot get zero messages in the group.
-	if err := s.sendPrivateButtonChallenge(ctx, v); err == nil {
-		return nil
-	}
 	return s.sendPrivateButtonEntry(ctx, v)
 }
 
 func (s *Service) sendPrivateButtonEntry(ctx context.Context, v storage.Verification) error {
+	mention := fmt.Sprintf(`<a href="tg://user?id=%d">%s</a>`, v.User, html.EscapeString(v.Name))
 	msg, err := s.API.SendMessage(ctx, &telego.SendMessageParams{
-		ChatID: chat(v.Group),
-		Text:   fmt.Sprintf("💣 %s，请点下方按钮前往私聊完成一键验证（通过或超时后本条自动清理）。", v.Name),
+		ChatID:    chat(v.Group),
+		Text:      fmt.Sprintf("💣 %s，欢迎～请点击下方按钮前往私聊完成验证（仅本人有效，通过或超时后自动清理）。", mention),
+		ParseMode: telego.ModeHTML,
 		ReplyMarkup: keyboard(telego.InlineKeyboardButton{
 			Text: "📩 前往私聊验证", URL: fmt.Sprintf("https://t.me/%s?start=verify_%d", s.Username, v.ID),
 		}),
@@ -120,7 +119,7 @@ func (s *Service) openHigh(ctx context.Context, user int64, payload string) erro
 	}
 	v, err := s.Store.Verification(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && (v.User != user || !isPrivateVerifyMode(v.Mode))) {
-		return s.sendText(ctx, user, "验证入口无效。")
+		return s.sendText(ctx, user, "验证入口无效或不属于你。")
 	}
 	if err != nil {
 		return err
