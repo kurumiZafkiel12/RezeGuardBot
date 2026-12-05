@@ -49,6 +49,7 @@ type Repository interface {
 	Entry(context.Context, int64) (Entry, error)
 	LatestEntry(context.Context, Entry) (int64, error)
 	DueEntries(context.Context, int64) ([]Entry, error)
+	PendingEntries(context.Context, int64, int) ([]Entry, error)
 	SetEntry(context.Context, Entry, string, int64, int) error
 	ScreenEntry(context.Context, int64, int64) (bool, string, error)
 	RecordRemoval(context.Context, int64, int64, int64, int64, int64) error

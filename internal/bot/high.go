@@ -45,9 +45,10 @@ func (s *Service) sendPrivateJumpEntry(ctx context.Context, v storage.Verificati
 		ChatID:    chat(v.Group),
 		Text:      fmt.Sprintf("💣 %s，欢迎～请点击下方按钮前往私聊完成验证（仅本人有效，通过或超时后自动清理）。", mention),
 		ParseMode: telego.ModeHTML,
-		ReplyMarkup: keyboard(telego.InlineKeyboardButton{
-			Text: "📩 前往私聊验证", URL: fmt.Sprintf("https://t.me/%s?start=verify_%d", s.Username, v.ID),
-		}),
+		ReplyMarkup: &telego.InlineKeyboardMarkup{InlineKeyboard: [][]telego.InlineKeyboardButton{
+			{{Text: "📩 前往私聊验证", URL: fmt.Sprintf("https://t.me/%s?start=verify_%d", s.Username, v.ID)}},
+			{{Text: "👮 管理员直接通过", CallbackData: fmt.Sprintf("rva:%d", v.ID)}},
+		}},
 	})
 	if err != nil {
 		s.Log.Warn("private-jump verification entry failed", "group", v.Group, "mode", v.Mode, "session", v.ID, "telegram_code", code(err))
@@ -116,7 +117,7 @@ func (s *Service) sendPrivateOrdinaryChallenge(ctx context.Context, v storage.Ve
 func (s *Service) joinHigh(ctx context.Context, group, joined int64, user telego.User) error {
 	until := deadline(highRestriction)
 	v, began, err := s.Store.Begin(ctx, storage.Verification{
-		Group: group, User: user.ID, Joined: joined, Deadline: until,
+		Group: group, User: user.ID, Joined: joined, Deadline: deadline(highChallenge),
 		MuteUntil: until, Mode: "highDefense", Name: user.FirstName,
 	})
 	if err != nil || !began {
@@ -133,11 +134,12 @@ func (s *Service) sendHighEntry(ctx context.Context, v storage.Verification) err
 	mention := fmt.Sprintf(`<a href="tg://user?id=%d">%s</a>`, v.User, html.EscapeString(v.Name))
 	msg, err := s.API.SendMessage(ctx, &telego.SendMessageParams{
 		ChatID:    chat(v.Group),
-		Text:      fmt.Sprintf("💣 %s，已被临时限制发言 10 分钟。请点下方按钮打开私聊，开始后有 120 秒完成高防验证（仅本人有效）。", mention),
+		Text:      fmt.Sprintf("💣 %s，欢迎～请在 120 秒内点击下方按钮前往私聊完成高防图片验证（仅本人有效，超时自动封禁）。", mention),
 		ParseMode: telego.ModeHTML,
-		ReplyMarkup: keyboard(telego.InlineKeyboardButton{
-			Text: "🔐 前往私聊高防验证", URL: fmt.Sprintf("https://t.me/%s?start=verify_%d", s.Username, v.ID),
-		}),
+		ReplyMarkup: &telego.InlineKeyboardMarkup{InlineKeyboard: [][]telego.InlineKeyboardButton{
+			{{Text: "🔐 前往私聊高防验证", URL: fmt.Sprintf("https://t.me/%s?start=verify_%d", s.Username, v.ID)}},
+			{{Text: "👮 管理员直接通过", CallbackData: fmt.Sprintf("rva:%d", v.ID)}},
+		}},
 	})
 	if err != nil {
 		s.Log.Warn("high-defense verification entry failed", "group", v.Group, "session", v.ID, "telegram_code", code(err))
@@ -170,13 +172,9 @@ func (s *Service) openHigh(ctx context.Context, user int64, payload string) erro
 	if err != nil {
 		return err
 	}
-	windowClosed := time.Now().Unix() >= v.Deadline
-	if v.Mode == "highDefense" {
-		windowClosed = deadline(highChallenge) >= v.MuteUntil
-	}
 	if !s.Config.AllowsGroup(strconv.FormatInt(v.Group, 10)) || !policy.Verify || (policy.Mode != v.Mode && policy.Mode != "hybrid") ||
-		v.State != "pending" || windowClosed {
-		return s.sendText(ctx, user, "验证窗口已关闭，请等待限制到期或联系管理员。")
+		v.State != "pending" || time.Now().Unix() >= v.Deadline {
+		return s.sendText(ctx, user, "验证窗口已关闭，请联系管理员。")
 	}
 	if v.Prompt != 0 {
 		return s.sendText(ctx, user, "请使用当前私聊里的验证题。")
@@ -184,17 +182,21 @@ func (s *Service) openHigh(ctx context.Context, user int64, payload string) erro
 	if v.Mode != "highDefense" {
 		return s.sendPrivateOrdinaryChallenge(ctx, v)
 	}
+	remaining := int(v.Deadline - time.Now().Unix())
+	if remaining < 1 {
+		remaining = 1
+	}
 	code := 100000 + rand.IntN(900000)
 	digits := strconv.Itoa(code)
 	markup := highChoiceButtons(digits, func(value string) string { return fmt.Sprintf("hk:%d:%s", id, value) })
-	msg, err := s.sendKeypad(ctx, user, digits, "💣 高防图片验证（有效期 120 秒）\n请直接点选图片中显示的 6 位数字：", markup)
+	msg, err := s.sendKeypad(ctx, user, digits, fmt.Sprintf("💣 高防图片验证（剩余约 %d 秒）\n请直接点选图片中显示的 6 位数字：", remaining), markup)
 	if err != nil {
 		return err
 	}
 	if msg == nil || msg.MessageID == 0 {
 		return errors.New("private challenge message was not confirmed")
 	}
-	return s.Store.SaveChallenge(ctx, id, msg.MessageID, code, deadline(highChallenge))
+	return s.Store.SaveChallenge(ctx, id, msg.MessageID, code, v.Deadline)
 }
 
 func (s *Service) timeoutHigh(ctx context.Context, v storage.Verification) error {
@@ -206,38 +208,28 @@ func (s *Service) timeoutHigh(ctx context.Context, v storage.Verification) error
 			_ = s.API.DeleteMessage(ctx, &telego.DeleteMessageParams{ChatID: chat(v.User), MessageID: v.Prompt})
 		}
 	}
-	if v.Prompt == 0 || time.Now().Unix() >= v.MuteUntil {
-		if err := s.Store.FinishVerification(ctx, v.ID, "expired"); err != nil {
-			return err
-		}
-		cleanup()
-		return nil
-	}
 	current, err := s.member(ctx, v.Group, v.User)
 	if err != nil {
 		return err
 	}
-	if !owns(storage.Case{Kind: "mute", Until: v.MuteUntil}, current) {
+	inSession := current.MemberStatus() == telego.MemberStatusMember || owns(storage.Case{Kind: "mute", Until: v.MuteUntil}, current)
+	if !inSession {
 		if err := s.Store.FinishVerification(ctx, v.ID, "cancelled"); err != nil {
 			return err
 		}
 		cleanup()
 		return nil
 	}
-	label := "高防私聊验证"
-	switch v.Mode {
-	case "compute":
-		label = "私聊算术验证"
-	case "emoji":
-		label = "私聊表情验证"
-	case "joinChannel":
-		label = "私聊频道验证"
+	if err := s.API.BanChatMember(ctx, &telego.BanChatMemberParams{ChatID: chat(v.Group), UserID: v.User}); err != nil {
+		s.Log.Warn("high-defense timeout ban not confirmed", "group", v.Group, "session", v.ID, "telegram_code", code(err))
+		return err
 	}
-	_, err = s.Store.Penalize(ctx, storage.Case{
-		Group: v.Group, User: v.User, Created: time.Now().Unix(), Until: v.MuteUntil,
-		Source: fmt.Sprintf("verify:%d", v.ID), Kind: "mute", Name: v.Name, Reason: label + " 120 秒超时",
-	}, v.ID, fmt.Sprintf("%s 未在 120 秒内完成%s。发言仍受原 10 分钟临时限制，将于 %s（UTC）自动到期。",
-		v.Name, label, time.Unix(v.MuteUntil, 0).UTC().Format("15:04:05")))
+	final, cancel := context.WithTimeout(context.WithoutCancel(ctx), 4*time.Second)
+	defer cancel()
+	_, err = s.Store.Penalize(final, storage.Case{
+		Group: v.Group, User: v.User, Created: time.Now().Unix(), Until: 0,
+		Source: fmt.Sprintf("verify:%d", v.ID), Kind: "ban", Name: v.Name, Reason: "高防图片验证 120 秒超时封禁",
+	}, v.ID, fmt.Sprintf("💣 %s 120 秒未完成高防验证，拉环已扣——已自动封禁。觉得误伤就点下面申诉吧。", v.Name))
 	if err == nil {
 		cleanup()
 	}

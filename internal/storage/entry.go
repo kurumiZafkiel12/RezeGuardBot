@@ -62,6 +62,25 @@ func (m MySQL) DueEntries(ctx context.Context, now int64) ([]Entry, error) {
 	}
 	return out, rows.Err()
 }
+func (m MySQL) PendingEntries(ctx context.Context, group int64, limit int) ([]Entry, error) {
+	if limit <= 0 || limit > 20 {
+		limit = 8
+	}
+	rows, err := m.DB.QueryContext(ctx, "SELECT "+entryFields+" FROM reze_entry WHERE group_id=? AND state IN ('screen','prompt') ORDER BY id DESC LIMIT ?", group, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Entry
+	for rows.Next() {
+		e, err := readEntry(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
 func (m MySQL) SetEntry(ctx context.Context, e Entry, state string, next int64, prompt int) error {
 	res, err := m.DB.ExecContext(ctx, "UPDATE reze_entry SET state=?,next_at=?,prompt_id=? WHERE id=? AND state=?", state, next, prompt, e.ID, e.State)
 	if e.State == state {

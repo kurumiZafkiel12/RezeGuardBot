@@ -222,6 +222,9 @@ func (s *Service) join(ctx context.Context, group, joined int64, user telego.Use
 		markup = keyboard(telego.InlineKeyboardButton{Text: "📢 关注频道", URL: "https://t.me/" + channel.Username},
 			telego.InlineKeyboardButton{Text: "✅ 完成验证", CallbackData: fmt.Sprintf("rv:%d:%d", v.ID, answer)})
 	}
+	markup.InlineKeyboard = append(markup.InlineKeyboard, []telego.InlineKeyboardButton{
+		{Text: "👮 管理员直接通过", CallbackData: fmt.Sprintf("rva:%d", v.ID)},
+	})
 	sent, err := s.API.SendMessage(ctx, &telego.SendMessageParams{ChatID: chat(group), Text: prompt, ReplyMarkup: markup})
 	if err != nil || sent == nil {
 		s.Log.Warn("verification prompt not confirmed", "group", group, "session", v.ID, "telegram_code", code(err))
@@ -231,6 +234,63 @@ func (s *Service) join(ctx context.Context, group, joined int64, user telego.Use
 		return s.Store.FinishVerification(ctx, v.ID, "cancelled")
 	}
 	return s.Store.SavePrompt(ctx, v.ID, sent.MessageID)
+}
+
+func (s *Service) adminApproveVerify(ctx context.Context, q *telego.CallbackQuery, id int64) (string, error) {
+	v, err := s.Store.Verification(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "该验证已失效或已完成。", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if q.Message.GetChat().ID != v.Group || !s.Config.AllowsGroup(strconv.FormatInt(v.Group, 10)) {
+		return "该验证按钮已失效。", nil
+	}
+	actor, err := s.member(ctx, v.Group, q.From.ID)
+	if err != nil {
+		return "", err
+	}
+	if !canDecide(actor) {
+		return "仅群管理员（需限制成员权限）可直接通过。", nil
+	}
+	defer s.lock(v.Group, v.User)()
+	v, err = s.Store.Verification(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	origin := v.Group
+	if isPrivateChallenge(v) {
+		origin = v.User
+	}
+	if v.State == "releasing" {
+		return s.finishVerificationRelease(ctx, v, origin)
+	}
+	if v.State != "pending" {
+		return "该验证已结束。", nil
+	}
+	if v.MuteUntil > 0 {
+		resp, err := s.beginVerificationRelease(ctx, v, origin)
+		if err != nil {
+			return "", err
+		}
+		_ = s.Store.AuditAction(ctx, v.Group, q.From.ID, "GO_VERIFY_ADMIN_PASS", fmt.Sprintf("user=%d session=%d", v.User, v.ID))
+		if resp == "✅ 验证通过。" {
+			return "✅ 已由管理员直接通过验证并解除限制。", nil
+		}
+		return resp, nil
+	}
+	if err := s.Store.FinishVerification(ctx, v.ID, "verified"); err != nil {
+		return "", err
+	}
+	if v.Prompt > 0 {
+		_ = s.API.DeleteMessage(ctx, &telego.DeleteMessageParams{ChatID: chat(origin), MessageID: v.Prompt})
+	}
+	if v.Entry > 0 {
+		_ = s.API.DeleteMessage(ctx, &telego.DeleteMessageParams{ChatID: chat(v.Group), MessageID: v.Entry})
+	}
+	_ = s.Store.AuditAction(ctx, v.Group, q.From.ID, "GO_VERIFY_ADMIN_PASS", fmt.Sprintf("user=%d session=%d", v.User, v.ID))
+	return "✅ 已由管理员直接通过验证。", nil
 }
 
 func (s *Service) verify(ctx context.Context, query *telego.CallbackQuery, id int64, answer int) (string, error) {
@@ -615,6 +675,11 @@ func (s *Service) callback(ctx context.Context, q *telego.CallbackQuery) error {
 			return nil
 		}
 		response, err = s.highKey(ctx, q, id, parts[2])
+	case "rva":
+		if len(parts) != 2 {
+			return nil
+		}
+		response, err = s.adminApproveVerify(ctx, q, id)
 	case "rv":
 		if len(parts) != 3 {
 			return nil

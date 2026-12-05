@@ -490,6 +490,13 @@ func (s *Service) panelCallback(ctx context.Context, q *telego.CallbackQuery) er
 		if len(parts) >= 4 && parts[2] == "open_report" {
 			return s.openTodoReportCard(ctx, q, gid, user, member, parts[3])
 		}
+		if len(parts) >= 4 && parts[2] == "approve_entry" {
+			alert, err = s.approveTodoEntry(ctx, gid, user, member, parts[3])
+			if err != nil {
+				return err
+			}
+			page = "todo"
+		}
 		if len(parts) >= 4 && parts[2] == "set" {
 			page, alert, err = s.applyPanelAction(ctx, gid, user, member, parts[3:])
 			if err != nil {
@@ -545,6 +552,29 @@ func (s *Service) openTodoAppealCard(ctx context.Context, q *telego.CallbackQuer
 		return err
 	}
 	return s.API.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{CallbackQueryID: q.ID, Text: "已弹出申诉裁决卡片。"})
+}
+
+func (s *Service) approveTodoEntry(ctx context.Context, gid, user int64, member telego.ChatMember, rawID string) (string, error) {
+	if !canDecide(member) {
+		return "批准入群申请需要「限制成员」管理员权限。", nil
+	}
+	id, err := strconv.ParseInt(rawID, 10, 64)
+	if err != nil || id <= 0 {
+		return "无效申请编号。", nil
+	}
+	e, err := s.Store.Entry(ctx, id)
+	if err != nil || e.Group != gid || e.State == "done" {
+		return "该入群申请已处理或已失效。", nil
+	}
+	defer s.lock(e.Group, e.User)()
+	if err := s.API.ApproveChatJoinRequest(ctx, &telego.ApproveChatJoinRequestParams{ChatID: chat(e.Group), UserID: e.User}); err != nil {
+		return "Telegram 批准入群失败，可能申请已过期或已被处理。", nil
+	}
+	if err := s.Store.SetEntry(ctx, e, "done", 0, e.Prompt); err != nil {
+		return "", err
+	}
+	_ = s.Store.AuditAction(ctx, e.Group, user, "GO_ENTRY_ADMIN_APPROVED", fmt.Sprintf("user=%d entry=%d", e.User, e.ID))
+	return "✅ 已直接批准该成员入群。", nil
 }
 
 func (s *Service) openTodoReportCard(ctx context.Context, q *telego.CallbackQuery, gid, user int64, member telego.ChatMember, rawID string) error {
@@ -771,12 +801,29 @@ func (s *Service) renderGroupPanel(ctx context.Context, gid int64, page string) 
 		if err != nil {
 			return "", nil, err
 		}
+		entries, err := s.Store.PendingEntries(ctx, gid, 8)
+		if err != nil {
+			return "", nil, err
+		}
 		var lines []string
 		lines = append(lines, fmt.Sprintf("<b>📋 待办中心 · %s</b>\n", title))
 		var rows [][]telego.InlineKeyboardButton
-		if len(appeals) == 0 && len(reps) == 0 {
-			lines = append(lines, "✨ 太清净啦～当前没有积压的申诉或举报，喝杯咖啡休息会儿吧。")
+		if len(appeals) == 0 && len(reps) == 0 && len(entries) == 0 {
+			lines = append(lines, "✨ 太清净啦～当前没有积压的申诉、举报或入群申请，喝杯咖啡休息会儿吧。")
 		} else {
+			if len(entries) > 0 {
+				lines = append(lines, fmt.Sprintf("<b>🚪 待审批入群申请（%d 条）</b>", len(entries)))
+				for _, e := range entries {
+					name := strings.TrimSpace(e.First + " " + e.Last)
+					if name == "" {
+						name = fmt.Sprintf("用户 %d", e.User)
+					}
+					lines = append(lines, fmt.Sprintf("• #%d · %s（<code>%d</code>）", e.ID, html.EscapeString(name), e.User))
+					rows = append(rows, []telego.InlineKeyboardButton{
+						btn(fmt.Sprintf("✅ 直接批准入群 #%d · %s", e.ID, clipLabel(name, 12)), fmt.Sprintf("approve_entry:%d", e.ID)),
+					})
+				}
+			}
 			if len(appeals) > 0 {
 				lines = append(lines, fmt.Sprintf("<b>🛡️ 待裁决申诉（%d 条）</b>", len(appeals)))
 				for _, c := range appeals {
