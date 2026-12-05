@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"strconv"
 	"time"
 )
@@ -185,4 +186,100 @@ func (m MySQL) MemberJoinedAt(ctx context.Context, group, user int64) (int64, er
 		ts /= 1000
 	}
 	return ts, nil
+}
+
+type CopyConfigData struct {
+	TargetName string
+	VerifyMode string
+	Files      string
+	Slow       int
+	Cleanup    string
+	Content    ContentPolicy
+	Guard      AdvancedGuard
+	Rules      []TextRule
+	Actor      int64
+	SourceID   int64
+}
+
+func (m MySQL) CopyGroupConfig(ctx context.Context, target int64, data CopyConfigData) (int, error) {
+	tx, err := m.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+
+	name := clip(data.TargetName, 50)
+	if data.VerifyMode == "off" {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO groupinfo(groupId,groupName,intoGroupCheckFlag) VALUES(?,?,'close') ON DUPLICATE KEY UPDATE intoGroupCheckFlag='close'",
+			groupKey(target), name); err != nil {
+			return 0, err
+		}
+	} else {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO groupinfo(groupId,groupName,captchaMode,intoGroupCheckFlag) VALUES(?,?,?,'open') ON DUPLICATE KEY UPDATE captchaMode=?,intoGroupCheckFlag='open'",
+			groupKey(target), name, data.VerifyMode, data.VerifyMode); err != nil {
+			return 0, err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, "INSERT INTO groupinfo(groupId,groupName,clearInfoFlag) VALUES(?,?,?) ON DUPLICATE KEY UPDATE clearInfoFlag=?",
+		groupKey(target), name, data.Cleanup, data.Cleanup); err != nil {
+		return 0, err
+	}
+	files := data.Files
+	if files == "" {
+		files = "off"
+	}
+	if _, err := tx.ExecContext(ctx, "INSERT INTO group_p0_controls(group_id,file_mode,slow_seconds) VALUES(?,?,?) ON DUPLICATE KEY UPDATE file_mode=?,slow_revision=IF(slow_seconds<>?,slow_revision+1,slow_revision),slow_seconds=?",
+		target, files, data.Slow, files, data.Slow, data.Slow); err != nil {
+		return 0, err
+	}
+	if _, err := tx.ExecContext(ctx, "INSERT INTO governance_content(group_id,links,matrix,scripts,domains) VALUES(?,?,?,?,?) ON DUPLICATE KEY UPDATE links=VALUES(links),matrix=VALUES(matrix),scripts=VALUES(scripts),domains=VALUES(domains)",
+		target, data.Content.Links, data.Content.Matrix, data.Content.Scripts, data.Content.Domains); err != nil {
+		return 0, err
+	}
+	if data.Content.MatrixRaid {
+		if _, err := tx.ExecContext(ctx, "INSERT IGNORE INTO governance_matrix_raid(group_id) VALUES(?)", target); err != nil {
+			return 0, err
+		}
+	} else {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM governance_matrix_raid WHERE group_id=?", target); err != nil {
+			return 0, err
+		}
+	}
+	g := data.Guard
+	if g.WarnLimit < 2 || g.WarnLimit > 10 {
+		g.WarnLimit = 3
+	}
+	if g.BuiltinAction != "delete" && g.BuiltinAction != "mute" && g.BuiltinAction != "ban" {
+		g.BuiltinAction = "delete"
+	}
+	if g.WarnAction != "mute" && g.WarnAction != "ban" {
+		g.WarnAction = "mute"
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO group_advanced_guard(
+		group_id,builtin_ads,builtin_action,lock_forward,lock_media,lock_link,
+		newbie_minutes,warn_limit,warn_action,night_enabled,night_start,night_end,night_active
+	) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,FALSE) ON DUPLICATE KEY UPDATE
+		builtin_ads=VALUES(builtin_ads),builtin_action=VALUES(builtin_action),
+		lock_forward=VALUES(lock_forward),lock_media=VALUES(lock_media),lock_link=VALUES(lock_link),
+		newbie_minutes=VALUES(newbie_minutes),warn_limit=VALUES(warn_limit),warn_action=VALUES(warn_action),
+		night_enabled=VALUES(night_enabled),night_start=VALUES(night_start),night_end=VALUES(night_end)`,
+		target, g.BuiltinAds, g.BuiltinAction, g.LockForward, g.LockMedia, g.LockLink,
+		g.NewbieMinutes, g.WarnLimit, g.WarnAction, g.NightEnabled, g.NightStart, g.NightEnd); err != nil {
+		return 0, err
+	}
+	copied := 0
+	for _, r := range data.Rules {
+		res, err := tx.ExecContext(ctx, "INSERT IGNORE INTO moderation_rule(group_id,kind,value) SELECT ?,?,? WHERE (SELECT COUNT(*) FROM moderation_rule WHERE group_id=?)<30",
+			target, r.Kind, r.Value, target)
+		if err != nil {
+			return 0, err
+		}
+		if n, err := res.RowsAffected(); err == nil {
+			copied += int(n)
+		}
+	}
+	if err := audit(ctx, tx, target, data.Actor, "GO_COPYCFG", fmt.Sprintf("from=%d rules=%d", data.SourceID, copied)); err != nil {
+		return 0, err
+	}
+	return copied, tx.Commit()
 }

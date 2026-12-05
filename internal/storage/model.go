@@ -140,6 +140,7 @@ type Repository interface {
 	ResetWarn(context.Context, int64, int64) error
 	Warns(context.Context, int64, int64) (int, error)
 	MemberJoinedAt(context.Context, int64, int64) (int64, error)
+	CopyGroupConfig(context.Context, int64, CopyConfigData) (int, error)
 }
 
 type Sessions interface {

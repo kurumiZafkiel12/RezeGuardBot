@@ -411,68 +411,40 @@ func (s *Service) handleCopyCfg(ctx context.Context, msg *telego.Message, args [
 			mode = "compute"
 		}
 	}
-	if err := s.Store.SetGroupOption(ctx, group, msg.Chat.Title, "verification", mode); err != nil {
-		return err
-	}
 	controls, err := s.Store.Controls(ctx, src)
 	if err != nil {
-		return err
-	}
-	if controls.Files != "" {
-		if err := s.Store.SetControls(ctx, group, controls.Files, 0); err != nil {
-			return err
-		}
-	}
-	if err := s.Store.SetControls(ctx, group, "", controls.Slow); err != nil {
 		return err
 	}
 	cleanVal := "close"
 	if controls.Cleanup {
 		cleanVal = "open"
 	}
-	if err := s.Store.SetGroupOption(ctx, group, msg.Chat.Title, "cleanup", cleanVal); err != nil {
-		return err
-	}
-
 	cp, err := s.Store.ContentPolicy(ctx, src)
 	if err != nil {
 		return err
 	}
-	for _, opt := range []struct {
-		key string
-		val any
-	}{
-		{"links", cp.Links},
-		{"matrix", cp.Matrix},
-		{"matrixraid", cp.MatrixRaid},
-		{"scripts", cp.Scripts},
-		{"domains", cp.Domains},
-	} {
-		if err := s.Store.SetContentOption(ctx, group, opt.key, opt.val); err != nil {
-			return err
-		}
-	}
-
 	guard, err := s.Store.AdvancedGuard(ctx, src)
 	if err != nil {
 		return err
 	}
-	guard.NightActive = false
-	if err := s.Store.SaveAdvancedGuard(ctx, group, guard); err != nil {
-		return err
-	}
-
 	rules, err := s.Store.TextRules(ctx, src)
 	if err != nil {
 		return err
 	}
-	for _, r := range rules.Rules {
-		if err := s.Store.SetTextRule(ctx, group, r, "add"); err != nil {
-			return err
-		}
-	}
-	if err := s.Store.AuditAction(ctx, group, msg.From.ID, "GO_COPYCFG", fmt.Sprintf("from=%d", src)); err != nil {
+	copied, err := s.Store.CopyGroupConfig(ctx, group, storage.CopyConfigData{
+		TargetName: msg.Chat.Title,
+		VerifyMode: mode,
+		Files:      controls.Files,
+		Slow:       controls.Slow,
+		Cleanup:    cleanVal,
+		Content:    cp,
+		Guard:      guard,
+		Rules:      rules.Rules,
+		Actor:      msg.From.ID,
+		SourceID:   src,
+	})
+	if err != nil {
 		return err
 	}
-	return reply(fmt.Sprintf("✅ 已从群 %d 复制验证、反垃圾、内容锁、夜间模式与 %d 条文字规则。", src, len(rules.Rules)))
+	return reply(fmt.Sprintf("✅ 已从群 %d 原子复制验证、反垃圾、内容锁与夜间模式配置（新增 %d 条文字规则，源群共 %d 条）。", src, copied, len(rules.Rules)))
 }
