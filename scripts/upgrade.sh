@@ -1,36 +1,64 @@
 #!/usr/bin/env bash
-# Upgrade an existing RezeGuardBot Compose installation to an exact commit (or main).
+# Zero-build upgrade of RezeGuardBot using a pinned OCI image digest (no go build / docker compose build).
 set -euo pipefail
 exec </dev/null
 umask 077
 
-target=${1:-main}
-if [[ $# -gt 1 || ( "$target" != "main" && ! "$target" =~ ^[0-9a-f]{7,40}$ ) ]]; then
-    echo '用法：bash scripts/upgrade.sh [main|<Git 提交 SHA>]' >&2
+image_ref=${1:-}
+if [[ $# -ne 1 || ! "$image_ref" =~ ^[^[:space:]]+@sha256:[0-9a-f]{64}$ ]]; then
+    echo '用法：bash scripts/upgrade.sh <image@sha256:64位十六进制摘要>' >&2
+    echo '示例：bash scripts/upgrade.sh ghcr.io/kurumizafkiel12/rezeguardbot-go@sha256:...' >&2
     exit 2
 fi
+
+deploy_dir=${REZE_DEPLOY_DIR:-/opt/RezeGuardBot}
+conf_dir=${REZE_CONF_DIR:-/home/rezeguardbotconf}
+backup_root=${REZE_BACKUP_ROOT:-/root}
+lock_file=${REZE_LOCK_FILE:-/run/lock/rezeguardbot-upgrade.lock}
+skip_git_check=${REZE_SKIP_GIT_CHECK:-0}
+skip_runtime_check=${REZE_TEST_NO_TELEGRAM:-0}
+
+export REZE_IMAGE="$image_ref"
+export REZE_CONF_DIR="$conf_dir"
 
 step='检查部署'
 backup=''
 trap 'rc=$?; if ((rc)); then printf "失败步骤：%s（退出码 %s）\n备份目录：%s\n" "$step" "$rc" "${backup:-尚未创建}" >&2; fi' EXIT
 
-exec 9>/run/lock/rezeguardbot-upgrade.lock
+mkdir -p "$(dirname "$lock_file")"
+exec 9>"$lock_file"
 flock -n 9 || { echo '已有升级任务运行中。' >&2; exit 1; }
-cd /opt/RezeGuardBot
-if [[ -n "$(git status --porcelain)" ]]; then
+cd "$deploy_dir"
+if [[ "$skip_git_check" != "1" && -d .git && -n "$(git status --porcelain)" ]]; then
     echo '部署仓库有本地改动，请先检查 git status --short。' >&2
     exit 1
 fi
 
 step='备份配置和版本'
-backup=$(mktemp -d "/root/rezeguardbot-backup-$(date +%Y%m%d-%H%M%S)-XXXXXX")
+mkdir -p "$backup_root"
+backup=$(mktemp -d "${backup_root}/rezeguardbot-backup-$(date +%Y%m%d-%H%M%S)-XXXXXX")
 printf '备份目录：%s\n' "$backup"
-cp -a /home/rezeguardbotconf "$backup/config"
+cp -a "$conf_dir" "$backup/config"
 test -s "$backup/config/config.json"
-git rev-parse HEAD > "$backup/previous-commit.txt"
+if [[ -f .env ]]; then
+    cp -a .env "$backup/.env.bak"
+fi
+if [[ -d .git ]]; then
+    git rev-parse HEAD > "$backup/previous-commit.txt"
+fi
 bot_before=$(docker compose ps --all -q reze-guard-bot || true)
 if [[ -n "$bot_before" ]]; then
-    docker inspect --format '{{.Image}}' "$bot_before" > "$backup/previous-image.txt"
+    prev_id=$(docker inspect --format '{{.Image}}' "$bot_before")
+    prev_cfg=$(docker inspect --format '{{.Config.Image}}' "$bot_before")
+    prev_digest=$(docker inspect --format '{{if .RepoDigests}}{{index .RepoDigests 0}}{{end}}' "$prev_id" 2>/dev/null || true)
+    if [[ -n "$prev_digest" ]]; then
+        printf '%s\n' "$prev_digest" > "$backup/previous-image.txt"
+    elif [[ -n "$prev_cfg" ]]; then
+        printf '%s\n' "$prev_cfg" > "$backup/previous-image.txt"
+    else
+        printf '%s\n' "$prev_id" > "$backup/previous-image.txt"
+    fi
+    printf '%s\n' "$prev_id" > "$backup/previous-image-id.txt"
 fi
 echo '配置备份完成'
 
@@ -48,7 +76,7 @@ step='检查环境变量与 .env'
 if [[ -z "${MYSQL_ROOT_PASSWORD:-}" ]] && ! grep -q '^MYSQL_ROOT_PASSWORD=' .env 2>/dev/null; then
     live_pw=$(docker exec "$mysql" printenv MYSQL_ROOT_PASSWORD || true)
     if [[ -z "$live_pw" ]]; then
-        echo '未检测到 MYSQL_ROOT_PASSWORD，请先在 /opt/RezeGuardBot/.env 中配置现有数据库密码。' >&2
+        echo '未检测到 MYSQL_ROOT_PASSWORD，请先在 .env 中配置现有数据库密码。' >&2
         exit 1
     fi
     printf 'MYSQL_ROOT_PASSWORD=%s\n' "$live_pw" >> .env
@@ -84,36 +112,61 @@ if not isinstance(token, str) or not token.strip():
     sys.exit("现有配置的 Bot Token 为空。")
 PY
 
-step='检出指定提交'
-repo_url='https://github.com/kurumiZafkiel12/RezeGuardBot.git'
-if [[ "$target" == "main" ]]; then
-    git fetch --no-tags "$repo_url" refs/heads/main
-    revision=$(git rev-parse 'FETCH_HEAD^{commit}')
-elif [[ ${#target} -eq 40 ]]; then
-    git fetch --no-tags "$repo_url" "$target"
-    revision=$(git rev-parse 'FETCH_HEAD^{commit}')
-    test "$revision" = "$target"
-else
-    git fetch --no-tags "$repo_url" refs/heads/main
-    revision=$(git rev-parse --verify "${target}^{commit}")
-    git merge-base --is-ancestor "$revision" FETCH_HEAD
-fi
-git switch --detach "$revision"
-test "$(git rev-parse HEAD)" = "$revision"
+step='拉取固定摘要镜像并核对版本'
+docker pull "$image_ref"
+version_out=$(docker run --rm "$image_ref" -version)
+test -n "$version_out"
+printf '拉取镜像版本：%s\n' "$version_out"
 
-step='构建并校验 Bot'
-docker compose build reze-guard-bot
+step='执行镜像 -check 预检'
 docker compose run --rm --no-deps reze-guard-bot -check
 
-step='重建并启动 Bot'
+step='写入 REZE_IMAGE 到 .env（保留其余配置）'
+python3 - "$deploy_dir/.env" "$image_ref" <<'PY'
+import os
+import sys
+
+env_path, image_ref = sys.argv[1], sys.argv[2]
+lines = []
+if os.path.exists(env_path):
+    with open(env_path, encoding="utf-8") as f:
+        lines = f.read().splitlines()
+
+replaced = False
+out = []
+for line in lines:
+    if line.startswith("REZE_IMAGE="):
+        out.append(f"REZE_IMAGE={image_ref}")
+        replaced = True
+    else:
+        out.append(line)
+if not replaced:
+    out.append(f"REZE_IMAGE={image_ref}")
+
+tmp_path = env_path + ".tmp"
+fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+with os.fdopen(fd, "w", encoding="utf-8") as f:
+    f.write("\n".join(out) + "\n")
+os.replace(tmp_path, env_path)
+PY
+
+step='仅重建 Bot 容器（免编译）'
 docker compose up -d --no-deps --no-build --force-recreate reze-guard-bot
 
 step='核对运行状态'
-sleep 10
-bot=$(docker compose ps -q reze-guard-bot)
+bot=$(docker compose ps --all -q reze-guard-bot)
 test -n "$bot"
-test "$(docker inspect --format '{{.State.Status}} {{.RestartCount}}' "$bot")" = 'running 0'
+test "$(docker inspect --format '{{.Config.Image}}' "$bot")" = "$image_ref"
 test "$(docker compose ps -q mysql)" = "$mysql"
 test "$(docker compose ps -q redis)" = "$redis"
+if [[ "$skip_runtime_check" != "1" ]]; then
+    sleep 10
+    test "$(docker inspect --format '{{.State.Status}} {{.RestartCount}}' "$bot")" = 'running 0'
+fi
 docker compose ps
-printf '\n部署成功：%s\n备份目录：%s\n' "$(git rev-parse --short=7 HEAD)" "$backup"
+printf '\n升级完成（容器已就绪，请另行在真实 Telegram 群验收消息与申诉）：\n'
+printf '当前镜像：%s（版本 %s）\n' "$image_ref" "$version_out"
+printf '备份目录：%s\n' "$backup"
+if [[ -s "$backup/previous-image.txt" ]]; then
+    printf '回滚命令：bash %s/scripts/rollback.sh %s\n' "$deploy_dir" "$backup"
+fi

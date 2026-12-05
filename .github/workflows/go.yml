@@ -1,25 +1,210 @@
 name: Go verification
 
 on:
+  pull_request:
+    branches: [main]
   push:
     branches: [go-rewrite, main]
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      commit_sha:
+        description: "Optional full 40-char commit SHA on main (e.g. v0.0.2: 87789f7be4bc0b32501870bad3bbcf1a58c8d14c)"
+        required: false
+        default: ""
+        type: string
+      publish_tag:
+        description: "Optional existing git tag (v*) pointing to commit_sha (e.g. v0.0.2)"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
 
+env:
+  IMAGE_NAME: ghcr.io/kurumizafkiel12/rezeguardbot-go
+
 jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    outputs:
+      target_sha: ${{ steps.target.outputs.sha }}
+      should_publish: ${{ steps.target.outputs.publish }}
+      publish_tag: ${{ steps.target.outputs.tag }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+      - id: target
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_SHA: ${{ inputs.commit_sha }}
+          INPUT_TAG: ${{ inputs.publish_tag }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          GITHUB_SHA_VAL: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          target_sha="$GITHUB_SHA_VAL"
+          should_publish="false"
+          publish_tag=""
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            should_publish="true"
+            if [ -n "$INPUT_SHA" ]; then
+              if ! printf '%s' "$INPUT_SHA" | grep -Eq '^[0-9a-f]{40}$'; then
+                echo "commit_sha must be a full 40-char lowercase hex SHA" >&2
+                exit 1
+              fi
+              target_sha="$INPUT_SHA"
+            fi
+            git fetch --no-tags origin main
+            git cat-file -e "${target_sha}^{commit}"
+            if ! git merge-base --is-ancestor "$target_sha" origin/main; then
+              echo "commit_sha $target_sha is not an ancestor of origin/main" >&2
+              exit 1
+            fi
+            if [ -n "$INPUT_TAG" ]; then
+              if ! printf '%s' "$INPUT_TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+                echo "publish_tag must match vX.Y.Z" >&2
+                exit 1
+              fi
+              git fetch --tags origin
+              tag_sha="$(git rev-list -n 1 "$INPUT_TAG")"
+              if [ "$tag_sha" != "$target_sha" ]; then
+                echo "tag $INPUT_TAG points to $tag_sha, not $target_sha" >&2
+                exit 1
+              fi
+              publish_tag="$INPUT_TAG"
+            fi
+          elif [ "$EVENT_NAME" = "release" ]; then
+            should_publish="true"
+            git fetch --no-tags origin main
+            if ! git merge-base --is-ancestor "$target_sha" origin/main; then
+              echo "release commit $target_sha is not an ancestor of origin/main" >&2
+              exit 1
+            fi
+            publish_tag="$RELEASE_TAG"
+          fi
+
+          echo "sha=$target_sha" >> "$GITHUB_OUTPUT"
+          echo "publish=$should_publish" >> "$GITHUB_OUTPUT"
+          echo "tag=$publish_tag" >> "$GITHUB_OUTPUT"
+          echo "Resolved target_sha=$target_sha should_publish=$should_publish publish_tag=$publish_tag"
+
   verify:
+    needs: resolve
     runs-on: ubuntu-latest
     container: golang:1.27.4-bookworm
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ needs.resolve.outputs.target_sha }}
       - run: go mod verify
       - run: go vet ./...
       - run: go test -race -count=1 ./...
+
   image:
+    needs: [resolve, verify]
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-      - run: docker build --tag rezeguardbot:verify .
-      - run: test "$(docker run --rm rezeguardbot:verify -version)" = 0.0.2
-      - run: MYSQL_ROOT_PASSWORD="$(openssl rand -hex 16)" docker compose config --quiet
+        with:
+          ref: ${{ needs.resolve.outputs.target_sha }}
+      - uses: docker/setup-buildx-action@v3
+      - id: meta
+        run: |
+          set -euo pipefail
+          ver="$(sed -n 's/^const Version = "\([^"]*\)"/\1/p' internal/config/config.go)"
+          test -n "$ver"
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+          echo "Expected version: $ver"
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: rezeguardbot:verify
+      - name: Verify binary version
+        run: |
+          actual="$(docker run --rm rezeguardbot:verify -version)"
+          echo "Container -version: $actual"
+          test "$actual" = "${{ steps.meta.outputs.version }}"
+      - name: Validate docker-compose config
+        run: |
+          MYSQL_ROOT_PASSWORD="$(openssl rand -hex 16)" \
+          REZE_IMAGE="${IMAGE_NAME}@sha256:$(printf '0%.0s' {1..64})" \
+          docker compose config --quiet
+      - name: Verify digest pull, -check, bot-only recreate, and rollback
+        if: hashFiles('scripts/test-upgrade.sh') != ''
+        run: bash scripts/test-upgrade.sh rezeguardbot:verify "${{ steps.meta.outputs.version }}"
+
+  publish:
+    needs: [resolve, verify, image]
+    if: needs.resolve.outputs.should_publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ needs.resolve.outputs.target_sha }}
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: tags
+        env:
+          TARGET_SHA: ${{ needs.resolve.outputs.target_sha }}
+          PUBLISH_TAG: ${{ needs.resolve.outputs.publish_tag }}
+        run: |
+          set -euo pipefail
+          tags="${IMAGE_NAME}:sha-${TARGET_SHA}"
+          if [ -n "$PUBLISH_TAG" ]; then
+            tags="${tags},${IMAGE_NAME}:${PUBLISH_TAG}"
+          fi
+          echo "list=$tags" >> "$GITHUB_OUTPUT"
+      - id: push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.tags.outputs.list }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ needs.resolve.outputs.target_sha }}
+            org.opencontainers.image.version=${{ needs.image.outputs.version }}
+      - name: Verify pulled digest and version
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+          EXPECTED_VERSION: ${{ needs.image.outputs.version }}
+        run: |
+          set -euo pipefail
+          image_ref="${IMAGE_NAME}@${DIGEST}"
+          docker pull "$image_ref"
+          actual="$(docker run --rm "$image_ref" -version)"
+          test "$actual" = "$EXPECTED_VERSION"
+          docker logout ghcr.io
+          if docker pull "$image_ref"; then
+            anon="public (anonymous pull verified)"
+          else
+            anon="private (requires ghcr.io login / read:packages token or setting package public)"
+          fi
+          {
+            echo "### Published Go Image"
+            echo "- Commit: \`${{ needs.resolve.outputs.target_sha }}\`"
+            echo "- Version: \`${EXPECTED_VERSION}\`"
+            echo "- Digest ref: \`${image_ref}\`"
+            echo "- Pullability: ${anon}"
+            echo ""
+            echo "\`\`\`bash"
+            echo "bash /opt/RezeGuardBot/scripts/upgrade.sh ${image_ref}"
+            echo "\`\`\`"
+          } >> "$GITHUB_STEP_SUMMARY"
