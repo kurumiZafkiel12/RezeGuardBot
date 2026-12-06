@@ -128,6 +128,9 @@ func (s *Service) deleteFor(ctx context.Context, msg *telego.Message, action, re
 	if err := s.Store.AuditAction(ctx, msg.Chat.ID, msg.From.ID, action, reason); err != nil {
 		return err
 	}
+	if action == "GO_SERVICE_CLEANUP" {
+		return nil
+	}
 	name := "成员"
 	if msg.From != nil && strings.TrimSpace(msg.From.FirstName) != "" {
 		name = msg.From.FirstName
