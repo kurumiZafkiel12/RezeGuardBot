@@ -146,6 +146,15 @@ func TestAdvancedAdDetector(t *testing.T) {
 	if ok, _ := detectAdvancedAd(&telego.Message{Text: "私聊我领取福利", Entities: eightIcons}, "私聊我领取福利"); !ok {
 		t.Fatal("8+ custom emojis with solicitation intent should match")
 	}
+	if ok, _ := detectAdvancedAd(&telego.Message{Text: "小额收款放马过涞\n无套路，无压金   @hris15s"}, "小额收款放马过涞\n无套路，无压金   @hris15s"); !ok {
+		t.Fatal("gray-market payment spam with homophones and @username must match")
+	}
+	if ok, _ := detectAdvancedAd(&telego.Message{Text: "稳定下发走账 @testspam1"}, "稳定下发走账 @testspam1"); !ok {
+		t.Fatal("@username with money-laundering benefit keyword must match")
+	}
+	if ok, _ := detectAdvancedAd(&telego.Message{Text: "@alice 晚上一起打游戏吗"}, "@alice 晚上一起打游戏吗"); ok {
+		t.Fatal("normal @mention chat must not be flagged")
+	}
 }
 
 func TestNightWindowAndCommands(t *testing.T) {

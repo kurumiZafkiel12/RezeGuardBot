@@ -16,17 +16,19 @@ import (
 	"github.com/mymmrac/telego"
 )
 
-// 24 high-risk built-in Chinese spam/scam phrases (normalized at runtime via normalizeRules/compactRule).
+// High-risk built-in Chinese spam/scam/money-laundering phrases (normalized at runtime via normalizeRules/compactRule).
 var builtinAdPhrases = []string{
 	"日赚", "日结兼职", "在家兼职", "刷单返利", "高薪日结", "稳定出金",
 	"代付代收", "跑分上分", "收u出u", "承兑代付", "灰产项目", "偏门暴利",
 	"博彩娱乐", "棋牌代理", "外围空降", "同城约炮", "裸聊视频", "办证刻章",
 	"代开发票", "查档定位", "社工库", "接码平台", "引流协议", "飞机号批发",
+	"小额收款", "大额收款", "无压金", "无押金", "免押金", "车队收款",
+	"白资回款", "走账代收", "卡商对接", "盘口直招", "无前期费用", "保底日结",
 }
 
 var (
-	intentGuide   = regexp.MustCompile(`(?i)(私聊我|加我|联系我|点我头像|看我简介|进群领|免费领|加v|加微|vx|whatsapp|telegram)`)
-	intentBenefit = regexp.MustCompile(`(?i)(日赚|返利|佣金|高薪|兼职|福利|返现|稳赚|提现|代付|收u|出u|优惠券|免费资源)`)
+	intentGuide   = regexp.MustCompile(`(?i)(私聊我|私我|私信|加我|联系我|滴滴|点我头像|看我简介|进群领|免费领|加v|加微|vx|whatsapp|telegram|@[a-z][a-z0-9_]{3,})`)
+	intentBenefit = regexp.MustCompile(`(?i)(日赚|返利|佣金|高薪|兼职|福利|返现|稳赚|提现|代付|代收|收u|出u|回u|黑u|白资|收款|回款|下发|走账|押金|压金|无套路|无前期|日薪|月入|套现|下款|放码|收码|优惠券|免费资源)`)
 )
 
 func detectAdvancedAd(msg *telego.Message, body string) (bool, string) {
