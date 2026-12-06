@@ -102,14 +102,23 @@ func TestPanelHelpers(t *testing.T) {
 }
 
 func TestAdvancedAdDetector(t *testing.T) {
-	if ok, _ := detectAdvancedAd(&telego.Message{ViaBot: &telego.User{ID: 1}}, ""); !ok {
-		t.Fatal("expected via_bot to match")
+	if ok, _ := detectAdvancedAd(&telego.Message{ViaBot: &telego.User{ID: 1}}, ""); ok {
+		t.Fatal("harmless music/gif via_bot share without ad signal must not match")
 	}
-	if ok, _ := detectAdvancedAd(&telego.Message{Story: &telego.Story{ID: 1}}, ""); !ok {
-		t.Fatal("expected story to match")
+	if ok, _ := detectAdvancedAd(&telego.Message{ViaBot: &telego.User{ID: 1}, Text: "私聊我领福利"}, "私聊我领福利"); !ok {
+		t.Fatal("via_bot with solicitation signal must match")
 	}
-	if ok, _ := detectAdvancedAd(&telego.Message{ExternalReply: &telego.ExternalReplyInfo{}}, ""); !ok {
-		t.Fatal("expected external_reply to match")
+	if ok, _ := detectAdvancedAd(&telego.Message{Story: &telego.Story{ID: 1}}, ""); ok {
+		t.Fatal("harmless story share without ad signal must not match")
+	}
+	if ok, _ := detectAdvancedAd(&telego.Message{Story: &telego.Story{ID: 1}, Caption: "https://spam.example"}, "https://spam.example"); !ok {
+		t.Fatal("story with link must match")
+	}
+	if ok, _ := detectAdvancedAd(&telego.Message{ExternalReply: &telego.ExternalReplyInfo{}, Text: "同意楼上"}, "同意楼上"); ok {
+		t.Fatal("normal external reply without ad signal must not match")
+	}
+	if ok, _ := detectAdvancedAd(&telego.Message{ExternalReply: &telego.ExternalReplyInfo{}, Text: "加我领返利"}, "加我领返利"); !ok {
+		t.Fatal("external reply with ad signal must match")
 	}
 	if ok, _ := detectAdvancedAd(&telego.Message{ReplyMarkup: &telego.InlineKeyboardMarkup{
 		InlineKeyboard: [][]telego.InlineKeyboardButton{{{Text: "ad", URL: "https://example.com"}}},

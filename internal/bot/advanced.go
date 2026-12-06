@@ -35,23 +35,22 @@ func detectAdvancedAd(msg *telego.Message, body string) (bool, string) {
 	if msg == nil {
 		return false, ""
 	}
-	if msg.ViaBot != nil {
-		return true, "第三方内联 Bot 广告"
-	}
+	hasURLButton := false
 	if msg.ReplyMarkup != nil {
 		for _, row := range msg.ReplyMarkup.InlineKeyboard {
 			for _, btn := range row {
 				if btn.URL != "" {
-					return true, "带外链按钮广告"
+					hasURLButton = true
+					break
 				}
+			}
+			if hasURLButton {
+				break
 			}
 		}
 	}
-	if msg.Story != nil {
-		return true, "Story 转发广告"
-	}
-	if msg.ExternalReply != nil {
-		return true, "外部跨群引用广告"
+	if hasURLButton {
+		return true, "带外链按钮广告"
 	}
 	entities := msg.Entities
 	if msg.Text == "" {
@@ -65,7 +64,28 @@ func detectAdvancedAd(msg *telego.Message, body string) (bool, string) {
 	}
 	normalized := normalizeRules(body)
 	compact := compactRule(normalized)
-	if customEmojiCount >= 12 || (customEmojiCount >= 8 && (len(messageLinks(msg, body)) > 0 || intentGuide.MatchString(normalized) || intentBenefit.MatchString(normalized))) {
+	hasLinks := len(messageLinks(msg, body)) > 0
+	hasAdSignal := hasLinks || intentGuide.MatchString(normalized) || intentBenefit.MatchString(normalized)
+	if !hasAdSignal && normalized != "" {
+		for _, phrase := range builtinAdPhrases {
+			p := normalizeRules(phrase)
+			cp := compactRule(p)
+			if strings.Contains(normalized, p) || (utf8.RuneCountInString(cp) >= 2 && strings.Contains(compact, cp)) {
+				hasAdSignal = true
+				break
+			}
+		}
+	}
+	if msg.ViaBot != nil && hasAdSignal {
+		return true, "第三方内联 Bot 广告"
+	}
+	if msg.Story != nil && hasAdSignal {
+		return true, "Story 转发广告"
+	}
+	if msg.ExternalReply != nil && hasAdSignal {
+		return true, "外部跨群引用广告"
+	}
+	if customEmojiCount >= 12 || (customEmojiCount >= 8 && (hasLinks || intentGuide.MatchString(normalized) || intentBenefit.MatchString(normalized))) {
 		return true, "密集自定义表情广告"
 	}
 	if normalized == "" {
