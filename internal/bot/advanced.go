@@ -132,12 +132,15 @@ func (s *Service) enforceAdvanced(ctx context.Context, msg *telego.Message, body
 	}
 	if guard.BuiltinAds {
 		if matched, reason := detectAdvancedAd(msg, body); matched {
-			_ = s.deleteFor(ctx, msg, "GO_BUILTIN_AD", reason)
 			switch guard.BuiltinAction {
 			case "mute":
+				_ = s.API.DeleteMessage(ctx, &telego.DeleteMessageParams{ChatID: chat(group), MessageID: msg.MessageID})
 				return true, s.applyMessageSanction(ctx, msg, "mute", time.Now().Add(time.Hour).Unix(), reason)
 			case "ban":
+				_ = s.API.DeleteMessage(ctx, &telego.DeleteMessageParams{ChatID: chat(group), MessageID: msg.MessageID})
 				return true, s.applyMessageSanction(ctx, msg, "ban", 0, reason)
+			default:
+				_ = s.deleteFor(ctx, msg, "GO_BUILTIN_AD", reason)
 			}
 			return true, nil
 		}

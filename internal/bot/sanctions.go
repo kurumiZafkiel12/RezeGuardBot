@@ -113,6 +113,36 @@ func (s *Service) deliverAudit(ctx context.Context, a storage.AuditDelivery) err
 	}
 	return sendErr
 }
+func (s *Service) notifyAdminsOfSanction(ctx context.Context, c storage.Case) {
+	if c.ID <= 0 || c.Group >= 0 {
+		return
+	}
+	admins, err := s.API.GetChatAdministrators(ctx, &telego.GetChatAdministratorsParams{ChatID: chat(c.Group)})
+	if err != nil {
+		return
+	}
+	groupName := fmt.Sprintf("群 %d", c.Group)
+	if g, gErr := s.Store.Group(ctx, c.Group); gErr == nil {
+		groupName = groupDisplayName(g.Name, c.Group)
+	}
+	text := fmt.Sprintf("🔔 处罚通知 · %s\n• 成员：%s（%d）\n• 处置：%s\n• 原因：%s",
+		groupName, c.Name, c.User, penaltyNotice(c), c.Reason)
+	markup := keyboard(telego.InlineKeyboardButton{Text: "↩️ 撤销此处罚", CallbackData: fmt.Sprintf("ru:%d", c.ID)})
+	for _, admin := range admins {
+		who := admin.MemberUser()
+		if !canDecide(admin) || who.IsBot || who.ID == c.User {
+			continue
+		}
+		canDM, dmErr := s.Store.CanNotify(ctx, who.ID)
+		if dmErr != nil || (!canDM && admin.MemberStatus() != telego.MemberStatusCreator) {
+			continue
+		}
+		_, _ = s.API.SendMessage(ctx, &telego.SendMessageParams{
+			ChatID: chat(who.ID), Text: text, ReplyMarkup: markup,
+		})
+	}
+}
+
 func (s *Service) undoAudit(ctx context.Context, q *telego.CallbackQuery, id int64) (string, error) {
 	c, err := s.Store.Case(ctx, id)
 	if err != nil {
@@ -121,19 +151,22 @@ func (s *Service) undoAudit(ctx context.Context, q *telego.CallbackQuery, id int
 	if !s.Config.AllowsGroup(strconv.FormatInt(c.Group, 10)) {
 		return "当前群未启用。", nil
 	}
-	channel, err := s.Store.LogChannel(ctx, c.Group)
-	if err != nil {
-		return "", err
-	}
-	if channel == 0 || q.Message.GetChat().ID != channel {
-		return "该卡片已失效。", nil
-	}
-	ok, err := s.Store.IsAuditCard(ctx, c.ID, channel, q.Message.GetMessageID())
-	if err != nil {
-		return "", err
-	}
-	if !ok {
-		return "该卡片已失效。", nil
+	fromAdminDM := q.Message.GetChat().Type == telego.ChatTypePrivate && q.Message.GetChat().ID == q.From.ID
+	if !fromAdminDM {
+		channel, err := s.Store.LogChannel(ctx, c.Group)
+		if err != nil {
+			return "", err
+		}
+		if channel == 0 || q.Message.GetChat().ID != channel {
+			return "该卡片已失效。", nil
+		}
+		ok, err := s.Store.IsAuditCard(ctx, c.ID, channel, q.Message.GetMessageID())
+		if err != nil {
+			return "", err
+		}
+		if !ok {
+			return "该卡片已失效。", nil
+		}
 	}
 	actor, err := s.member(ctx, c.Group, q.From.ID)
 	if err != nil {
@@ -142,7 +175,13 @@ func (s *Service) undoAudit(ctx context.Context, q *telego.CallbackQuery, id int
 	if !canDecide(actor) {
 		return "需要当前群的限制成员权限。", nil
 	}
-	return s.releaseCase(ctx, c, "revoked", fmt.Sprintf("管理员 %d 撤销处罚", q.From.ID))
+	resp, err := s.releaseCase(ctx, c, "revoked", fmt.Sprintf("管理员 %d 撤销处罚", q.From.ID))
+	if err == nil {
+		_, _ = s.API.EditMessageReplyMarkup(ctx, &telego.EditMessageReplyMarkupParams{
+			ChatID: chat(q.Message.GetChat().ID), MessageID: q.Message.GetMessageID(), ReplyMarkup: keyboard(),
+		})
+	}
+	return resp, err
 }
 func (s *Service) releaseCase(ctx context.Context, c storage.Case, state, reason string) (string, error) {
 	defer s.lock(c.Group, c.User)()

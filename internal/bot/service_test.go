@@ -155,6 +155,12 @@ func TestAdvancedAdDetector(t *testing.T) {
 	if ok, _ := detectAdvancedAd(&telego.Message{Text: "@alice 晚上一起打游戏吗"}, "@alice 晚上一起打游戏吗"); ok {
 		t.Fatal("normal @mention chat must not be flagged")
 	}
+	if !isBuiltinSafeDomain("miui.com") || !isBuiltinSafeDomain("www.miui.com") || !isBuiltinSafeDomain("github.com") {
+		t.Fatal("reputable tech domains like miui.com and github.com should be in builtin safe list")
+	}
+	if isBuiltinSafeDomain("shady-scam-site.xyz") {
+		t.Fatal("unfamiliar domain must not be in builtin safe list")
+	}
 }
 
 func TestNightWindowAndCommands(t *testing.T) {

@@ -125,7 +125,18 @@ func (s *Service) deleteFor(ctx context.Context, msg *telego.Message, action, re
 	if err != nil {
 		return err
 	}
-	return s.Store.AuditAction(ctx, msg.Chat.ID, msg.From.ID, action, reason)
+	if err := s.Store.AuditAction(ctx, msg.Chat.ID, msg.From.ID, action, reason); err != nil {
+		return err
+	}
+	name := "成员"
+	if msg.From != nil && strings.TrimSpace(msg.From.FirstName) != "" {
+		name = msg.From.FirstName
+	}
+	_ = s.sendTimed(ctx, &telego.SendMessageParams{
+		ChatID: chat(msg.Chat.ID),
+		Text:   fmt.Sprintf("💣 已清理 %s 的消息（原因：%s）。", name, reason),
+	}, 15, false)
+	return nil
 }
 
 func moderationTarget(msg *telego.Message, args []string) (int64, []string) {
@@ -443,7 +454,11 @@ func (s *Service) applySanction(ctx context.Context, c storage.Case) error {
 	}
 	final, cancel := context.WithTimeout(context.WithoutCancel(ctx), 4*time.Second)
 	defer cancel()
-	return s.Store.ConfirmSanction(final, c, penaltyNotice(c))
+	if err := s.Store.ConfirmSanction(final, c, penaltyNotice(c)); err != nil {
+		return err
+	}
+	s.notifyAdminsOfSanction(final, c)
+	return nil
 }
 
 func penaltyNotice(c storage.Case) string {

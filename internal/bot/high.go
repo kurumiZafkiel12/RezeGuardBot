@@ -226,12 +226,13 @@ func (s *Service) timeoutHigh(ctx context.Context, v storage.Verification) error
 	}
 	final, cancel := context.WithTimeout(context.WithoutCancel(ctx), 4*time.Second)
 	defer cancel()
-	_, err = s.Store.Penalize(final, storage.Case{
+	penalized, err := s.Store.Penalize(final, storage.Case{
 		Group: v.Group, User: v.User, Created: time.Now().Unix(), Until: 0,
 		Source: fmt.Sprintf("verify:%d", v.ID), Kind: "ban", Name: v.Name, Reason: "高防图片验证 120 秒超时封禁",
 	}, v.ID, fmt.Sprintf("💣 %s 120 秒未完成高防验证，拉环已扣——已自动封禁。觉得误伤就点下面申诉吧。", v.Name))
 	if err == nil {
 		cleanup()
+		s.notifyAdminsOfSanction(final, penalized)
 	}
 	return err
 }

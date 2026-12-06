@@ -461,7 +461,7 @@ func (s *Service) confirmTimeoutUpdate(ctx context.Context, event *telego.ChatMe
 }
 
 func (s *Service) finishTimeout(ctx context.Context, v storage.Verification) error {
-	_, err := s.Store.Penalize(ctx, storage.Case{
+	penalized, err := s.Store.Penalize(ctx, storage.Case{
 		Group: v.Group, User: v.User, Created: time.Now().Unix(), Source: fmt.Sprintf("verify:%d", v.ID),
 		Kind: "mute", Reason: "入群验证 90 秒超时永久禁言", Name: v.Name,
 	}, v.ID, fmt.Sprintf("💣 %s 90 秒没答完题，拉环已扣——暂时永久静默啦。觉得冤枉就点下面申诉吧。", v.Name))
@@ -478,6 +478,7 @@ func (s *Service) finishTimeout(ctx context.Context, v storage.Verification) err
 	if v.Entry > 0 {
 		_ = s.API.DeleteMessage(ctx, &telego.DeleteMessageParams{ChatID: chat(v.Group), MessageID: v.Entry})
 	}
+	s.notifyAdminsOfSanction(ctx, penalized)
 	return nil
 }
 

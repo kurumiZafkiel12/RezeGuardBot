@@ -72,6 +72,25 @@ func nonTargetScript(body string) bool {
 	return letters >= 8 && target*100 >= letters*65
 }
 
+var builtinSafeDomains = []string{
+	"miui.com", "mi.com", "xiaomi.com", "openwrt.org", "github.com", "githubusercontent.com", "gitlab.com",
+	"google.com", "android.com", "apple.com", "microsoft.com", "mozilla.org", "cloudflare.com",
+	"wikipedia.org", "stackoverflow.com", "reddit.com", "youtube.com", "youtu.be", "bilibili.com", "b23.tv",
+	"zhihu.com", "v2ex.com", "juejin.cn", "csdn.net", "cnblogs.com", "baidu.com", "qq.com", "163.com",
+	"jd.com", "taobao.com", "tmall.com", "huawei.com", "samsung.com", "lenovo.com", "asus.com", "tp-link.com",
+	"openai.com", "anthropic.com", "deepseek.com", "huggingface.co", "python.org", "pypi.org", "npmjs.com",
+	"go.dev", "golang.org", "docker.com", "debian.org", "ubuntu.com", "archlinux.org", "x.com", "twitter.com",
+}
+
+func isBuiltinSafeDomain(host string) bool {
+	for _, d := range builtinSafeDomains {
+		if host == d || strings.HasSuffix(host, "."+d) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Service) blockedLinks(ctx context.Context, msg *telego.Message, links []string, domains string) (bool, error) {
 	whitelist := strings.Split(domains, ",")
 	var own *url.URL
@@ -105,6 +124,9 @@ func (s *Service) blockedLinks(ctx context.Context, msg *telego.Message, links [
 			if name != "" && (path == "/"+name || strings.HasPrefix(path, "/"+name+"/")) {
 				continue
 			}
+		}
+		if isBuiltinSafeDomain(host) {
+			continue
 		}
 		allowed := false
 		for _, domain := range whitelist {
