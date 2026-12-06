@@ -942,7 +942,7 @@ func (s *Service) renderGroupPanel(ctx context.Context, gid int64, page string) 
 
 	case "spam":
 		text := fmt.Sprintf("<b>🛡️ 反垃圾与内容治理 · %s</b>\n\n"+
-			"• 陌生外链与拉人链拦截：<b>%s</b>\n"+
+			"• 拉人链 / 短链 / 风险外链拦截：<b>%s</b>\n"+
 			"• 跨账号矩阵重复广告：<b>%s</b>（联动防轰炸：<b>%s</b>）\n"+
 			"• 非目标语系刷屏拦截：<b>%s</b>\n"+
 			"• 成员 Bio 广告抽检：<b>%s</b>\n"+
@@ -951,7 +951,7 @@ func (s *Service) renderGroupPanel(ctx context.Context, gid int64, page string) 
 			title, onOffText(content.Links), onOffText(content.Matrix), onOffText(content.MatrixRaid),
 			onOffText(content.Scripts), onOffText(comm.Bio), fileModeLabel(controls.Files), dryRunText(dry))
 		rows := [][]telego.InlineKeyboardButton{
-			{btn("🔗 陌生外链："+onOffBadge(content.Links), "set:toggle:links"), btn("🔁 矩阵广告："+onOffBadge(content.Matrix), "set:toggle:matrix")},
+			{btn("🔗 风险/拉人链："+onOffBadge(content.Links), "set:toggle:links"), btn("🔁 矩阵广告："+onOffBadge(content.Matrix), "set:toggle:matrix")},
 			{btn("🚨 矩阵防轰炸："+onOffBadge(content.MatrixRaid), "set:toggle:matrixraid"), btn("🌐 外语刷屏："+onOffBadge(content.Scripts), "set:toggle:scripts")},
 			{btn("🧬 Bio 抽检："+onOffBadge(comm.Bio), "set:toggle:bio"), btn("📎 高危附件："+fileModeLabel(controls.Files), "set:cycle:files")},
 			{btn("🧪 试运行："+dryRunBadge(dry), "set:toggle:dryrun"), btn("🌐 白名单域名", "wiz:domains")},

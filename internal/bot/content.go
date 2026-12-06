@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"net"
 	"net/url"
 	"regexp"
 	"slices"
@@ -72,19 +73,27 @@ func nonTargetScript(body string) bool {
 	return letters >= 8 && target*100 >= letters*65
 }
 
-var builtinSafeDomains = []string{
-	"miui.com", "mi.com", "xiaomi.com", "openwrt.org", "github.com", "githubusercontent.com", "gitlab.com",
-	"google.com", "android.com", "apple.com", "microsoft.com", "mozilla.org", "cloudflare.com",
-	"wikipedia.org", "stackoverflow.com", "reddit.com", "youtube.com", "youtu.be", "bilibili.com", "b23.tv",
-	"zhihu.com", "v2ex.com", "juejin.cn", "csdn.net", "cnblogs.com", "baidu.com", "qq.com", "163.com",
-	"jd.com", "taobao.com", "tmall.com", "huawei.com", "samsung.com", "lenovo.com", "asus.com", "tp-link.com",
-	"openai.com", "anthropic.com", "deepseek.com", "huggingface.co", "python.org", "pypi.org", "npmjs.com",
-	"go.dev", "golang.org", "docker.com", "debian.org", "ubuntu.com", "archlinux.org", "x.com", "twitter.com",
+var riskyRedirectDomains = []string{
+	"bit.ly", "tinyurl.com", "t.cn", "dwz.cn", "url.cn", "suo.im", "reurl.cc",
+	"is.gd", "cutt.ly", "rb.gy", "shorturl.at", "s.id", "ow.ly", "tiny.cc",
+	"wa.me", "chat.whatsapp.com", "discord.gg", "line.me",
 }
 
-func isBuiltinSafeDomain(host string) bool {
-	for _, d := range builtinSafeDomains {
+var riskySpamTLDs = []string{
+	".tk", ".ml", ".ga", ".cf", ".gq", ".buzz", ".click", ".icu", ".cyou", ".monster",
+}
+
+func isRiskyLinkHost(host string) bool {
+	if net.ParseIP(host) != nil {
+		return true
+	}
+	for _, d := range riskyRedirectDomains {
 		if host == d || strings.HasSuffix(host, "."+d) {
+			return true
+		}
+	}
+	for _, tld := range riskySpamTLDs {
+		if strings.HasSuffix(host, tld) {
 			return true
 		}
 	}
@@ -95,14 +104,32 @@ func (s *Service) blockedLinks(ctx context.Context, msg *telego.Message, links [
 	whitelist := strings.Split(domains, ",")
 	var own *url.URL
 	checked := false
+	body := ""
+	if msg != nil {
+		body = msg.Text
+		if body == "" {
+			body = msg.Caption
+		}
+	}
+	hasAdIntent := body != "" && (solicitation.MatchString(body) || intentGuide.MatchString(body) || intentBenefit.MatchString(body))
 	for _, raw := range links {
 		u := contentURL(raw)
 		if u == nil {
 			return true, nil
 		}
 		host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+		allowed := false
+		for _, domain := range whitelist {
+			if domain != "" && (host == domain || strings.HasSuffix(host, "."+domain)) {
+				allowed = true
+				break
+			}
+		}
+		if allowed {
+			continue
+		}
 		switch host {
-		case "t.me", "www.t.me", "telegram.me", "www.telegram.me":
+		case "t.me", "www.t.me", "telegram.me", "www.telegram.me", "telegram.dog", "www.telegram.dog":
 			path := strings.ToLower(u.Path)
 			if strings.HasPrefix(path, "/+") || strings.HasPrefix(path, "/joinchat/") {
 				if !checked {
@@ -124,18 +151,9 @@ func (s *Service) blockedLinks(ctx context.Context, msg *telego.Message, links [
 			if name != "" && (path == "/"+name || strings.HasPrefix(path, "/"+name+"/")) {
 				continue
 			}
+			return true, nil
 		}
-		if isBuiltinSafeDomain(host) {
-			continue
-		}
-		allowed := false
-		for _, domain := range whitelist {
-			if domain != "" && (host == domain || strings.HasSuffix(host, "."+domain)) {
-				allowed = true
-				break
-			}
-		}
-		if !allowed {
+		if isRiskyLinkHost(host) || hasAdIntent {
 			return true, nil
 		}
 	}
