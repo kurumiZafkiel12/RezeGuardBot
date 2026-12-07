@@ -349,3 +349,147 @@ func TestPrivateJumpOrdinaryTimeoutAppliesPermanentMuteAndCleansMessages(t *test
 		t.Fatalf("expected both group entry (%d) and DM prompt (%d) to be deleted, got %+v", entryID, promptID, deleted)
 	}
 }
+
+func (f *fakePrivateVerifyStore) FinishVerification(_ context.Context, id int64, state string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.hasV && f.v.ID == id {
+		f.v.State = state
+	}
+	return nil
+}
+
+func (f *fakePrivateVerifyStore) AuditAction(_ context.Context, _, _ int64, _, _ string) error {
+	return nil
+}
+
+func TestManualVerify24hLifecycleAndTimeoutKick(t *testing.T) {
+	const groupID int64 = -1001234567890
+	const targetUser int64 = 555
+
+	var mu sync.Mutex
+	banned, unbanned := false, false
+	nextMsgID := 300
+	var store *fakePrivateVerifyStore
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		body, _ := io.ReadAll(r.Body)
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/restrictChatMember"):
+			_, _ = w.Write([]byte(`{"ok":true,"result":true}`))
+		case strings.HasSuffix(r.URL.Path, "/banChatMember"):
+			mu.Lock()
+			banned = true
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{"ok":true,"result":true}`))
+		case strings.HasSuffix(r.URL.Path, "/unbanChatMember"):
+			mu.Lock()
+			unbanned = true
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{"ok":true,"result":true}`))
+		case strings.HasSuffix(r.URL.Path, "/getChatMember"):
+			store.mu.Lock()
+			until := store.v.MuteUntil
+			store.mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ok": true,
+				"result": map[string]any{
+					"status":                   "restricted",
+					"is_member":                true,
+					"until_date":               until,
+					"can_send_messages":        false,
+					"can_send_audios":          false,
+					"can_send_documents":       false,
+					"can_send_photos":          false,
+					"can_send_videos":          false,
+					"can_send_video_notes":     false,
+					"can_send_voice_notes":     false,
+					"can_send_polls":           false,
+					"can_send_other_messages":  false,
+					"can_add_web_page_previews": false,
+					"user":                     map[string]any{"id": targetUser, "is_bot": false, "first_name": "Suspicious"},
+				},
+			})
+		case strings.HasSuffix(r.URL.Path, "/sendMessage"), strings.HasSuffix(r.URL.Path, "/sendPhoto"):
+			var m struct {
+				ChatID int64 `json:"chat_id"`
+			}
+			_ = json.Unmarshal(body, &m)
+			mu.Lock()
+			nextMsgID++
+			id := nextMsgID
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ok": true,
+				"result": map[string]any{
+					"message_id": id,
+					"chat":       map[string]any{"id": m.ChatID, "type": "supergroup"},
+				},
+			})
+		default:
+			_, _ = w.Write([]byte(`{"ok":true,"result":true}`))
+		}
+	}))
+	defer srv.Close()
+
+	botAPI, err := telego.NewBot("123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi", telego.WithAPIServer(srv.URL))
+	if err != nil {
+		t.Fatalf("new bot: %v", err)
+	}
+	// Group has automatic join verification OFF — manual /reverify must still work!
+	store = &fakePrivateVerifyStore{
+		group: storage.Group{Verify: false, Mode: "off"},
+	}
+	svc := &Service{
+		API:      botAPI,
+		Store:    store,
+		Config:   config.Config{},
+		Log:      slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Username: "RezeGuardBot",
+		SelfID:   123456789,
+	}
+
+	// 1. Admin triggers /reverify -> 24h deadline, group jump-link sent.
+	if err := svc.startManualVerify(context.Background(), groupID, 111, telego.User{ID: targetUser, FirstName: "Suspicious"}); err != nil {
+		t.Fatalf("startManualVerify: %v", err)
+	}
+	if store.v.Mode != "manualVerify" || store.v.Entry == 0 {
+		t.Fatalf("expected manualVerify with group entry, got %+v", store.v)
+	}
+	if d := time.Unix(store.v.Deadline, 0).Sub(time.Now()); d < 23*time.Hour || d > 25*time.Hour {
+		t.Fatalf("expected ~24h deadline, got %s", d)
+	}
+
+	// 2. Target user opens DM jump-link even with group Verify=false -> gets 6-option image captcha.
+	if err := svc.openHigh(context.Background(), targetUser, "77"); err != nil {
+		t.Fatalf("openHigh manualVerify: %v", err)
+	}
+	if store.v.Prompt == 0 || store.v.Answer < 100000 {
+		t.Fatalf("expected 6-digit image captcha saved, got prompt=%d answer=%d", store.v.Prompt, store.v.Answer)
+	}
+
+	// 3. 24h expires without completing -> auto-kicks (Ban + Unban) and expires session.
+	store.mu.Lock()
+	store.v.Deadline = time.Now().Unix() - 1
+	store.mu.Unlock()
+	if err := svc.timeout(context.Background(), 77); err != nil {
+		t.Fatalf("timeout manualVerify: %v", err)
+	}
+	if !banned || !unbanned {
+		t.Fatalf("expected kick (ban+unban) on 24h timeout, got banned=%v unbanned=%v", banned, unbanned)
+	}
+	if store.v.State != "expired" {
+		t.Fatalf("expected expired state after kick, got %s", store.v.State)
+	}
+
+	// 4. Verify https://macos.telegram.org/#fast is NOT blocked as a spam link.
+	msg := &telego.Message{
+		Chat: telego.Chat{ID: groupID, Type: telego.ChatTypeSupergroup},
+		Text: "https://macos.telegram.org/#fast",
+	}
+	blocked, err := svc.blockedLinks(context.Background(), msg, messageLinks(msg, msg.Text), "")
+	if err != nil || blocked {
+		t.Fatalf("official telegram.org link must not be blocked, blocked=%v err=%v", blocked, err)
+	}
+}

@@ -27,7 +27,7 @@ var builtinAdPhrases = []string{
 }
 
 var (
-	intentGuide   = regexp.MustCompile(`(?i)(私聊我|私我|私信|加我|联系我|滴滴|点我头像|看我简介|进群领|免费领|加v|加微|vx|whatsapp|telegram|@[a-z][a-z0-9_]{3,})`)
+	intentGuide   = regexp.MustCompile(`(?i)(私聊我|私我|私信|加我|联系我|滴滴|点我头像|看我简介|进群领|免费领|加v|加微|vx|whatsapp|@[a-z][a-z0-9_]{3,})`)
 	intentBenefit = regexp.MustCompile(`(?i)(日赚|返利|佣金|高薪|兼职|福利|返现|稳赚|提现|代付|代收|收u|出u|回u|黑u|白资|收款|回款|下发|走账|押金|压金|无套路|无前期|日薪|月入|套现|下款|放码|收码|优惠券|免费资源)`)
 )
 

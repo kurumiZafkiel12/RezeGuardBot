@@ -111,7 +111,8 @@ func (s *Service) blockedLinks(ctx context.Context, msg *telego.Message, links [
 			body = msg.Caption
 		}
 	}
-	hasAdIntent := body != "" && (solicitation.MatchString(body) || intentGuide.MatchString(body) || intentBenefit.MatchString(body))
+	plainBody := rawLink.ReplaceAllString(body, " ")
+	hasAdIntent := plainBody != "" && (solicitation.MatchString(plainBody) || (intentGuide.MatchString(plainBody) && intentBenefit.MatchString(plainBody)))
 	for _, raw := range links {
 		u := contentURL(raw)
 		if u == nil {

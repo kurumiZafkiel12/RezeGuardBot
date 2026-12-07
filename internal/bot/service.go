@@ -393,8 +393,12 @@ func (s *Service) timeout(ctx context.Context, id int64) error {
 	if err != nil {
 		return err
 	}
-	if latest.ID != v.ID || !policy.Verify || (policy.Mode != v.Mode && policy.Mode != "hybrid") {
+	modeAllowed := v.Mode == "manualVerify" || (policy.Verify && (policy.Mode == v.Mode || policy.Mode == "hybrid"))
+	if latest.ID != v.ID || !modeAllowed {
 		return s.Store.FinishVerification(ctx, v.ID, "cancelled")
+	}
+	if v.Mode == "manualVerify" {
+		return s.timeoutManualVerify(ctx, v)
 	}
 	if v.Mode == "highDefense" {
 		return s.timeoutHigh(ctx, v)

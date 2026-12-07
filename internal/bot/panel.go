@@ -367,7 +367,7 @@ func helpContent(private bool) (string, *telego.InlineKeyboardMarkup) {
 			"<b>1. 可视化面板（推荐）</b>\n" +
 			"• 拉我进超级群给最小权限，群内发 <code>/setbot</code> 就能按钮式配置验证（含混合随机）、欢迎语、群规、超强防广告、内容锁、夜间模式、待办中心、规则试跑与权限自检。\n\n" +
 			"<b>2. 群内常用指令</b>\n" +
-			"• 执法：<code>/warn</code> <code>/unwarn</code> <code>/purge</code> <code>/mute</code> <code>/dmute</code> <code>/ban</code> <code>/dban</code> <code>/kick</code> <code>/tempban</code> <code>/unmute</code> <code>/unban</code>\n" +
+			"• 执法：<code>/reverify</code> <code>/warn</code> <code>/unwarn</code> <code>/purge</code> <code>/mute</code> <code>/dmute</code> <code>/ban</code> <code>/dban</code> <code>/kick</code> <code>/tempban</code> <code>/unmute</code> <code>/unban</code>\n" +
 			"• 群控：<code>/lockall</code> <code>/unlockall</code> <code>/nightmode</code> <code>/trust</code> <code>/untrust</code> <code>/info</code>\n" +
 			"• 同步：<code>/exportcfg</code> <code>/copycfg 源群ID</code> <code>/notes</code> <code>/rules</code> <code>/zombies</code>"
 		markup := &telego.InlineKeyboardMarkup{InlineKeyboard: [][]telego.InlineKeyboardButton{
@@ -379,6 +379,7 @@ func helpContent(private bool) (string, *telego.InlineKeyboardMarkup) {
 		"<b>⚙️ 可视化面板</b>\n" +
 		"• <code>/setbot</code> — 打开私聊管理面板（待办中心/混合验证/欢迎语/防广告/规则试跑/自检）\n\n" +
 		"<b>⚖️ 快捷执法（回复消息或加用户 ID）</b>\n" +
+		"• <code>/reverify</code>（或 <code>/verify</code>）— 手动要求成员 24 小时内私聊验证，期间禁言、超时自动踢出\n" +
 		"• <code>/warn [原因]</code> / <code>/unwarn</code> / <code>/warns</code> — 警告阶梯\n" +
 		"• <code>/purge [1-100]</code> — 批量清屏\n" +
 		"• <code>/mute [时长]</code> / <code>/dmute [时长]</code> / <code>/ban</code> / <code>/dban</code> / <code>/tempban 时长</code> / <code>/kick</code>\n" +

@@ -238,7 +238,7 @@ func (s *Service) command(ctx context.Context, msg *telego.Message) (bool, error
 		return false, nil
 	}
 	switch command {
-	case "/start", "/setbot", "/help", "/warn", "/unwarn", "/warns", "/purge", "/nightmode", "/exportcfg", "/copycfg",
+	case "/start", "/setbot", "/help", "/warn", "/unwarn", "/warns", "/purge", "/nightmode", "/exportcfg", "/copycfg", "/reverify", "/verify",
 		"/mute", "/dmute", "/ban", "/dban", "/kick", "/unmute", "/unban", "/tempban",
 		"/lockall", "/unlockall", "/slowmode", "/bansticker", "/unbansticker", "/files", "/info", "/logchannel", "/govern", "/governance", "/cleanup", "/reportmode", "/verification", "/rule", "/trust", "/untrust", "/dryrun":
 	default:
@@ -261,6 +261,8 @@ func (s *Service) command(ctx context.Context, msg *telego.Message) (bool, error
 	case "/help":
 		_ = s.API.DeleteMessage(ctx, &telego.DeleteMessageParams{ChatID: chat(group), MessageID: msg.MessageID})
 		return true, s.sendGroupHelp(ctx, group)
+	case "/reverify", "/verify":
+		return true, s.handleManualVerifyCommand(ctx, msg, args)
 	case "/warn", "/unwarn", "/warns":
 		return true, s.handleWarnCommand(ctx, msg, command, args)
 	case "/purge":

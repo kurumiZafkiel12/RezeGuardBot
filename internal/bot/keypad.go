@@ -125,7 +125,7 @@ func (s *Service) highKey(ctx context.Context, q *telego.CallbackQuery, id int64
 		return "", err
 	}
 	if v.User != q.From.ID || q.Message.GetChat().ID != v.User || q.Message.GetMessageID() != v.Prompt ||
-		v.Mode != "highDefense" || !s.Config.AllowsGroup(strconv.FormatInt(v.Group, 10)) {
+		(v.Mode != "highDefense" && v.Mode != "manualVerify") || !s.Config.AllowsGroup(strconv.FormatInt(v.Group, 10)) {
 		return "验证已失效或不属于你。", nil
 	}
 	latest, err := s.Store.Active(ctx, v.Group, v.User)
@@ -142,7 +142,8 @@ func (s *Service) highKey(ctx context.Context, q *telego.CallbackQuery, id int64
 	if err != nil {
 		return "", err
 	}
-	if latest.ID != id || !policy.Verify || (policy.Mode != v.Mode && policy.Mode != "hybrid") || !s.Config.AllowsGroup(strconv.FormatInt(v.Group, 10)) {
+	modeAllowed := v.Mode == "manualVerify" || (policy.Verify && (policy.Mode == v.Mode || policy.Mode == "hybrid"))
+	if latest.ID != id || !modeAllowed || !s.Config.AllowsGroup(strconv.FormatInt(v.Group, 10)) {
 		return "验证已失效。", nil
 	}
 	guess, attempts, err := s.Store.Keypad(ctx, id)
