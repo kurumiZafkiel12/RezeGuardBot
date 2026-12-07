@@ -24,6 +24,7 @@ type AdvancedGuard struct {
 	NightActive   bool
 	HybridModes   string
 	VerifyInDM    bool
+	AutoWarn      bool
 }
 
 type NightGroup struct {
@@ -51,7 +52,8 @@ var advancedSchema = []string{
 		night_end INT NOT NULL DEFAULT 7,
 		night_active BOOLEAN NOT NULL DEFAULT FALSE,
 		hybrid_modes VARCHAR(128) NOT NULL DEFAULT '',
-		verify_in_dm BOOLEAN NOT NULL DEFAULT FALSE
+		verify_in_dm BOOLEAN NOT NULL DEFAULT FALSE,
+		auto_warn BOOLEAN NOT NULL DEFAULT FALSE
 	) ENGINE=InnoDB`,
 	`CREATE TABLE IF NOT EXISTS group_member_warns(
 		group_id BIGINT NOT NULL,
@@ -75,10 +77,10 @@ func defaultAdvancedGuard() AdvancedGuard {
 func (m MySQL) AdvancedGuard(ctx context.Context, group int64) (AdvancedGuard, error) {
 	g := defaultAdvancedGuard()
 	err := m.DB.QueryRowContext(ctx, `SELECT builtin_ads,builtin_action,lock_forward,lock_media,lock_link,
-		newbie_minutes,warn_limit,warn_action,night_enabled,night_start,night_end,night_active,COALESCE(hybrid_modes,''),COALESCE(verify_in_dm,FALSE)
+		newbie_minutes,warn_limit,warn_action,night_enabled,night_start,night_end,night_active,COALESCE(hybrid_modes,''),COALESCE(verify_in_dm,FALSE),COALESCE(auto_warn,FALSE)
 		FROM group_advanced_guard WHERE group_id=?`, group).Scan(
 		&g.BuiltinAds, &g.BuiltinAction, &g.LockForward, &g.LockMedia, &g.LockLink,
-		&g.NewbieMinutes, &g.WarnLimit, &g.WarnAction, &g.NightEnabled, &g.NightStart, &g.NightEnd, &g.NightActive, &g.HybridModes, &g.VerifyInDM,
+		&g.NewbieMinutes, &g.WarnLimit, &g.WarnAction, &g.NightEnabled, &g.NightStart, &g.NightEnd, &g.NightActive, &g.HybridModes, &g.VerifyInDM, &g.AutoWarn,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return g, nil
@@ -86,7 +88,7 @@ func (m MySQL) AdvancedGuard(ctx context.Context, group int64) (AdvancedGuard, e
 	if g.WarnLimit < 2 || g.WarnLimit > 10 {
 		g.WarnLimit = 3
 	}
-	if g.BuiltinAction != "delete" && g.BuiltinAction != "mute" && g.BuiltinAction != "ban" {
+	if g.BuiltinAction != "delete" && g.BuiltinAction != "warn" && g.BuiltinAction != "mute" && g.BuiltinAction != "ban" {
 		g.BuiltinAction = "delete"
 	}
 	if g.WarnAction != "mute" && g.WarnAction != "ban" {
@@ -99,7 +101,7 @@ func (m MySQL) SaveAdvancedGuard(ctx context.Context, group int64, g AdvancedGua
 	if g.WarnLimit < 2 || g.WarnLimit > 10 {
 		g.WarnLimit = 3
 	}
-	if g.BuiltinAction != "delete" && g.BuiltinAction != "mute" && g.BuiltinAction != "ban" {
+	if g.BuiltinAction != "delete" && g.BuiltinAction != "warn" && g.BuiltinAction != "mute" && g.BuiltinAction != "ban" {
 		g.BuiltinAction = "delete"
 	}
 	if g.WarnAction != "mute" && g.WarnAction != "ban" {
@@ -107,15 +109,15 @@ func (m MySQL) SaveAdvancedGuard(ctx context.Context, group int64, g AdvancedGua
 	}
 	_, err := m.DB.ExecContext(ctx, `INSERT INTO group_advanced_guard(
 		group_id,builtin_ads,builtin_action,lock_forward,lock_media,lock_link,
-		newbie_minutes,warn_limit,warn_action,night_enabled,night_start,night_end,night_active,hybrid_modes,verify_in_dm
-	) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE
+		newbie_minutes,warn_limit,warn_action,night_enabled,night_start,night_end,night_active,hybrid_modes,verify_in_dm,auto_warn
+	) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE
 		builtin_ads=VALUES(builtin_ads),builtin_action=VALUES(builtin_action),
 		lock_forward=VALUES(lock_forward),lock_media=VALUES(lock_media),lock_link=VALUES(lock_link),
 		newbie_minutes=VALUES(newbie_minutes),warn_limit=VALUES(warn_limit),warn_action=VALUES(warn_action),
 		night_enabled=VALUES(night_enabled),night_start=VALUES(night_start),night_end=VALUES(night_end),
-		hybrid_modes=VALUES(hybrid_modes),verify_in_dm=VALUES(verify_in_dm)`,
+		hybrid_modes=VALUES(hybrid_modes),verify_in_dm=VALUES(verify_in_dm),auto_warn=VALUES(auto_warn)`,
 		group, g.BuiltinAds, g.BuiltinAction, g.LockForward, g.LockMedia, g.LockLink,
-		g.NewbieMinutes, g.WarnLimit, g.WarnAction, g.NightEnabled, g.NightStart, g.NightEnd, g.NightActive, clip(g.HybridModes, 128), g.VerifyInDM)
+		g.NewbieMinutes, g.WarnLimit, g.WarnAction, g.NightEnabled, g.NightStart, g.NightEnd, g.NightActive, clip(g.HybridModes, 128), g.VerifyInDM, g.AutoWarn)
 	return err
 }
 
@@ -263,7 +265,7 @@ func (m MySQL) CopyGroupConfig(ctx context.Context, target int64, data CopyConfi
 	if g.WarnLimit < 2 || g.WarnLimit > 10 {
 		g.WarnLimit = 3
 	}
-	if g.BuiltinAction != "delete" && g.BuiltinAction != "mute" && g.BuiltinAction != "ban" {
+	if g.BuiltinAction != "delete" && g.BuiltinAction != "warn" && g.BuiltinAction != "mute" && g.BuiltinAction != "ban" {
 		g.BuiltinAction = "delete"
 	}
 	if g.WarnAction != "mute" && g.WarnAction != "ban" {
@@ -271,15 +273,15 @@ func (m MySQL) CopyGroupConfig(ctx context.Context, target int64, data CopyConfi
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO group_advanced_guard(
 		group_id,builtin_ads,builtin_action,lock_forward,lock_media,lock_link,
-		newbie_minutes,warn_limit,warn_action,night_enabled,night_start,night_end,night_active,hybrid_modes,verify_in_dm
-	) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,FALSE,?,?) ON DUPLICATE KEY UPDATE
+		newbie_minutes,warn_limit,warn_action,night_enabled,night_start,night_end,night_active,hybrid_modes,verify_in_dm,auto_warn
+	) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,FALSE,?,?,?) ON DUPLICATE KEY UPDATE
 		builtin_ads=VALUES(builtin_ads),builtin_action=VALUES(builtin_action),
 		lock_forward=VALUES(lock_forward),lock_media=VALUES(lock_media),lock_link=VALUES(lock_link),
 		newbie_minutes=VALUES(newbie_minutes),warn_limit=VALUES(warn_limit),warn_action=VALUES(warn_action),
 		night_enabled=VALUES(night_enabled),night_start=VALUES(night_start),night_end=VALUES(night_end),
-		hybrid_modes=VALUES(hybrid_modes),verify_in_dm=VALUES(verify_in_dm)`,
+		hybrid_modes=VALUES(hybrid_modes),verify_in_dm=VALUES(verify_in_dm),auto_warn=VALUES(auto_warn)`,
 		target, g.BuiltinAds, g.BuiltinAction, g.LockForward, g.LockMedia, g.LockLink,
-		g.NewbieMinutes, g.WarnLimit, g.WarnAction, g.NightEnabled, g.NightStart, g.NightEnd, clip(g.HybridModes, 128), g.VerifyInDM); err != nil {
+		g.NewbieMinutes, g.WarnLimit, g.WarnAction, g.NightEnabled, g.NightStart, g.NightEnd, clip(g.HybridModes, 128), g.VerifyInDM, g.AutoWarn); err != nil {
 		return 0, err
 	}
 	copied := 0

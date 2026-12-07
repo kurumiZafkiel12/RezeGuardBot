@@ -922,20 +922,20 @@ func (s *Service) renderGroupPanel(ctx context.Context, gid int64, page string) 
 			nightLabel = fmt.Sprintf("✅ %02d:00–%02d:00 (UTC+8)", guard.NightStart, guard.NightEnd)
 		}
 		text := fmt.Sprintf("<b>🔒 超强防广告 · 内容锁 · 夜间模式 · %s</b>\n\n"+
-			"• 内置 24 条中文广告 + 诱导引流 + 密集表情 / via_bot / 外链按钮 / Story：<b>%s</b>（处罚：<b>%s</b>）\n"+
+			"• 内置 36 条中文广告 + 诱导引流 + 密集表情 / 外链按钮：<b>%s</b>（处罚：<b>%s</b>）\n"+
 			"• 内容锁：禁转发 <b>%s</b> · 禁媒体 <b>%s</b> · 禁外链 <b>%s</b>\n"+
 			"• 新人冷启动保护（禁转发/媒体/外链）：<b>%s</b>\n"+
-			"• 警告阶梯：满 <b>%d</b> 次自动 <b>%s</b>（附申诉按钮）\n"+
+			"• 警告阶梯：删消息自动警告 <b>%s</b> · 满 <b>%d</b> 次自动 <b>%s</b>（附申诉按钮）\n"+
 			"• 夜间定时静默：<b>%s</b>（不误解手动全员禁言）",
 			title, onOffText(guard.BuiltinAds), builtinActionLabel(guard.BuiltinAction),
 			onOffBadge(guard.LockForward), onOffBadge(guard.LockMedia), onOffBadge(guard.LockLink),
-			newbieLabel, guard.WarnLimit, warnActionLabel(guard.WarnAction), nightLabel)
+			newbieLabel, onOffBadge(guard.AutoWarn), guard.WarnLimit, warnActionLabel(guard.WarnAction), nightLabel)
 		rows := [][]telego.InlineKeyboardButton{
 			{btn("🛡️ 内置超强防广告："+onOffBadge(guard.BuiltinAds), "set:guard:builtin"), btn("⚖️ 广告处罚："+builtinActionLabel(guard.BuiltinAction), "set:guard:builtin_act")},
 			{btn("🚫 禁转发："+onOffBadge(guard.LockForward), "set:guard:fwd"), btn("🖼️ 禁媒体："+onOffBadge(guard.LockMedia), "set:guard:media")},
 			{btn("🔗 禁外链："+onOffBadge(guard.LockLink), "set:guard:link"), btn("🐣 新人保护："+newbieLabel, "set:guard:newbie")},
 			{btn(fmt.Sprintf("⚠️ 警告阈值：%d 次", guard.WarnLimit), "set:guard:warnlim"), btn("⚖️ 满警告："+warnActionLabel(guard.WarnAction), "set:guard:warnact")},
-			{btn("🌙 夜间静默："+onOffBadge(guard.NightEnabled), "set:guard:night")},
+			{btn("⚠️ 删消息自动警告："+onOffBadge(guard.AutoWarn), "set:guard:autowarn"), btn("🌙 夜间静默："+onOffBadge(guard.NightEnabled), "set:guard:night")},
 			{btn("⬅️ 返回群总览", "home")},
 		}
 		return text, &telego.InlineKeyboardMarkup{InlineKeyboard: rows}, nil
@@ -1133,6 +1133,8 @@ func (s *Service) applyPanelAction(ctx context.Context, gid, actor int64, member
 			}
 			switch guard.BuiltinAction {
 			case "delete":
+				guard.BuiltinAction = "warn"
+			case "warn":
 				guard.BuiltinAction = "mute"
 			case "mute":
 				guard.BuiltinAction = "ban"
@@ -1186,6 +1188,11 @@ func (s *Service) applyPanelAction(ctx context.Context, gid, actor int64, member
 			} else {
 				guard.WarnAction = "mute"
 			}
+		case "autowarn":
+			if !canDecide(member) {
+				return "guard", "开启违规自动警告升级需要「限制成员」权限。", nil
+			}
+			guard.AutoWarn = !guard.AutoWarn
 		case "night":
 			if !canDecide(member) {
 				return "guard", "需要本群「限制成员」管理员权限。", nil
@@ -1529,6 +1536,8 @@ func caseStateLabel(state string) string {
 
 func builtinActionLabel(mode string) string {
 	switch mode {
+	case "warn":
+		return "删+记警告"
 	case "mute":
 		return "删+禁言1h"
 	case "ban":

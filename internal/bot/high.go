@@ -232,7 +232,7 @@ func (s *Service) timeoutHigh(ctx context.Context, v storage.Verification) error
 	}, v.ID, fmt.Sprintf("💣 %s 120 秒未完成高防验证，拉环已扣——已自动封禁。觉得误伤就点下面申诉吧。", v.Name))
 	if err == nil {
 		cleanup()
-		s.notifyAdminsOfSanction(final, penalized)
+		s.notifyAdminsOfSanction(final, penalized, "")
 	}
 	return err
 }

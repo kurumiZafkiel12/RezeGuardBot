@@ -120,6 +120,38 @@ func (s *Service) enforceControls(ctx context.Context, msg *telego.Message, edit
 	return false, nil
 }
 
+func messageSnippet(msg *telego.Message) string {
+	if msg == nil {
+		return ""
+	}
+	raw := strings.TrimSpace(msg.Text)
+	if raw == "" {
+		raw = strings.TrimSpace(msg.Caption)
+	}
+	if raw != "" {
+		return clipLabel(strings.Join(strings.Fields(raw), " "), 220)
+	}
+	switch {
+	case len(msg.Photo) > 0:
+		return "[图片]"
+	case msg.Video != nil:
+		return "[视频]"
+	case msg.Document != nil:
+		if msg.Document.FileName != "" {
+			return "[文件: " + clipLabel(msg.Document.FileName, 60) + "]"
+		}
+		return "[文件]"
+	case msg.Sticker != nil:
+		return "[贴纸]"
+	case msg.Animation != nil:
+		return "[GIF/动画]"
+	case msg.Audio != nil || msg.Voice != nil:
+		return "[音频/语音]"
+	default:
+		return "[非文本消息]"
+	}
+}
+
 func (s *Service) deleteFor(ctx context.Context, msg *telego.Message, action, reason string) error {
 	err := s.API.DeleteMessage(ctx, &telego.DeleteMessageParams{ChatID: chat(msg.Chat.ID), MessageID: msg.MessageID})
 	if err != nil {
@@ -135,10 +167,36 @@ func (s *Service) deleteFor(ctx context.Context, msg *telego.Message, action, re
 	if msg.From != nil && strings.TrimSpace(msg.From.FirstName) != "" {
 		name = msg.From.FirstName
 	}
+	snippet := messageSnippet(msg)
+	warnTag := ""
+	if action != "GO_SLOW_DELETE" && msg.From != nil {
+		if guard, gErr := s.Store.AdvancedGuard(ctx, msg.Chat.ID); gErr == nil {
+			shouldWarn := guard.AutoWarn || (action == "GO_BUILTIN_AD" && guard.BuiltinAction == "warn")
+			if shouldWarn {
+				if count, wErr := s.Store.AddWarn(ctx, msg.Chat.ID, msg.From.ID); wErr == nil {
+					if count >= guard.WarnLimit {
+						var until int64
+						if guard.WarnAction == "mute" {
+							until = time.Now().Add(time.Hour).Unix()
+						}
+						fullReason := fmt.Sprintf("%s（警告满 %d/%d）", reason, count, guard.WarnLimit)
+						if err := s.applyMessageSanction(ctx, msg, guard.WarnAction, until, fullReason); err == nil {
+							_ = s.Store.ResetWarn(ctx, msg.Chat.ID, msg.From.ID)
+							return nil
+						}
+					}
+					warnTag = fmt.Sprintf(" · 警告 %d/%d", count, guard.WarnLimit)
+				}
+			}
+		}
+	}
 	_ = s.sendTimed(ctx, &telego.SendMessageParams{
 		ChatID: chat(msg.Chat.ID),
-		Text:   fmt.Sprintf("💣 已清理 %s 的消息（原因：%s）。", name, reason),
+		Text:   fmt.Sprintf("💣 已清理 %s 的消息（原因：%s%s）。", name, reason, warnTag),
 	}, 15, false)
+	if action != "GO_SLOW_DELETE" && msg.From != nil {
+		s.notifyAdminsOfDelete(ctx, msg.Chat.ID, msg.From.ID, name, reason, warnTag, snippet)
+	}
 	return nil
 }
 
@@ -433,10 +491,14 @@ func (s *Service) applyMessageSanction(ctx context.Context, msg *telego.Message,
 	}
 	c := storage.Case{Group: group, User: user, Kind: kind, Until: until, Created: time.Now().Unix(),
 		Source: fmt.Sprintf("ad:%d", msg.MessageID), Name: msg.From.FirstName, Reason: reason}
-	return s.applySanction(ctx, c)
+	return s.applySanctionWithSnippet(ctx, c, messageSnippet(msg))
 }
 
 func (s *Service) applySanction(ctx context.Context, c storage.Case) error {
+	return s.applySanctionWithSnippet(ctx, c, "")
+}
+
+func (s *Service) applySanctionWithSnippet(ctx context.Context, c storage.Case, snippet string) error {
 	c, err := s.Store.ReserveSanction(ctx, c)
 	if err != nil || c.State != "applying" {
 		return err
@@ -460,7 +522,7 @@ func (s *Service) applySanction(ctx context.Context, c storage.Case) error {
 	if err := s.Store.ConfirmSanction(final, c, penaltyNotice(c)); err != nil {
 		return err
 	}
-	s.notifyAdminsOfSanction(final, c)
+	s.notifyAdminsOfSanction(final, c, snippet)
 	return nil
 }
 

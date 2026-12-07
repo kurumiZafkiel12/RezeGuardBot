@@ -478,7 +478,7 @@ func (s *Service) finishTimeout(ctx context.Context, v storage.Verification) err
 	if v.Entry > 0 {
 		_ = s.API.DeleteMessage(ctx, &telego.DeleteMessageParams{ChatID: chat(v.Group), MessageID: v.Entry})
 	}
-	s.notifyAdminsOfSanction(ctx, penalized)
+	s.notifyAdminsOfSanction(ctx, penalized, "")
 	return nil
 }
 

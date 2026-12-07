@@ -113,7 +113,7 @@ func (s *Service) deliverAudit(ctx context.Context, a storage.AuditDelivery) err
 	}
 	return sendErr
 }
-func (s *Service) notifyAdminsOfSanction(ctx context.Context, c storage.Case) {
+func (s *Service) notifyAdminsOfSanction(ctx context.Context, c storage.Case, snippet string) {
 	if c.ID <= 0 || c.Group >= 0 {
 		return
 	}
@@ -127,6 +127,9 @@ func (s *Service) notifyAdminsOfSanction(ctx context.Context, c storage.Case) {
 	}
 	text := fmt.Sprintf("🔔 处罚通知 · %s\n• 成员：%s（%d）\n• 处置：%s\n• 原因：%s",
 		groupName, c.Name, c.User, penaltyNotice(c), c.Reason)
+	if strings.TrimSpace(snippet) != "" {
+		text += "\n• 原消息：" + snippet
+	}
 	markup := keyboard(telego.InlineKeyboardButton{Text: "↩️ 撤销此处罚", CallbackData: fmt.Sprintf("ru:%d", c.ID)})
 	for _, admin := range admins {
 		who := admin.MemberUser()
@@ -139,6 +142,38 @@ func (s *Service) notifyAdminsOfSanction(ctx context.Context, c storage.Case) {
 		}
 		_, _ = s.API.SendMessage(ctx, &telego.SendMessageParams{
 			ChatID: chat(who.ID), Text: text, ReplyMarkup: markup,
+		})
+	}
+}
+
+func (s *Service) notifyAdminsOfDelete(ctx context.Context, group, user int64, name, reason, warnTag, snippet string) {
+	if group >= 0 {
+		return
+	}
+	admins, err := s.API.GetChatAdministrators(ctx, &telego.GetChatAdministratorsParams{ChatID: chat(group)})
+	if err != nil {
+		return
+	}
+	groupName := fmt.Sprintf("群 %d", group)
+	if g, gErr := s.Store.Group(ctx, group); gErr == nil {
+		groupName = groupDisplayName(g.Name, group)
+	}
+	text := fmt.Sprintf("🗑️ 删消息通知 · %s\n• 成员：%s（%d）\n• 原因：%s%s",
+		groupName, name, user, reason, warnTag)
+	if strings.TrimSpace(snippet) != "" {
+		text += "\n• 原消息：" + snippet
+	}
+	for _, admin := range admins {
+		who := admin.MemberUser()
+		if !canDecide(admin) || who.IsBot || who.ID == user {
+			continue
+		}
+		canDM, dmErr := s.Store.CanNotify(ctx, who.ID)
+		if dmErr != nil || (!canDM && admin.MemberStatus() != telego.MemberStatusCreator) {
+			continue
+		}
+		_, _ = s.API.SendMessage(ctx, &telego.SendMessageParams{
+			ChatID: chat(who.ID), Text: text,
 		})
 	}
 }

@@ -22,6 +22,9 @@ func (m MySQL) migrateQueues(ctx context.Context) error {
 	if err := m.ensureColumn(ctx, "group_advanced_guard", "verify_in_dm", "BOOLEAN NOT NULL DEFAULT FALSE"); err != nil {
 		return err
 	}
+	if err := m.ensureColumn(ctx, "group_advanced_guard", "auto_warn", "BOOLEAN NOT NULL DEFAULT FALSE"); err != nil {
+		return err
+	}
 	if err := m.migrateAuditCursor(ctx); err != nil {
 		return err
 	}
