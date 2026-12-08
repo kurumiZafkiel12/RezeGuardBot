@@ -69,13 +69,21 @@ func (s *Service) communityMessage(ctx context.Context, msg *telego.Message) (bo
 	if err != nil {
 		return true, err
 	}
+	if !isGroupAdmin(current) {
+		return false, nil
+	}
 	allow := permitted(current, "/files")
+	permHint := "⚠️ 你当前缺少本群「删除消息」管理员权限。"
 	if cmd == "/community" && strings.HasPrefix(args, "entry ") {
 		a, ok := current.(*telego.ChatMemberAdministrator)
 		allow = current.MemberStatus() == telego.MemberStatusCreator || ok && a.CanInviteUsers
+		permHint = "⚠️ 你当前缺少本群「邀请用户」管理员权限。"
 	}
 	if !allow {
-		return reply("需要本群对应的管理员权限。")
+		return true, s.sendTimed(ctx, &telego.SendMessageParams{
+			ChatID: chat(group),
+			Text:   permHint,
+		}, 15, false)
 	}
 	switch cmd {
 	case "/zombies":

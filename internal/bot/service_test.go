@@ -172,6 +172,100 @@ func TestAdvancedAdDetector(t *testing.T) {
 	}
 }
 
+func TestChineseAntiObfuscationAndFalsePositiveSafety(t *testing.T) {
+	spamSamples := []string{
+		"曰入.伍仟.有吱富宝就能做\n@cpxing",
+		"囸入_叁仟_有支富宝就能做",
+		"日.入.5.k+，手机可做，一单一洁",
+		"只要有薇信和银行咔就可以做，一单200米",
+		"有 zfb 就能做 @spam_worker",
+		"支亻寸宝代收 足包分车队",
+		"长期高价收微信号闲鱼号",
+		"租支付宝实名号 @buyer99",
+		"菠菜娱乐棋牌代理",
+		"同城约泡全国空酱",
+	}
+	for _, sample := range spamSamples {
+		if ok, reason := detectAdvancedAd(&telego.Message{Text: sample}, sample); !ok {
+			t.Fatalf("expected obfuscated spam %q to be caught", sample)
+		} else if reason == "" {
+			t.Fatalf("expected non-empty reason for %q", sample)
+		}
+	}
+
+	safeChatSamples := []string{
+		"@alice 京东优惠券还有吗",
+		"@kurumi 什么时候发群福利",
+		"@bob 我昨晚提现还没到账",
+		"@charlie 租房押金退了吗",
+		"你有支付宝吗？转你50块早饭钱",
+		"路由器的 VXLAN 和 AVX2 编译免费资源",
+		"git@github.com:user/repo.git 提交了返利模块修复",
+		"晚上吃炒菠菜面",
+		"听说送外卖日入300挺辛苦的",
+		"这英雄有手就行，随便上分",
+	}
+	for _, sample := range safeChatSamples {
+		if ok, reason := detectAdvancedAd(&telego.Message{Text: sample}, sample); ok {
+			t.Fatalf("normal chat %q must NOT be flagged as ad (got %s)", sample, reason)
+		}
+	}
+}
+
+func TestForeignScriptRelaxationAndSpamDetection(t *testing.T) {
+	safeRussian := []string{
+		"Привет, как дела?",
+		"Спасибо большое, я сама это сделала 😅",
+		"@kurumi Сегодня телеграм опять обновился, почти каждый день обновления",
+	}
+	for _, s := range safeRussian {
+		msg := &telego.Message{Text: s}
+		if nonTargetScriptSpam(msg, s, messageLinks(msg, s)) {
+			t.Fatalf("normal Russian chat %q must not be flagged as foreign-script spam", s)
+		}
+	}
+
+	ruLinkSpam := "Зарабатывай от 5000 рублей в день без вложений, переходи https://spam.example"
+	ruLinkMsg := &telego.Message{Text: ruLinkSpam}
+	if !nonTargetScriptSpam(ruLinkMsg, ruLinkSpam, messageLinks(ruLinkMsg, ruLinkSpam)) {
+		t.Fatal("Russian promo message with external link must be flagged")
+	}
+
+	ruFloodWall := "Зарабатывай каждый день без вложений и риска в нашей новой команде специалистов по арбитражу трафика и криптовалютным сделкам с гарантированной выплатой сразу на карту любого банка без задержек и комиссий прямо сейчас"
+	ruWallMsg := &telego.Message{Text: ruFloodWall}
+	if !nonTargetScriptSpam(ruWallMsg, ruFloodWall, nil) {
+		t.Fatal("160+ letter foreign-script flood wall must be flagged")
+	}
+}
+
+func TestRepeatContactSpamAndTextMentionTarget(t *testing.T) {
+	svc := &Service{Username: "RezeGuardBot"}
+	text := "需要定制海外物流渠道的老板来聊 @novel_channel88"
+	for i := 1; i <= 2; i++ {
+		if prev, hit := svc.checkRepeatContactSpam(-1001, 42, &telego.Message{MessageID: 10 + i, Text: text}, text, false); hit || len(prev) != 0 {
+			t.Fatalf("attempt %d should not trigger repeat contact spam yet", i)
+		}
+	}
+	prev, hit := svc.checkRepeatContactSpam(-1001, 42, &telego.Message{MessageID: 13, Text: text}, text, false)
+	if !hit || len(prev) != 2 || prev[0] != 11 || prev[1] != 12 {
+		t.Fatalf("3rd identical contact promo must trigger and return prior IDs, hit=%v prev=%v", hit, prev)
+	}
+
+	// Verify moderationTarget extracts user ID and trailing duration from Telegram text_mention entity.
+	cmdText := "/mute Licorice, liquorice 20m"
+	msg := &telego.Message{
+		Text: cmdText,
+		Entities: []telego.MessageEntity{
+			{Type: telego.EntityTypeBotCommand, Offset: 0, Length: 5},
+			{Type: telego.EntityTypeTextMention, Offset: 6, Length: 19, User: &telego.User{ID: 8833885408, FirstName: "Licorice, liquorice"}},
+		},
+	}
+	uid, rest := moderationTarget(msg, []string{"Licorice,", "liquorice", "20m"})
+	if uid != 8833885408 || len(rest) != 1 || rest[0] != "20m" {
+		t.Fatalf("unexpected text_mention target parse: uid=%d rest=%v", uid, rest)
+	}
+}
+
 func TestNightWindowAndCommands(t *testing.T) {
 	if !inNightWindow(23, 23, 7) || !inNightWindow(3, 23, 7) || inNightWindow(12, 23, 7) {
 		t.Fatal("overnight window 23-7 mismatch")

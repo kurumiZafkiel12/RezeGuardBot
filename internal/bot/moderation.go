@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf16"
 
 	"github.com/kurumiZafkiel12/RezeGuardBot/internal/storage"
 	"github.com/mymmrac/telego"
@@ -169,7 +170,7 @@ func (s *Service) deleteFor(ctx context.Context, msg *telego.Message, action, re
 	}
 	snippet := messageSnippet(msg)
 	warnTag := ""
-	if action != "GO_SLOW_DELETE" && msg.From != nil {
+	if action != "GO_SLOW_DELETE" && action != "GO_NEWBIE_GUARD" && msg.From != nil {
 		if guard, gErr := s.Store.AdvancedGuard(ctx, msg.Chat.ID); gErr == nil {
 			shouldWarn := guard.AutoWarn || (action == "GO_BUILTIN_AD" && guard.BuiltinAction == "warn")
 			if shouldWarn {
@@ -210,7 +211,37 @@ func moderationTarget(msg *telego.Message, args []string) (int64, []string) {
 			return id, args[1:]
 		}
 	}
+	for _, e := range msg.Entities {
+		if e.Type == telego.EntityTypeTextMention && e.User != nil && e.User.ID > 0 {
+			units := utf16.Encode([]rune(msg.Text))
+			end := e.Offset + e.Length
+			if end >= 0 && end <= len(units) {
+				return e.User.ID, strings.Fields(string(utf16.Decode(units[end:])))
+			}
+			return e.User.ID, nil
+		}
+	}
 	return 0, args
+}
+
+func missingTargetHint(args []string) string {
+	if len(args) > 0 {
+		return "💡 无法仅凭纯文本昵称定位成员；请直接「回复」该成员的消息发送指令，或输入纯数字用户 ID（也可输入 @ 从列表点选成员）。"
+	}
+	return "💡 请直接「回复」目标消息发送指令，或指定纯数字用户 ID。"
+}
+
+func missingPermissionHint(command string) string {
+	switch command {
+	case "/logchannel", "/governance":
+		return "⚠️ 仅群主可执行该指令。"
+	case "/slowmode", "/files", "/bansticker", "/unbansticker", "/cleanup", "/reportmode", "/govern", "/rule", "/purge":
+		return "⚠️ 你当前缺少本群「删除消息」管理员权限。"
+	case "/dmute", "/dban":
+		return "⚠️ 执行该指令需同时具备本群「删除消息」与「限制成员」管理员权限。"
+	default:
+		return "⚠️ 你当前缺少本群「限制成员」管理员权限，无法执行该指令。"
+	}
 }
 
 func parseModerationDuration(input string) (time.Duration, bool) {
@@ -250,8 +281,14 @@ func (s *Service) command(ctx context.Context, msg *telego.Message) (bool, error
 	if err != nil {
 		return true, err
 	}
+	if !isGroupAdmin(admin) {
+		return false, nil
+	}
 	if !permitted(admin, command) {
-		return reply("需要当前群的相应管理员权限。")
+		return true, s.sendTimed(ctx, &telego.SendMessageParams{
+			ChatID: chat(group),
+			Text:   missingPermissionHint(command),
+		}, 15, false)
 	}
 	args := fields[1:]
 	switch command {
@@ -357,7 +394,10 @@ func (s *Service) command(ctx context.Context, msg *telego.Message) (bool, error
 	case "/trust", "/untrust":
 		user, _ := moderationTarget(msg, args)
 		if user == 0 {
-			return reply("请回复目标消息，或指定用户 ID。")
+			return true, s.sendTimed(ctx, &telego.SendMessageParams{
+				ChatID: chat(group),
+				Text:   missingTargetHint(args),
+			}, 15, false)
 		}
 		if err := s.Store.SetTrusted(ctx, group, user, command == "/trust"); err != nil {
 			return true, err
@@ -365,7 +405,10 @@ func (s *Service) command(ctx context.Context, msg *telego.Message) (bool, error
 	default:
 		user, rest := moderationTarget(msg, args)
 		if user == 0 {
-			return reply("请回复目标消息，或指定用户 ID。")
+			return true, s.sendTimed(ctx, &telego.SendMessageParams{
+				ChatID: chat(group),
+				Text:   missingTargetHint(args),
+			}, 15, false)
 		}
 		if command == "/info" {
 			p, err := s.Store.Profile(ctx, group, user)

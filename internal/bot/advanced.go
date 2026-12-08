@@ -6,50 +6,19 @@ import (
 	"fmt"
 	"html"
 	"math/rand/v2"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/kurumiZafkiel12/RezeGuardBot/internal/storage"
 	"github.com/mymmrac/telego"
-)
-
-// High-risk built-in Chinese spam/scam/money-laundering phrases (normalized at runtime via normalizeRules/compactRule).
-var builtinAdPhrases = []string{
-	"日赚", "日结兼职", "在家兼职", "刷单返利", "高薪日结", "稳定出金",
-	"代付代收", "跑分上分", "收u出u", "承兑代付", "灰产项目", "偏门暴利",
-	"博彩娱乐", "棋牌代理", "外围空降", "同城约炮", "裸聊视频", "办证刻章",
-	"代开发票", "查档定位", "社工库", "接码平台", "引流协议", "飞机号批发",
-	"小额收款", "大额收款", "无压金", "无押金", "免押金", "车队收款",
-	"白资回款", "走账代收", "卡商对接", "盘口直招", "无前期费用", "保底日结",
-}
-
-var (
-	intentGuide   = regexp.MustCompile(`(?i)(私聊我|私我|私信|加我|联系我|滴滴|点我头像|看我简介|进群领|免费领|加v|加微|vx|whatsapp|@[a-z][a-z0-9_]{3,})`)
-	intentBenefit = regexp.MustCompile(`(?i)(日赚|返利|佣金|高薪|兼职|福利|返现|稳赚|提现|代付|代收|收u|出u|回u|黑u|白资|收款|回款|下发|走账|押金|压金|无套路|无前期|日薪|月入|套现|下款|放码|收码|优惠券|免费资源)`)
 )
 
 func detectAdvancedAd(msg *telego.Message, body string) (bool, string) {
 	if msg == nil {
 		return false, ""
 	}
-	hasURLButton := false
-	if msg.ReplyMarkup != nil {
-		for _, row := range msg.ReplyMarkup.InlineKeyboard {
-			for _, btn := range row {
-				if btn.URL != "" {
-					hasURLButton = true
-					break
-				}
-			}
-			if hasURLButton {
-				break
-			}
-		}
-	}
-	if hasURLButton {
+	if hasInlineURLButton(msg) {
 		return true, "带外链按钮广告"
 	}
 	entities := msg.Entities
@@ -62,20 +31,9 @@ func detectAdvancedAd(msg *telego.Message, body string) (bool, string) {
 			customEmojiCount++
 		}
 	}
-	normalized := normalizeRules(body)
-	compact := compactRule(normalized)
 	hasLinks := len(messageLinks(msg, body)) > 0
-	hasAdSignal := hasLinks || intentGuide.MatchString(normalized) || intentBenefit.MatchString(normalized)
-	if !hasAdSignal && normalized != "" {
-		for _, phrase := range builtinAdPhrases {
-			p := normalizeRules(phrase)
-			cp := compactRule(p)
-			if strings.Contains(normalized, p) || (utf8.RuneCountInString(cp) >= 2 && strings.Contains(compact, cp)) {
-				hasAdSignal = true
-				break
-			}
-		}
-	}
+	matchedTextAd, textAdReason := detectTextAd(body)
+	hasAdSignal := hasLinks || matchedTextAd
 	if msg.ViaBot != nil && hasAdSignal {
 		return true, "第三方内联 Bot 广告"
 	}
@@ -85,21 +43,11 @@ func detectAdvancedAd(msg *telego.Message, body string) (bool, string) {
 	if msg.ExternalReply != nil && hasAdSignal {
 		return true, "外部跨群引用广告"
 	}
-	if customEmojiCount >= 12 || (customEmojiCount >= 8 && (hasLinks || intentGuide.MatchString(normalized) || intentBenefit.MatchString(normalized))) {
+	if customEmojiCount >= 12 || (customEmojiCount >= 8 && hasAdSignal) {
 		return true, "密集自定义表情广告"
 	}
-	if normalized == "" {
-		return false, ""
-	}
-	for _, phrase := range builtinAdPhrases {
-		p := normalizeRules(phrase)
-		cp := compactRule(p)
-		if strings.Contains(normalized, p) || (utf8.RuneCountInString(cp) >= 2 && strings.Contains(compact, cp)) {
-			return true, "内置高危广告词(" + phrase + ")"
-		}
-	}
-	if intentGuide.MatchString(normalized) && intentBenefit.MatchString(normalized) {
-		return true, "纯文本诱导引流广告"
+	if matchedTextAd {
+		return true, textAdReason
 	}
 	return false, ""
 }
@@ -151,7 +99,19 @@ func (s *Service) enforceAdvanced(ctx context.Context, msg *telego.Message, body
 		}
 	}
 	if guard.BuiltinAds {
-		if matched, reason := detectAdvancedAd(msg, body); matched {
+		matched, reason := detectAdvancedAd(msg, body)
+		var prevRepeatIDs []int
+		if !matched && !edited {
+			if prev, rep := s.checkRepeatContactSpam(group, user, msg, body, hasLink); rep {
+				matched = true
+				reason = "重复发送引流联系方式"
+				prevRepeatIDs = prev
+			}
+		}
+		if matched {
+			if len(prevRepeatIDs) > 0 {
+				_ = s.API.DeleteMessages(ctx, &telego.DeleteMessagesParams{ChatID: chat(group), MessageIDs: prevRepeatIDs})
+			}
 			switch guard.BuiltinAction {
 			case "mute":
 				_ = s.API.DeleteMessage(ctx, &telego.DeleteMessageParams{ChatID: chat(group), MessageID: msg.MessageID})
@@ -173,7 +133,10 @@ func (s *Service) handleWarnCommand(ctx context.Context, msg *telego.Message, cm
 	reply := func(t string) error { return s.sendText(ctx, group, t) }
 	user, rest := moderationTarget(msg, args)
 	if user == 0 {
-		return reply("请回复目标消息，或指定用户 ID。")
+		return s.sendTimed(ctx, &telego.SendMessageParams{
+			ChatID: chat(group),
+			Text:   missingTargetHint(args),
+		}, 15, false)
 	}
 	if user == s.SelfID || (cmd == "/warn" && user == msg.From.ID) {
 		return reply("不能对该成员执行警告。")
@@ -461,12 +424,12 @@ func (s *Service) dryTestSample(ctx context.Context, group int64, sample string)
 			hits = append(hits, fmt.Sprintf("• <b>陌生外链拦截</b>：检测到未在白名单内的链接（%s）", state))
 		}
 	}
-	if nonTargetScript(sample) {
+	if nonTargetScriptSpam(fakeMsg, sample, links) {
 		state := "未开启"
 		if cp.Scripts {
 			state = "已开启 → 删消息"
 		}
-		hits = append(hits, fmt.Sprintf("• <b>非目标语系拦截</b>：命中阿语/西里尔刷屏占比（%s）", state))
+		hits = append(hits, fmt.Sprintf("• <b>非目标语系刷屏拦截</b>：命中阿语/西里尔长文刷屏或外链引流（%s）", state))
 	}
 	if act, reason, err := s.Store.AdMatch(ctx, group, sample, false); err == nil && act != "" {
 		hits = append(hits, fmt.Sprintf("• <b>共享广告库</b>：命中「%s」→ %s", html.EscapeString(reason), act))

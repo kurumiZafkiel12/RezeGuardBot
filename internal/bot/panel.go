@@ -923,7 +923,7 @@ func (s *Service) renderGroupPanel(ctx context.Context, gid int64, page string) 
 			nightLabel = fmt.Sprintf("✅ %02d:00–%02d:00 (UTC+8)", guard.NightStart, guard.NightEnd)
 		}
 		text := fmt.Sprintf("<b>🔒 超强防广告 · 内容锁 · 夜间模式 · %s</b>\n\n"+
-			"• 内置 36 条中文广告 + 诱导引流 + 密集表情 / 外链按钮：<b>%s</b>（处罚：<b>%s</b>）\n"+
+			"• 内置反混淆防广告（同音/形近/大写金额/拆字/诱导引流/按钮）：<b>%s</b>（处罚：<b>%s</b>）\n"+
 			"• 内容锁：禁转发 <b>%s</b> · 禁媒体 <b>%s</b> · 禁外链 <b>%s</b>\n"+
 			"• 新人冷启动保护（禁转发/媒体/外链）：<b>%s</b>\n"+
 			"• 警告阶梯：删消息自动警告 <b>%s</b> · 满 <b>%d</b> 次自动 <b>%s</b>（附申诉按钮）\n"+

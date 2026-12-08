@@ -20,13 +20,8 @@ var bareDomain = regexp.MustCompile("(?i)([a-z0-9](?:[a-z0-9-]*[a-z0-9])?[.])+[a
 var traditional = strings.NewReplacer("廣", "广", "賭", "赌", "賺", "赚", "錢", "钱", "聯", "联", "繫", "系", "資", "资", "訊", "讯", "電", "电", "話", "话", "務", "务", "發", "发", "號", "号", "群組", "群组", "備", "备", "辦", "办", "開", "开", "戶", "户")
 
 func normalizeRules(body string) string {
-	body = traditional.Replace(strings.ToLower(norm.NFKC.String(body)))
-	body = strings.Map(func(r rune) rune {
-		if unicode.Is(unicode.Cf, r) {
-			return -1
-		}
-		return r
-	}, body)
+	body = adTraditional.Replace(traditional.Replace(strings.ToLower(norm.NFKC.String(body))))
+	body = stripInvisibleAndMarks(body)
 	return strings.Join(strings.Fields(body), " ")
 }
 func compactRule(body string) string {

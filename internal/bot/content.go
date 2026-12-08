@@ -20,7 +20,7 @@ import (
 
 var rawLink = regexp.MustCompile("(?i)(?:https?://|(?:t[.]me|telegram[.]me)/)[^\\s<>]+")
 var domainName = regexp.MustCompile("^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:[.][a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$")
-var solicitation = regexp.MustCompile("(?i)(加群|联系我|私聊我|兼职|返利|佣金|博彩|whatsapp|contact me|join (our|my))")
+var solicitation = regexp.MustCompile("(?i)(加群|进群|联系我|私聊我|加我|加微|点击领取|注册送|返利|佣金|博彩|跑分|约炮|whatsapp|contact me|join (our|my))")
 
 func messageLinks(msg *telego.Message, body string) []string {
 	entities := msg.Entities
@@ -59,9 +59,11 @@ func contentURL(raw string) *url.URL {
 	return u
 }
 
-func nonTargetScript(body string) bool {
+func nonTargetScriptSpam(msg *telego.Message, body string, links []string) bool {
+	cleaned := rawLink.ReplaceAllString(body, " ")
+	cleaned = localAccount.ReplaceAllString(cleaned, " ")
 	letters, target := 0, 0
-	for _, r := range body {
+	for _, r := range cleaned {
 		if !unicode.IsLetter(r) {
 			continue
 		}
@@ -70,7 +72,16 @@ func nonTargetScript(body string) bool {
 			target++
 		}
 	}
-	return letters >= 8 && target*100 >= letters*65
+	if letters < 24 || target*100 < letters*70 {
+		return false
+	}
+	if len(links) > 0 || hasInlineURLButton(msg) || (msg != nil && msg.ForwardOrigin != nil) {
+		return true
+	}
+	if letters >= 90 && (strings.Count(body, "\n") >= 4 || mentionHandleRe.MatchString(body)) {
+		return true
+	}
+	return letters >= 160
 }
 
 var riskyRedirectDomains = []string{
@@ -112,7 +123,7 @@ func (s *Service) blockedLinks(ctx context.Context, msg *telego.Message, links [
 		}
 	}
 	plainBody := rawLink.ReplaceAllString(body, " ")
-	hasAdIntent := plainBody != "" && (solicitation.MatchString(plainBody) || (intentGuide.MatchString(plainBody) && intentBenefit.MatchString(plainBody)))
+	hasAdIntent := hasLinkAdIntent(plainBody)
 	for _, raw := range links {
 		u := contentURL(raw)
 		if u == nil {
@@ -203,7 +214,7 @@ func (s *Service) contentModeration(ctx context.Context, msg *telego.Message, bo
 			return true, s.deleteFor(ctx, msg, "GO_LINK_DELETE", "陌生外链或邀请")
 		}
 	}
-	if policy.Scripts && nonTargetScript(body) {
+	if policy.Scripts && nonTargetScriptSpam(msg, body, links) {
 		return true, s.deleteFor(ctx, msg, "GO_SCRIPT_DELETE", "非目标语系刷屏")
 	}
 	return false, nil

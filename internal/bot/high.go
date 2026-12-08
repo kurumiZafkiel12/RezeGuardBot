@@ -29,7 +29,10 @@ func (s *Service) handleManualVerifyCommand(ctx context.Context, msg *telego.Mes
 	reply := func(t string) error { return s.sendText(ctx, group, t) }
 	targetID, _ := moderationTarget(msg, args)
 	if targetID == 0 {
-		return reply("请回复目标成员的消息，或使用 /reverify <用户ID>。")
+		return s.sendTimed(ctx, &telego.SendMessageParams{
+			ChatID: chat(group),
+			Text:   missingTargetHint(args),
+		}, 15, false)
 	}
 	if targetID == s.SelfID || targetID == msg.From.ID {
 		return reply("不能对自己或 Bot 发起人工复核验证。")
