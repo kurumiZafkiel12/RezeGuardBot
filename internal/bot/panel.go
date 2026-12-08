@@ -21,6 +21,34 @@ type panelWizard struct {
 	Expires time.Time
 }
 
+func adminCommandMenu() []telego.BotCommand {
+	return []telego.BotCommand{
+		{Command: "setbot", Description: "打开本群私聊可视化管理面板"},
+		{Command: "reverify", Description: "手动要求成员二次验证（期间禁言，24h未过自动踢出）"},
+		{Command: "info", Description: "查看成员违规与入群画像"},
+		{Command: "warn", Description: "警告成员（满阈值自动处罚）"},
+		{Command: "unwarn", Description: "撤销 1 次警告"},
+		{Command: "warns", Description: "查看成员当前警告次数"},
+		{Command: "purge", Description: "回复消息批量清屏（最多 100 条）"},
+		{Command: "mute", Description: "禁言成员（可加时长如 10m / 1d）"},
+		{Command: "dmute", Description: "删消息并禁言成员"},
+		{Command: "ban", Description: "封禁成员"},
+		{Command: "dban", Description: "删消息并封禁成员"},
+		{Command: "tempban", Description: "临时封禁成员（如 /tempban 1d）"},
+		{Command: "kick", Description: "移出成员"},
+		{Command: "unmute", Description: "解除禁言"},
+		{Command: "unban", Description: "解除封禁"},
+		{Command: "trust", Description: "加入信任白名单"},
+		{Command: "untrust", Description: "移出信任白名单"},
+		{Command: "nightmode", Description: "夜间定时静默（on [23-7] / off）"},
+		{Command: "lockall", Description: "开启全员禁言"},
+		{Command: "unlockall", Description: "解除全员禁言"},
+		{Command: "zombies", Description: "扫描群内疑似已注销账号"},
+		{Command: "copycfg", Description: "从另一群复制配置（/copycfg 源群ID）"},
+		{Command: "help", Description: "查看管理员指令速查"},
+	}
+}
+
 func (s *Service) RegisterCommands(ctx context.Context) {
 	privateCmds := []telego.BotCommand{
 		{Command: "start", Description: "打开蕾塞控制台与群组管理"},
@@ -34,27 +62,7 @@ func (s *Service) RegisterCommands(ctx context.Context) {
 		{Command: "notes", Description: "查看本群资料标签列表"},
 		{Command: "report", Description: "回复违规消息举报给管理员"},
 	}
-	adminCmds := []telego.BotCommand{
-		{Command: "setbot", Description: "打开本群私聊可视化管理面板"},
-		{Command: "info", Description: "查看成员违规与入群画像"},
-		{Command: "warn", Description: "警告成员（满阈值自动处罚）"},
-		{Command: "unwarn", Description: "撤销 1 次警告"},
-		{Command: "purge", Description: "回复消息批量清屏（最多 100 条）"},
-		{Command: "mute", Description: "禁言成员（可加时长如 10m / 1d）"},
-		{Command: "dmute", Description: "删消息并禁言成员"},
-		{Command: "ban", Description: "封禁成员"},
-		{Command: "dban", Description: "删消息并封禁成员"},
-		{Command: "kick", Description: "移出成员"},
-		{Command: "unmute", Description: "解除禁言"},
-		{Command: "unban", Description: "解除封禁"},
-		{Command: "trust", Description: "加入信任白名单"},
-		{Command: "untrust", Description: "移出信任白名单"},
-		{Command: "nightmode", Description: "夜间定时静默（on [23-7] / off）"},
-		{Command: "lockall", Description: "开启全员禁言"},
-		{Command: "unlockall", Description: "解除全员禁言"},
-		{Command: "copycfg", Description: "从另一群复制配置（/copycfg 源群ID）"},
-		{Command: "help", Description: "查看管理员指令速查"},
-	}
+	adminCmds := adminCommandMenu()
 	for _, item := range []struct {
 		scope telego.BotCommandScope
 		cmds  []telego.BotCommand

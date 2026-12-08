@@ -99,6 +99,18 @@ func TestPanelHelpers(t *testing.T) {
 	if isGroupAdmin(&telego.ChatMemberMember{}) {
 		t.Fatal("ordinary member must not be group admin")
 	}
+	foundReverify := false
+	for _, c := range adminCommandMenu() {
+		if c.Command == "reverify" {
+			foundReverify = true
+		}
+		if len(c.Command) == 0 || len(c.Command) > 32 || len(c.Description) < 3 || len(c.Description) > 256 {
+			t.Fatalf("invalid telegram command registration: %+v", c)
+		}
+	}
+	if !foundReverify {
+		t.Fatal("admin command menu must register /reverify for Telegram '/' autocomplete")
+	}
 }
 
 func TestAdvancedAdDetector(t *testing.T) {

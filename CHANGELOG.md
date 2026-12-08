@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.8
+
+- **补全群管理员 `/` 快捷指令菜单注册**：在启动自动注册的 `BotCommandScopeAllChatAdministrators` 菜单顶部（紧跟 `/setbot`）补入 `/reverify`（手动要求成员二次验证，期间禁言、24h 未过自动踢出），并同步补齐 `/warns`、`/tempban`、`/zombies`，群管理员输入 `/` 即可直接在弹窗列表中点选。
+
 ## 0.2.7
 
 - **系统级升级中文黑灰产反混淆防广告引擎**：
