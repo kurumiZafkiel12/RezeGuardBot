@@ -20,3 +20,7 @@ RezeGuardBot 是面向 Telegram 群组的 Go 群管与反垃圾机器人，使�
 - `-check` 检查配置和存储连通性。Webhook 默认监听 `:8080`，可通过 `-listen` 修改。
 - Compose 保留原容器服务名、MySQL 和 Redis 数据卷名及宿主配置路径。切换时让 Go 与 Java 分时使用同一个 Bot，仅重建 Bot 服务。MySQL 凭据由部署方提供，通过环境变量注入。
 - `scripts/go-smoke.py` 用隔离 MySQL、Redis 和模拟 Telegram/CAS 验收两个接收模式。参数见 `--help`。烟测会新建测试数据库。
+
+## 许可证
+
+GPL-3.0，见 [LICENSE](LICENSE)。
