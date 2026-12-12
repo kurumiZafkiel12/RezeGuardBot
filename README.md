@@ -1,6 +1,14 @@
+<div align="center">
+<img src="assets/icon.svg" width="96" alt="RezeGuardBot icon">
+
 # RezeGuardBot
 
-RezeGuardBot 是面向 Telegram 群组的 Go 群管与反垃圾机器人，使用 [telego](https://github.com/mymmrac/telego)。
+**面向 Telegram 群组的 Go 群管与反垃圾机器人**
+
+[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE) ![Go](https://img.shields.io/badge/Go-00ADD8) [![Release](https://img.shields.io/github/v/release/kurumiZafkiel12/RezeGuardBot)](https://github.com/kurumiZafkiel12/RezeGuardBot/releases)
+</div>
+
+使用 [telego](https://github.com/mymmrac/telego) 构建。
 
 ## 使用
 
